@@ -1,0 +1,52 @@
+name: TalentPrep AI CI
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+jobs:
+  backend:
+    name: Backend Build & Test (.NET 8)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore backend/TalentPrepAI.sln
+
+      - name: Build solution
+        run: dotnet build backend/TalentPrepAI.sln --configuration Release --no-restore
+
+      - name: Run unit & Testcontainers integration tests
+        run: dotnet test backend/TalentPrepAI.sln --configuration Release --no-build --verbosity normal
+
+  frontend:
+    name: Frontend Build (React + TypeScript + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and build production bundle
+        run: npm run build

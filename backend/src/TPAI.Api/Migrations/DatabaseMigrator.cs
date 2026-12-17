@@ -1,0 +1,71 @@
+using DbUp;
+using DbUp.SqlServer;
+using Microsoft.Data.SqlClient;
+using System.Reflection;
+
+namespace TPAI.Api.Migrations;
+
+public static class DatabaseMigrator
+{
+    public static void Migrate(string connectionString)
+    {
+        var builder = new SqlConnectionStringBuilder(connectionString);
+        if (!builder.DataSource.StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase)
+            || !builder.InitialCatalog.EndsWith("_Test", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Automatic migrations are limited to an explicitly disposable local SQL Server test database.");
+
+        int applicationTables;
+        int schoolTables;
+        bool journalExists;
+        using (var connection = new SqlConnection(connectionString))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandTimeout = 5;
+            command.CommandText = "SELECT DB_NAME(), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name NOT IN (N'sysdiagrams',N'SchemaVersions',N'TPAI_SqlServerSchemaVersions',N'schools',N'school_exam_offerings')), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name IN (N'schools',N'school_exam_offerings')), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name=N'TPAI_SqlServerSchemaVersions');";
+            using var reader = command.ExecuteReader();
+            if (!reader.Read() || !string.Equals(reader.GetString(0), builder.InitialCatalog, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Connected database does not match the configured disposable test target.");
+            applicationTables = reader.GetInt32(1);
+            schoolTables = reader.GetInt32(2);
+            if ((applicationTables, schoolTables) is not (0, 0) and not (58, 0) and not (58, 2))
+                throw new InvalidOperationException("Expected an empty database, approved 58-table test baseline, or completed additive migration; refusing SQL migration.");
+            journalExists = reader.GetInt32(3) != 0;
+            if ((applicationTables == 0 && (schoolTables != 0 || journalExists))
+                || (applicationTables > 0 && schoolTables == 0 && journalExists)
+                || (schoolTables == 2 && !journalExists))
+                throw new InvalidOperationException("School offering tables and the DbUp journal are inconsistent; inspect the database before migrating.");
+        }
+
+        if (!journalExists && applicationTables == 58 && schoolTables == 0)
+        {
+            using var connection = new SqlConnection(connectionString);
+            connection.Open();
+            using var command = new SqlCommand("SELECT COUNT(*) FROM dbo.roles", connection);
+            command.CommandTimeout = 5;
+            var roleCount = (int)command.ExecuteScalar()!;
+            if (roleCount != 7)
+                throw new InvalidOperationException("Expected the verified 7-role baseline before registering DbUp migration.");
+        }
+        else if (!journalExists)
+        {
+            throw new InvalidOperationException("An empty test database requires an approved baseline install script before applying migration 003.");
+        }
+
+        var upgrader = DeployChanges.To
+            .SqlDatabase(connectionString)
+            .WithScriptsEmbeddedInAssembly(
+                Assembly.GetExecutingAssembly(),
+                name => name.StartsWith("TPAI.Api.Migrations.SqlServer.", StringComparison.Ordinal)
+                    && name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+            .JournalToSqlTable("dbo", "TPAI_SqlServerSchemaVersions")
+            .WithVariablesDisabled()
+            .WithTransactionPerScript()
+            .LogToConsole()
+            .Build();
+
+        var result = upgrader.PerformUpgrade();
+        if (!result.Successful)
+            throw new InvalidOperationException("SQL Server migration failed.", result.Error);
+    }
+}

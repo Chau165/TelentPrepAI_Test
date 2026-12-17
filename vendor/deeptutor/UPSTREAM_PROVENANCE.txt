@@ -1,0 +1,5 @@
+Upstream: https://github.com/HKUDS/DeepTutor.git
+Tag: v1.7.7
+Commit: 1961fbe95a16f03c9e0b79834c4b9344454e42a0
+License: Apache-2.0 (see LICENSE and THIRD_PARTY_NOTICES.md)
+Vendored as ordinary source files; no submodule required.

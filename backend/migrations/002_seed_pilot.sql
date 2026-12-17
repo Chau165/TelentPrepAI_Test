@@ -1,0 +1,4 @@
+-- This PostgreSQL pilot seed was intentionally retired before public release.
+-- The original file contained demo account hashes, PII-like profiles, and
+-- fixtures that referenced those accounts. It is not a SQL Server migration.
+-- Create local test data only through an explicitly approved, sanitized fixture.
