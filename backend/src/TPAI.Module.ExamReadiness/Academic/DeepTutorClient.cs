@@ -64,7 +64,17 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     private static string? SharedCookie;
     private static DateTimeOffset SharedCookieExpires = DateTimeOffset.MinValue;
 
-    private string Base => options.BaseUrl.TrimEnd('/');
+    private string Base
+    {
+        get
+        {
+            var baseUrl = options.BaseUrl?.Trim();
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                throw new DeepTutorConfigurationException("Chưa cấu hình địa chỉ DeepTutor hợp lệ. DeepTutor:BaseUrl cần là URL tuyệt đối bắt đầu bằng http:// hoặc https://.");
+            return baseUrl!.TrimEnd('/');
+        }
+    }
     private bool HasCredentials() =>
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(options.UsernameEnv)) &&
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(options.PasswordEnv));
@@ -210,6 +220,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     /// <summary>Send with the shared service session; on 401 the session is refreshed once and the request resent (request was rejected before processing).</summary>
     private async Task<HttpResponseMessage> SendAsync(Func<HttpContent?> makeContent, HttpMethod method, string path, CancellationToken ct, bool generation = false)
     {
+        _ = Base; // Validate configuration before auth or multipart content is created.
         await EnsureSessionAsync(ct);
         var response = await SendOnceAsync(makeContent, method, path, ct, generation);
         if ((int)response.StatusCode == 401 && HasCredentials())
@@ -305,6 +316,8 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
 }
 
 public sealed class DeepTutorUpstreamException(string message) : Exception(message);
+
+public sealed class DeepTutorConfigurationException(string message) : HttpRequestException(message);
 
 /// <summary>Server-side-only check of the local 9Router gateway. The API key is read from a local env var and never exposed to the browser.</summary>
 public sealed class NineRouterReadinessChecker(IHttpClientFactory httpFactory, NineRouterOptions options)

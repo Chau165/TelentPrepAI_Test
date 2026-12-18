@@ -45,7 +45,7 @@ export const KnowledgePage: React.FC = () => {
       if (kind === 'skill') {
         const grade = Number(form.gradeLevel), tier = Number(form.difficultyTier);
         if (!form.topicId || !CODE_PATTERN.test(form.code?.trim() ?? '') || !form.name?.trim() || !Number.isInteger(grade) || grade < 1 || grade > 12 || !Number.isInteger(tier) || tier < 1 || tier > 5) throw new Error('Chọn chủ đề và kiểm tra mã, tên, khối lớp 1–12, độ khó 1–5.');
-        return await academicApi.createSkill({ topicId: form.topicId, code: form.code.trim(), name: form.name.trim(), gradeLevel: grade, difficultyTier: tier, learningObjective: form.learningObjective.trim() || null });
+        return await academicApi.createSkill({ topicId: form.topicId, code: form.code.trim(), name: form.name.trim(), gradeLevel: grade, difficultyTier: tier, learningObjective: form.learningObjective?.trim() || null });
       }
       if (kind === 'prerequisite') {
         if (!form.skillId || !form.prerequisiteSkillId || form.skillId === form.prerequisiteSkillId) throw new Error('Chọn hai kỹ năng khác nhau.');

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -186,4 +186,74 @@ describe('Academic workspace routes and authentication', () => {
     expect(await screen.findByRole('heading', { name: 'Hàng đợi duyệt' })).toBeInTheDocument();
     expect(screen.getByLabelText('Lọc trạng thái')).toHaveValue('IN_REVIEW');
   });
+
+  it('creates a province-scoped RuleSet without a trim error', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/api/academic/rulesets') && init?.method === 'POST') {
+        return jsonResponse({ id: 'ruleset-1' }, 201);
+      }
+      return jsonResponse([]);
+    });
+    stubAuthenticatedFetch(fetchMock);
+    window.history.replaceState({}, '', '/academic/exams');
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'Tạo RuleSet' }));
+    await user.type(screen.getByLabelText(/Mã RuleSet/), 'TS10_HCM_2026');
+    await user.type(screen.getByLabelText(/Tên RuleSet/), 'Cấu trúc kỳ thi tuyển sinh lớp 10');
+    await user.selectOptions(screen.getByLabelText(/Phạm vi/), 'PROVINCE');
+    await user.type(screen.getByLabelText(/Mã tỉnh\/thành phố/), '79');
+    await user.type(screen.getByLabelText(/Căn cứ/), 'Thông báo tham chiếu');
+    await user.click(screen.getByRole('button', { name: 'Lưu cấu hình' }));
+
+    const createRequest = fetchMock.mock.calls.find(([path, init]) => path.endsWith('/api/academic/rulesets') && init?.method === 'POST');
+    const visibleError = screen.queryByText("Cannot read properties of undefined (reading 'trim')")?.textContent;
+    expect(createRequest, `Province-scoped RuleSet save did not send a POST. Visible error: ${visibleError ?? 'none'}`).toBeDefined();
+    expect(JSON.parse(String(createRequest?.[1]?.body))).toMatchObject({
+      scopeType: 'PROVINCE',
+      provinceCode: '79',
+      targetSchoolName: null,
+      sourceReference: 'Thông báo tham chiếu'
+    });
+    expect(await screen.findByText('Đã tạo RuleSet nháp.')).toBeInTheDocument();
+    expect(screen.queryByText("Cannot read properties of undefined (reading 'trim')")).not.toBeInTheDocument();
+  });
+
+  it('creates a skill when its optional learning objective is blank', async () => {
+    const user = userEvent.setup();
+    const topic = { id: 'topic-1', domainId: 'domain-1', code: 'PHUONG_TRINH', name: 'Phương trình' };
+    const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/api/academic/topics')) return jsonResponse([topic]);
+      if (path.endsWith('/api/academic/skills') && init?.method === 'POST') return jsonResponse({ id: 'skill-1' }, 201);
+      return jsonResponse([]);
+    });
+    stubAuthenticatedFetch(fetchMock);
+    window.history.replaceState({}, '', '/academic/knowledge');
+    render(<App />);
+
+    await user.click((await screen.findAllByRole('button', { name: 'Thêm kỹ năng' }))[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm kỹ năng' });
+    await user.selectOptions(within(dialog).getByLabelText(/Chủ đề/), 'topic-1');
+    await user.type(within(dialog).getByLabelText(/Mã kỹ năng/), 'TOAN9_HEPT');
+    await user.type(within(dialog).getByLabelText(/Tên kỹ năng/), 'Giải hệ phương trình bằng phương pháp thế');
+    await user.clear(within(dialog).getByLabelText(/Độ khó/));
+    await user.type(within(dialog).getByLabelText(/Độ khó/), '3');
+    await user.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+
+    const createRequest = fetchMock.mock.calls.find(([path, init]) => path.endsWith('/api/academic/skills') && init?.method === 'POST');
+    const visibleError = screen.queryByText("Cannot read properties of undefined (reading 'trim')")?.textContent;
+    expect(createRequest, `Creating a skill with no learning objective did not send a POST. Visible error: ${visibleError ?? 'none'}`).toBeDefined();
+    expect(JSON.parse(String(createRequest?.[1]?.body))).toMatchObject({
+      topicId: 'topic-1',
+      code: 'TOAN9_HEPT',
+      name: 'Giải hệ phương trình bằng phương pháp thế',
+      gradeLevel: 9,
+      difficultyTier: 3,
+      learningObjective: null
+    });
+    expect(await screen.findByText('Đã thêm kỹ năng.')).toBeInTheDocument();
+    expect(screen.queryByText("Cannot read properties of undefined (reading 'trim')")).not.toBeInTheDocument();
+  });
+
 });

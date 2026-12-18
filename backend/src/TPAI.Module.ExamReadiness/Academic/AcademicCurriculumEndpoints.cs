@@ -144,6 +144,14 @@ public static class AcademicCurriculumEndpoints
             {
                 var before = manifest.Status;
                 try { await RefreshIndexStateAsync(manifest, staging, ingestion, ct); }
+                catch (DeepTutorConfigurationException ex)
+                {
+                    manifest.Status = "BLOCKED";
+                    manifest.LastError = DeepTutorClient.Redact(ex.Message);
+                    manifest.IndexUpdatedAt = DateTimeOffset.UtcNow;
+                    await staging.SaveAsync(manifest, ct);
+                    return Error(503, manifest.LastError, "BLOCKED");
+                }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                 {
                     manifest.IndexEvidence = "Không truy cập được DeepTutor khi thăm dò tiến độ (giữ nguyên INDEXING, không tuyên bố thành công).";
@@ -195,6 +203,14 @@ public static class AcademicCurriculumEndpoints
             {
                 // Resume polling only — no duplicate upload.
                 try { var state = await RefreshIndexStateAsync(manifest, staging, ingestion, ct); if (state == IndexingState.Succeeded) await AuditQuietlyAsync(auth, principal!.UserId, "SOURCE_INDEXED", "source_staging", manifest.Id, new { KnowledgeBase = kbName }, ct); }
+                catch (DeepTutorConfigurationException ex)
+                {
+                    manifest.Status = "BLOCKED";
+                    manifest.LastError = DeepTutorClient.Redact(ex.Message);
+                    manifest.IndexUpdatedAt = DateTimeOffset.UtcNow;
+                    await staging.SaveAsync(manifest, ct);
+                    return Error(503, manifest.LastError, "BLOCKED");
+                }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { /* keep INDEXING; status endpoint will re-poll */ }
                 return manifest.Status == "INDEXED" ? Results.Ok(PublicManifest(manifest)) : Results.Accepted($"/api/academic/sources/{manifest.Id}/status", PublicManifest(manifest));
             }
@@ -232,6 +248,11 @@ public static class AcademicCurriculumEndpoints
                 if (manifest.Status == "INDEX_FAILED")
                     return Error(502, DeepTutorClient.Redact(manifest.LastError ?? "Lập chỉ mục thất bại ở DeepTutor."), "INDEX_FAILED");
                 return Results.Accepted($"/api/academic/sources/{manifest.Id}/status", PublicManifest(manifest));
+            }
+            catch (DeepTutorConfigurationException ex)
+            {
+                manifest.Status = "BLOCKED"; manifest.LastError = DeepTutorClient.Redact(ex.Message); manifest.IndexUpdatedAt = DateTimeOffset.UtcNow; await staging.SaveAsync(manifest, ct);
+                return Error(503, manifest.LastError, "BLOCKED");
             }
             catch (DeepTutorUpstreamException ex)
             {
