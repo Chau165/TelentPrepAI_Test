@@ -37,6 +37,12 @@ internal sealed class AdmissionRuleSetConfiguration : IEntityTypeConfiguration<A
         builder.Property(x => x.TargetSchoolName).HasMaxLength(250).IsUnicode(true);
         builder.Property(x => x.SourceReference).HasColumnName("source_reference").HasColumnType("nvarchar(1000)").IsRequired(false);
         builder.Property(x => x.SourceReference).HasMaxLength(1000).IsUnicode(true);
+        builder.Property(x => x.BlueprintSourceType).HasColumnName("blueprint_source_type").HasColumnType("varchar(32)").HasMaxLength(32).IsUnicode(false).HasDefaultValue("UNSPECIFIED");
+        builder.Property(x => x.BlueprintSourceEvidence).HasColumnName("blueprint_source_evidence").HasColumnType("nvarchar(2000)").HasMaxLength(2000).IsUnicode(true);
+        builder.Property(x => x.BlueprintSourceDecision).HasColumnName("blueprint_source_decision").HasColumnType("varchar(24)").HasMaxLength(24).IsUnicode(false).HasDefaultValue("UNVERIFIED");
+        builder.Property(x => x.BlueprintSourceReviewedBy).HasColumnName("blueprint_source_reviewed_by").HasColumnType("uniqueidentifier");
+        builder.Property(x => x.BlueprintSourceReviewedAt).HasColumnName("blueprint_source_reviewed_at").HasColumnType("datetime2(3)").HasPrecision(3);
+        builder.Property(x => x.BlueprintSourceReviewNote).HasColumnName("blueprint_source_review_note").HasColumnType("nvarchar(2000)").HasMaxLength(2000).IsUnicode(true);
         builder.Property(x => x.ReadinessLevelsJson).HasColumnName("readiness_levels_json").HasColumnType("nvarchar(max)").IsRequired(false);
         builder.Property(x => x.Status).HasColumnName("status").HasColumnType("varchar(16)").IsRequired(true);
         builder.Property(x => x.Status).HasMaxLength(16).IsUnicode(false);
