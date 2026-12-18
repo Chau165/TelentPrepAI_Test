@@ -29,7 +29,7 @@ public sealed class BlueprintTests
         BlueprintLesson[] rows = [locked, editable];
         foreach (var title in new[] { "Lần một", "Lần hai" })
         {
-            rows = BlueprintBook.Merge(rows, [locked with { Body = "tampered" }, editable with { Title = title, SourceId = Guid.NewGuid(), Page = "other" }]);
+            rows = BlueprintBook.Merge(rows, [locked with { Body = "tampered", Locked = false }, editable with { Title = title, SourceId = Guid.NewGuid(), Page = "other" }]);
             Assert.Equal(locked, rows[0]);
             Assert.Equal(title, rows[1].Title);
             Assert.Equal(editable.SourceId, rows[1].SourceId);
