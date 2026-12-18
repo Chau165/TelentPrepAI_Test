@@ -96,3 +96,60 @@ it('hiển thị trích dẫn chưa xác minh và chặn xuất bản cho đến
   expect(await screen.findByText(/Chưa xác minh/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeDisabled();
 });
+
+it('lưu quyết định có kiểm toán cho nguồn quy chế và từng trích dẫn trước khi xuất bản', async () => {
+  const user = userEvent.setup();
+  const lesson: any = {
+    id: 'lesson-1', domain: 'Đại số', topic: 'Hàm số', skill: 'Tìm nghiệm', title: 'Bài một',
+    chapter: 'Chương I', body: 'Nội dung có ví dụ.', requires: [], page: 'p1', file: 'Toán.pdf',
+    sourceId: 'source-1', citation: 'Trang 12', locked: false,
+    citationReviews: [{ text: 'Trang 12', status: 'UNVERIFIED', evidence: null, reviewedBy: null, reviewedAt: null, note: null }]
+  };
+  const flow: any = {
+    id: 'review-flow', school: 'Trường A', schoolProvince: '01', exam: 'Thi lớp 10', subject: 'Toán', grade: 9,
+    academicYear: 2027, sourceReference: 'Quyết định 123', scopeType: 'SCHOOL', provinceCode: '01',
+    targetSchoolName: 'Trường A', blueprintSourceType: 'UNSPECIFIED', blueprintSourceDecision: 'UNVERIFIED',
+    blueprintSourceEvidence: null, blueprintSourceReviewNote: null, revision: 1,
+    approvedAt: '2026-12-18T08:00:00Z', publishedAt: null, history: [{ lessons: [lesson] }]
+  };
+  const actions: string[] = [];
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST') {
+      actions.push(path);
+      const body = JSON.parse(String(init.body));
+      if (path.endsWith('/rule-source/review')) {
+        flow.blueprintSourceType = body.sourceType;
+        flow.blueprintSourceDecision = body.decision;
+        flow.blueprintSourceEvidence = body.evidence;
+        flow.blueprintSourceReviewNote = body.note;
+      }
+      if (path.endsWith('/citations/review')) {
+        lesson.citationReviews = body.citations.map((citation: { text: string; decision: string; evidence: string; note: string }) => ({
+          text: citation.text, status: citation.decision, evidence: citation.evidence,
+          reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: citation.note
+        }));
+      }
+      if (path.endsWith('/publish')) flow.publishedAt = '2026-12-18T08:01:00Z';
+      return new Response(JSON.stringify({ id: flow.id }), { status: 200 });
+    }
+    const data = path === '' ? [flow] : path === 'review-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'review-flow');
+
+  await user.selectOptions(screen.getByLabelText('Quyết định rà soát quy chế'), 'ACCEPTED_UNRESOLVED');
+  await user.type(screen.getByLabelText('Ghi chú rà soát quy chế'), 'Đã ghi nhận văn bản chưa đối chiếu.');
+  await user.click(screen.getByRole('button', { name: 'Lưu rà soát nguồn quy chế' }));
+  await user.selectOptions(screen.getByLabelText('Quyết định cho trích dẫn Trang 12'), 'ACCEPTED_UNRESOLVED');
+  await user.type(screen.getByLabelText('Ghi chú cho trích dẫn Trang 12'), 'Chấp nhận có ghi nhận.');
+  await user.click(screen.getByRole('button', { name: 'Lưu rà soát trích dẫn' }));
+
+  expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Xuất bản chương trình' }));
+  expect(actions).toEqual(['review-flow/rule-source/review', 'review-flow/citations/review', 'review-flow/publish']);
+});
