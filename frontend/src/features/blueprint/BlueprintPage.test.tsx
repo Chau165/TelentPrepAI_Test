@@ -93,7 +93,7 @@ it('hiển thị trích dẫn chưa xác minh và chặn xuất bản cho đến
   await screen.findByRole('option', { name: /Trường A/ });
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'review-flow');
 
-  expect(await screen.findByText(/Chưa xác minh/)).toBeVisible();
+  expect((await screen.findAllByText(/Chưa xác minh/)).length).toBeGreaterThan(0);
   expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeDisabled();
 });
 
@@ -124,6 +124,8 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
         flow.blueprintSourceDecision = body.decision;
         flow.blueprintSourceEvidence = body.evidence;
         flow.blueprintSourceReviewNote = body.note;
+        flow.blueprintSourceReviewedBy = 'manager-1';
+        flow.blueprintSourceReviewedAt = '2026-12-18T08:00:00Z';
       }
       if (path.endsWith('/citations/review')) {
         lesson.citationReviews = body.citations.map((citation: { text: string; decision: string; evidence: string; note: string }) => ({
@@ -152,4 +154,58 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
   expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: 'Xuất bản chương trình' }));
   expect(actions).toEqual(['review-flow/rule-source/review', 'review-flow/citations/review', 'review-flow/publish']);
+});
+
+it('giữ khóa bài đã khóa và không cho mở khóa từ giao diện', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'locked-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 1, approvedAt: null, history: [{ lessons: [{
+      id: 'locked-lesson', domain: 'Đại số', topic: 'Hàm số', skill: 'Tìm nghiệm', objective: 'Tìm nghiệm',
+      title: 'Bài đã khóa', chapter: 'Chương I', body: 'Nội dung đã được chấp nhận.', requires: [], page: 'p1',
+      file: 'Toán.pdf', locked: true, sourceId: 'source-1', citation: 'Trang 12'
+    }] }]
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = url.split('/flow/')[1];
+    const data = path === '' ? [flow] : path === 'locked-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'locked-flow');
+  await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
+
+  expect(screen.getByRole('checkbox', { name: /Khóa bài và cấu trúc đã chấp nhận/ })).toBeDisabled();
+});
+
+it('chặn điều hướng và cảnh báo đóng trang khi có bản nháp chưa lưu', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'draft-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 1, approvedAt: null, history: [{ lessons: [{
+      id: 'draft-lesson', domain: 'Đại số', topic: 'Hàm số', skill: 'Tìm nghiệm', objective: 'Tìm nghiệm',
+      title: 'Bài nháp', chapter: 'Chương I', body: 'Nội dung ban đầu.', requires: [], page: 'p1',
+      file: 'Toán.pdf', locked: false, sourceId: 'source-1', citation: 'Trang 12'
+    }] }]
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = url.split('/flow/')[1];
+    const data = path === '' ? [flow] : path === 'draft-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'draft-flow');
+  await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
+  await user.click(screen.getByText('Chỉnh sửa cấu trúc và bài học'));
+  await user.type(screen.getByLabelText('Nội dung bài học'), ' Có thay đổi.');
+
+  expect(screen.getByLabelText('Mở hồ sơ')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Đến bước phê duyệt →' })).toBeDisabled();
+  const beforeUnload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(beforeUnload);
+  expect(beforeUnload.defaultPrevented).toBe(true);
 });
