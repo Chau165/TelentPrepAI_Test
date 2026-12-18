@@ -80,6 +80,7 @@ public static class BlueprintFlow
             }
             return Results.Ok(sources.Select(AcademicCurriculumEndpoints.PublicManifest));
         });
+        routes.MapDelete("/{id:guid}/sources/{sourceId:guid}", DeleteSource);
         routes.MapGet("/", async (HttpContext h, ExamReadinessDbContext db, CancellationToken ct) =>
             await db.Database.SqlQuery<FlowSummary>($"SELECT TOP 100 f.Id,t.name Exam,s.name School,f.Revision,f.ApprovedAt,f.PublishedAt FROM dbo.academic_flows f JOIN dbo.exam_tracks t ON t.id=f.TrackId JOIN dbo.schools s ON s.id=f.SchoolId WHERE OwnerId={Actor(h)} ORDER BY f.CreatedAt DESC").ToListAsync(ct));
         routes.MapGet("/{id:guid}", async (Guid id, HttpContext h, ExamReadinessDbContext db, CancellationToken ct) =>
@@ -110,6 +111,32 @@ public static class BlueprintFlow
     }
 
     public record FlowSummary(Guid Id, string Exam, string School, int Revision, DateTime? ApprovedAt, DateTime? PublishedAt);
+
+    private static async Task<IResult> DeleteSource(Guid id, Guid sourceId, HttpContext h, ExamReadinessDbContext db,
+        SourceStagingService staging, AcademicAuthService auth, CancellationToken ct)
+    {
+        var actor = Actor(h);
+        var flow = await Load(db, actor, id, ct);
+        if (flow == null) return NotFound("Hồ sơ");
+        if (flow.ApprovedAt != null || flow.PublishedAt != null)
+            return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể xóa tài liệu.");
+
+        var manifest = await staging.GetAsync(sourceId, ct);
+        if (manifest == null || manifest.FlowId != flow.Id || manifest.UploadedBy != actor)
+            return NotFound("Tài liệu");
+        if (manifest.LearningMaterialId != null ||
+            await db.LearningMaterials.AnyAsync(m => m.Id == manifest.Id || m.StorageUri == $"local-staging://{manifest.Id:N}/{manifest.StoredFileName}", ct))
+            return Conflict("Tài liệu đã được liên kết vào kho học liệu, không thể xóa.");
+
+        var history = JsonSerializer.Deserialize<BlueprintRevision[]>(flow.History) ?? [];
+        if (history.Any(rev => rev?.Lessons?.Any(lesson => lesson.SourceId == sourceId) == true))
+            return Conflict("Tài liệu đã được sử dụng trong bản thiết kế, không thể xóa.");
+
+        await staging.DeleteAsync(sourceId, ct);
+        await AuditQuietlyAsync(auth, actor, "FLOW_SOURCE_DELETED", "source_staging", sourceId,
+            new { FlowId = id, manifest.OriginalFileName, manifest.Status }, ct);
+        return Results.Ok(new { id = sourceId, deleted = true });
+    }
 
     private static async Task<IResult> Decide(Guid id, Decision body, bool publish, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct)
     {

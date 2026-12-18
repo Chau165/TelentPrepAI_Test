@@ -255,6 +255,9 @@ public static class BlueprintBook
             if (pageIds.Distinct().Count() != pageIds.Count || (job.PageIds.Count > 0 && !job.PageIds.SequenceEqual(pageIds)))
                 throw new AcademicValidationException("Danh sách trang DeepTutor bị trùng hoặc đã thay đổi. Cần rà soát trước khi tiếp tục.");
             job.PageIds = pageIds;
+            job.Stage = "COMPILING_PAGES";
+            job.CreatedDraftUnits = 0;
+            await staging.SaveJobAsync(job, ct);
             var ids = pages.ToDictionary(x => x.page, _ => Guid.NewGuid());
             var rows = new List<BlueprintLesson>();
             foreach (var (ch, page) in pages)
@@ -291,12 +294,9 @@ public static class BlueprintBook
                     CitationReviews = citations.Select(text => new BlueprintCitationEvidence(text, "UNVERIFIED", null, null, null, null)).ToArray(),
                     SkillProposals = taxonomy.Skills
                 };
-                if (target != null)
-                {
-                    rows.Add(row);
-                    continue;
-                }
                 rows.Add(row);
+                job.CreatedDraftUnits = rows.Count;
+                await staging.SaveJobAsync(job, ct);
             }
             BlueprintLesson[] result;
             if (target == null) result = [.. previous, .. rows];

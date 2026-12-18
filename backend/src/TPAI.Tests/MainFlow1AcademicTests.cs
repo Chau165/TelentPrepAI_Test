@@ -66,6 +66,11 @@ public sealed class MainFlow1AcademicTests
             var loaded = await service.GetAsync(manifest.Id, CancellationToken.None);
             Assert.Equal(manifest.Sha256, loaded!.Sha256);
 
+            Assert.True(await service.DeleteAsync(manifest.Id, CancellationToken.None));
+            Assert.False(File.Exists(service.GetStoredFilePath(manifest)));
+            Assert.Null(await service.GetAsync(manifest.Id, CancellationToken.None));
+            Assert.False(await service.DeleteAsync(manifest.Id, CancellationToken.None));
+
             // MIME spoofing: exe bytes named .pdf must be rejected by signature check.
             await Assert.ThrowsAsync<AcademicValidationException>(() =>
                 service.StageAsync(new MemoryStream([0x4D, 0x5A, 0x90, 0x00]), "fake.pdf", "application/pdf", null, null, Guid.NewGuid(), CancellationToken.None));

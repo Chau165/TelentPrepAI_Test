@@ -246,3 +246,151 @@ it('hiện trạng thái chờ khi sinh nội dung và cho phép thử lại sau
   expect(await screen.findByRole('button', { name: 'Rà soát nội dung →' })).toBeVisible();
   expect(attempts).toBe(2);
 });
+
+it('cho phép xóa tài liệu chưa đưa vào bản thiết kế và ẩn nút xóa với tài liệu đã dùng', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'src-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 1, approvedAt: null, history: [{
+      note: 'v1',
+      lessons: [{
+        id: 'l-1', domain: 'Đại số', topic: 'Hàm số', skill: 'Tìm nghiệm', objective: 'Tìm nghiệm',
+        title: 'Bài 1', chapter: 'Chương I', body: 'Nội dung.', requires: [], page: 'p1',
+        file: 'DaDung.pdf', locked: false, sourceId: 'src-used', citation: 'Trang 1'
+      }]
+    }]
+  };
+  let stagedSources = [
+    { id: 'src-used', originalFileName: 'DaDung.pdf', sizeBytes: 2048, status: 'INDEXED', lastError: null },
+    { id: 'src-new', originalFileName: 'MoiTaiLen.pdf', sizeBytes: 4096, status: 'INDEXED', lastError: null }
+  ];
+  const deletedPaths: string[] = [];
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'DELETE') {
+      deletedPaths.push(path);
+      const removedId = path.split('/').pop();
+      stagedSources = stagedSources.filter((s) => s.id !== removedId);
+      return new Response(JSON.stringify({ id: removedId, deleted: true }), { status: 200 });
+    }
+    const data = path === '' ? [flow] : path === 'src-flow' ? flow : path === 'src-flow/sources' ? stagedSources : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'src-flow');
+  await user.click(screen.getByRole('button', { name: /Tài liệu/ }));
+
+  expect(await screen.findByText('DaDung.pdf')).toBeVisible();
+  expect(screen.getByText('MoiTaiLen.pdf')).toBeVisible();
+  const deleteButtons = screen.getAllByRole('button', { name: 'Xóa tài liệu' });
+  expect(deleteButtons).toHaveLength(1);
+
+  await user.click(deleteButtons[0]);
+  expect(deletedPaths).toEqual(['src-flow/sources/src-new']);
+  expect(await screen.findByText('DaDung.pdf')).toBeVisible();
+  expect(screen.queryByText('MoiTaiLen.pdf')).toBeNull();
+});
+
+it('hiển thị thanh tiến trình thực tế theo giai đoạn và số trang khi AI đang sinh bản thiết kế', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'prog-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 0, approvedAt: null, history: []
+  };
+  let finishGenerate!: (response: Response) => void;
+  let started = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url.includes('/generation-jobs')) {
+      return new Response(JSON.stringify(started ? [{
+        id: 'job-1',
+        curriculumVersionId: 'prog-flow',
+        idempotencyKey: 'k1',
+        status: 'RUNNING',
+        stage: 'COMPILING_PAGES',
+        knowledgeBaseName: 'tpai-src1',
+        externalBookId: 'bk-1',
+        pageCount: 4,
+        createdDraftUnits: 2,
+        lastError: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }] : []), { status: 200 });
+    }
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST' && path === 'prog-flow/revisions') {
+      started = true;
+      return await new Promise<Response>((resolve) => { finishGenerate = resolve; });
+    }
+    const data = path === '' ? [flow] : path === 'prog-flow' ? flow : path === 'prog-flow/sources' ? [{
+      id: 'src1', originalFileName: 'Toán.pdf', sizeBytes: 1024, status: 'INDEXED', knowledgeBaseName: 'tpai-src1', lastError: null
+    }] : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'prog-flow');
+  await user.click(await screen.findByRole('button', { name: 'Sinh bản thiết kế AI' }));
+
+  expect(await screen.findByText(/Đang soạn chi tiết bài học \(2\/4 trang\)/)).toBeVisible();
+  const bar = screen.getByRole('progressbar', { name: 'DeepTutor đang đọc tài liệu và soạn bài…' });
+  expect(bar).toHaveAttribute('aria-valuenow', '77');
+
+  started = false;
+  finishGenerate(new Response(JSON.stringify({ id: flow.id }), { status: 200 }));
+  expect(await screen.findByRole('button', { name: 'Rà soát nội dung →' })).toBeVisible();
+});
+
+it('khôi phục thanh tiến trình khi có tác vụ đang chạy trên server và báo rõ khi tác vụ đã dừng lỗi', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'resume-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 0, approvedAt: null, history: []
+  };
+  let jobStatus: 'RUNNING' | 'FAILED' = 'RUNNING';
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/generation-jobs')) {
+      return new Response(JSON.stringify([{
+        id: 'job-resume',
+        curriculumVersionId: 'resume-flow',
+        idempotencyKey: 'k2',
+        status: jobStatus,
+        stage: 'SPINE_CONFIRMED',
+        knowledgeBaseName: 'tpai-src2',
+        externalBookId: 'bk-2',
+        pageCount: 4,
+        createdDraftUnits: 0,
+        lastError: jobStatus === 'FAILED' ? 'DeepTutor chưa trả taxonomy.' : null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }]), { status: 200 });
+    }
+    const path = url.split('/flow/')[1];
+    const data = path === '' ? [flow] : path === 'resume-flow' ? flow : path === 'resume-flow/sources' ? [{
+      id: 'src2', originalFileName: 'Toán.pdf', sizeBytes: 1024, status: 'INDEXED', knowledgeBaseName: 'tpai-src2', lastError: null
+    }] : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { unmount } = render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'resume-flow');
+
+  const bar = await screen.findByRole('progressbar', { name: 'DeepTutor đang đọc tài liệu và soạn bài…' });
+  expect(bar).toHaveAttribute('aria-valuenow', '56');
+  unmount();
+
+  jobStatus = 'FAILED';
+  const client2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client2}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'resume-flow');
+  expect(await screen.findByText(/Tác vụ DeepTutor gần nhất đã dừng \(FAILED\)/)).toBeVisible();
+  expect(screen.getByText(/SPINE_CONFIRMED \(0\/4 trang\)/)).toBeVisible();
+});

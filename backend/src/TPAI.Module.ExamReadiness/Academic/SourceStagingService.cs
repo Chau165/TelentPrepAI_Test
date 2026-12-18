@@ -118,6 +118,16 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
     public async Task SaveAsync(StagedSourceManifest manifest, CancellationToken ct) =>
         await WriteManifestAsync(Path.Combine(SourcesDir, manifest.Id.ToString("N"), "manifest.json"), manifest, ct);
 
+    public Task<bool> DeleteAsync(Guid id, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var dir = Path.Combine(SourcesDir, id.ToString("N"));
+        EnsureUnderRoot(dir);
+        if (!Directory.Exists(dir)) return Task.FromResult(false);
+        Directory.Delete(dir, recursive: true);
+        return Task.FromResult(true);
+    }
+
     /// <summary>All staged-source manifests (for KB authorization scoping). Corrupt entries are skipped.</summary>
     public async Task<IReadOnlyList<StagedSourceManifest>> ListManifestsAsync(CancellationToken ct)
     {

@@ -90,6 +90,49 @@ const citationsFor = (lesson: Lesson): CitationReview[] => lesson.citationReview
 
 type RuleSourceDraft = { sourceType: string; decision: string; evidence: string; note: string };
 type CitationDraft = { decision: string; evidence: string; note: string };
+type GenerationRun = { startedAt: number; knowledgeBaseName?: string };
+type UploadProgress = { current: number; total: number; fileName: string; phase: 'staging' | 'indexing' };
+type GenerationJobSummary = Awaited<ReturnType<typeof academicApi.listJobs>>[number];
+
+const generationMilestones = [
+  { key: 'QUEUED', label: 'Khởi tạo' },
+  { key: 'BOOK_CREATED', label: 'Tạo sách AI' },
+  { key: 'PROPOSAL_CONFIRMED', label: 'Đề cương' },
+  { key: 'SPINE_CONFIRMED', label: 'Khung chương' },
+  { key: 'COMPILING_PAGES', label: 'Soạn bài học' }
+] as const;
+
+const formatElapsed = (seconds: number) => {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const generationProgressFor = (job?: GenerationJobSummary) => {
+  switch (job?.stage) {
+    case 'BOOK_CREATED':
+      return { stepIndex: 1, percent: 25, detail: 'Bước 2/5: Đã tạo khung sách AI, đang xác nhận đề cương…' };
+    case 'PROPOSAL_CONFIRMED':
+      return { stepIndex: 2, percent: 42, detail: 'Bước 3/5: Đã xác nhận đề cương, đang dựng cấu trúc chương…' };
+    case 'SPINE_CONFIRMED':
+      return { stepIndex: 3, percent: 56, detail: 'Bước 4/5: Đã dựng cấu trúc chương, đang chuẩn bị danh sách trang…' };
+    case 'COMPILING_PAGES': {
+      const total = job.pageCount > 0 ? job.pageCount : 0;
+      const done = total > 0 ? Math.min(job.createdDraftUnits, total) : job.createdDraftUnits;
+      const percent = total > 0 ? Math.min(95, 58 + Math.round((done / total) * 37)) : 65;
+      const detail = total > 0
+        ? `Bước 5/5: Đang soạn chi tiết bài học (${done}/${total} trang)…`
+        : 'Bước 5/5: Đang soạn chi tiết từng trang bài học…';
+      return { stepIndex: 4, percent, detail };
+    }
+    case 'CONTENT_RETRIEVED':
+    case 'PERSISTED':
+    case 'COMPLETED':
+      return { stepIndex: 5, percent: 100, detail: 'Đã soạn xong toàn bộ bài học, đang lưu phiên bản vào hồ sơ…' };
+    default:
+      return { stepIndex: 0, percent: 10, detail: 'Bước 1/5: Đang khởi tạo tác vụ và gửi tài liệu sang DeepTutor…' };
+  }
+};
 
 export function BlueprintPage() {
   const cache = useQueryClient();
@@ -100,6 +143,9 @@ export function BlueprintPage() {
     document.querySelector('.bp')?.scrollIntoView?.({ block: 'start' });
   }
   const [busy, setBusy] = useState('');
+  const [generationRun, setGenerationRun] = useState<GenerationRun | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, fail] = useState('');
   const [edits, edit] = useState<Lesson[]>();
   const [feedback, say] = useState('');
@@ -123,6 +169,72 @@ export function BlueprintPage() {
     queryFn: () => request<Awaited<ReturnType<typeof academicApi.listSources>>>(base + id + '/sources'),
     refetchInterval: (q) => (q.state.data?.some((m) => m.status === 'INDEXING') ? 4000 : false)
   });
+  const generationJobs = useQuery({
+    queryKey: ['flow-generation-jobs', id],
+    enabled: !!id && (step === 1 || !!generationRun),
+    queryFn: () => academicApi.listJobs(),
+    refetchInterval: (q) => {
+      if (generationRun) return 2000;
+      const running = q.state.data?.some(
+        (job) => job.curriculumVersionId === id && (job.status === 'RUNNING' || job.status === 'QUEUED')
+      );
+      return running ? 2000 : false;
+    },
+    retry: false
+  });
+  const flowJobs = (generationJobs.data ?? []).filter((job) => job.curriculumVersionId === id);
+  const latestFlowJob = flowJobs[0];
+  const runningServerJob = flowJobs.find((job) => job.status === 'RUNNING' || job.status === 'QUEUED');
+  const activeGenerationJob = generationRun
+    ? flowJobs.find((job) => {
+        if (
+          generationRun.knowledgeBaseName &&
+          job.knowledgeBaseName &&
+          job.knowledgeBaseName !== generationRun.knowledgeBaseName
+        ) {
+          return false;
+        }
+        if (job.status === 'RUNNING' || job.status === 'QUEUED') return true;
+        const updatedMs = Date.parse(job.updatedAt);
+        return Number.isFinite(updatedMs) && updatedMs >= generationRun.startedAt - 5000;
+      })
+    : runningServerJob;
+  const isTrackingGeneration = !!generationRun || !!runningServerJob;
+  const generationProgress = isTrackingGeneration ? generationProgressFor(activeGenerationJob) : null;
+  const stoppedFlowJob =
+    !isTrackingGeneration &&
+    !uploadProgress &&
+    step === 1 &&
+    latestFlowJob &&
+    (latestFlowJob.status === 'FAILED' || latestFlowJob.status === 'BLOCKED')
+      ? latestFlowJob
+      : undefined;
+  const stoppedProgress = stoppedFlowJob ? generationProgressFor(stoppedFlowJob) : null;
+  const progressTitle = busy || (runningServerJob ? 'DeepTutor đang đọc tài liệu và soạn bài…' : '');
+  const activeProgress = generationProgress
+    ? {
+        percent: generationProgress.percent,
+        detail: generationProgress.detail,
+        stepIndex: generationProgress.stepIndex,
+        showMilestones: true
+      }
+    : uploadProgress
+      ? {
+          percent: Math.min(
+            95,
+            Math.round(
+              ((uploadProgress.current - 1) / Math.max(uploadProgress.total, 1)) * 100 +
+                (uploadProgress.phase === 'staging' ? 35 : 75) / Math.max(uploadProgress.total, 1)
+            )
+          ),
+          detail:
+            uploadProgress.phase === 'staging'
+              ? `Đang tải tệp ${uploadProgress.current}/${uploadProgress.total}: ${uploadProgress.fileName}`
+              : `Đang lập chỉ mục DeepTutor (${uploadProgress.current}/${uploadProgress.total}): ${uploadProgress.fileName}`,
+          stepIndex: -1,
+          showMilestones: false
+        }
+      : null;
   const flow = detail.data;
   const rows = edits ?? flow?.history[flow.revision - 1]?.lessons ?? [];
   const row = rows[selected];
@@ -153,6 +265,19 @@ export function BlueprintPage() {
     setRuleSourceDirty(false);
     setCitationDirty(false);
   }, [flow?.id, flow?.revision]);
+
+  const activeStartedMs = generationRun?.startedAt ?? (runningServerJob ? Date.parse(runningServerJob.createdAt) : 0);
+  useEffect(() => {
+    if (!isTrackingGeneration && !uploadProgress) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = activeStartedMs && Number.isFinite(activeStartedMs) ? activeStartedMs : Date.now();
+    const updateElapsed = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [isTrackingGeneration, uploadProgress, activeStartedMs]);
 
   useEffect(() => {
     if (!edits && !reviewDirty) return;
@@ -187,20 +312,32 @@ export function BlueprintPage() {
       setBusy('');
     }
   }
-  function mutate(action: string, body: object, n: number, label: string) {
+  function mutate(action: string, body: object, n: number, label: string, knowledgeBaseName?: string) {
+    const isAiGeneration =
+      action.endsWith('/revisions') && ('sourceId' in body || 'target' in body);
     return run(label, async () => {
-      const result = await post(action, { ...body, revision: flow?.revision });
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ['flow', result.id] }),
-        cache.invalidateQueries({ queryKey: ['flow-list'] })
-      ]);
-      setId(result.id);
-      go(n);
-      edit(undefined);
-      say('');
-      setCompare(-1);
-      if (!action) pick(0);
-      if (action.endsWith('/approve') || action.endsWith('/publish')) await cache.invalidateQueries();
+      if (isAiGeneration) setGenerationRun({ startedAt: Date.now(), knowledgeBaseName });
+      try {
+        const pending = post(action, { ...body, revision: flow?.revision });
+        if (isAiGeneration) void cache.invalidateQueries({ queryKey: ['flow-generation-jobs', id] });
+        const result = await pending;
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ['flow', result.id] }),
+          cache.invalidateQueries({ queryKey: ['flow-list'] })
+        ]);
+        setId(result.id);
+        go(n);
+        edit(undefined);
+        say('');
+        setCompare(-1);
+        if (!action) pick(0);
+        if (action.endsWith('/approve') || action.endsWith('/publish')) await cache.invalidateQueries();
+      } finally {
+        if (isAiGeneration) {
+          setGenerationRun(null);
+          void cache.invalidateQueries({ queryKey: ['flow-generation-jobs', id] });
+        }
+      }
     });
   }
   function change(patch: Partial<Lesson>) {
@@ -305,7 +442,47 @@ export function BlueprintPage() {
           </button>
         ))}
       </nav>
-      {(busy || detail.isLoading) && <p role="status">{busy || 'Đang mở hồ sơ…'}</p>}
+      {(busy || detail.isLoading || isTrackingGeneration) &&
+        (activeProgress ? (
+          <div role="status" className="bp-progress-card">
+            <div className="bp-progress-head">
+              <strong>{progressTitle}</strong>
+              <span className="bp-progress-meta">
+                {activeProgress.percent}% · {formatElapsed(elapsedSec)}
+              </span>
+            </div>
+            <div
+              className="bp-progress-track"
+              role="progressbar"
+              aria-label={progressTitle}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={activeProgress.percent}
+            >
+              <div className="bp-progress-fill" style={{ width: `${activeProgress.percent}%` }} />
+            </div>
+            <p className="bp-progress-detail">{activeProgress.detail}</p>
+            {activeProgress.showMilestones && (
+              <ol className="bp-progress-steps">
+                {generationMilestones.map((milestone, index) => {
+                  const done = index < activeProgress.stepIndex;
+                  const active = index === activeProgress.stepIndex;
+                  return (
+                    <li
+                      key={milestone.key}
+                      className={done ? 'is-done' : active ? 'is-active' : undefined}
+                    >
+                      <span>{done ? '✓' : index + 1}</span>
+                      {milestone.label}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        ) : (
+          <p role="status">{busy || 'Đang mở hồ sơ…'}</p>
+        ))}
       {(error || queryError) && <p role="alert">{error || toUserMessage(queryError)}</p>}
       <fieldset disabled={!!busy}>
         {step === 0 &&
@@ -327,6 +504,26 @@ export function BlueprintPage() {
           <>
             <h2>Tài liệu học tập</h2>
             <p>Chỉ tải giáo trình và bài học. Quy chế tuyển sinh lấy từ văn bản đã khai báo ở bước 1.</p>
+            {stoppedFlowJob && stoppedProgress && (
+              <div className="bp-progress-card is-stopped">
+                <div className="bp-progress-head">
+                  <strong>Tác vụ DeepTutor gần nhất đã dừng ({stoppedFlowJob.status})</strong>
+                  <span className="bp-progress-meta">
+                    {stoppedProgress.percent}% · {new Date(stoppedFlowJob.updatedAt).toLocaleTimeString('vi-VN')}
+                  </span>
+                </div>
+                <div className="bp-progress-track">
+                  <div className="bp-progress-fill is-stopped" style={{ width: `${stoppedProgress.percent}%` }} />
+                </div>
+                <p className="bp-progress-detail">
+                  Dừng tại giai đoạn: {stoppedFlowJob.stage}
+                  {stoppedFlowJob.pageCount > 0
+                    ? ` (${stoppedFlowJob.createdDraftUnits}/${stoppedFlowJob.pageCount} trang)`
+                    : ''}
+                  {stoppedFlowJob.lastError ? ` — ${stoppedFlowJob.lastError}` : ''}
+                </p>
+              </div>
+            )}
             <label className="bp-upload">
               Chọn tài liệu · PDF, DOCX, TXT, MD, PNG, JPG
               <input
@@ -337,13 +534,20 @@ export function BlueprintPage() {
                   const files = Array.from(e.target.files ?? []);
                   e.target.value = '';
                   void run('Đang tải lên và lập chỉ mục…', async () => {
-                    for (const file of files) {
-                      const staged = await academicApi.stageSource(file, file.name, undefined, id);
-                      try {
-                        await academicApi.indexSource(staged.id);
-                      } finally {
-                        await sources.refetch();
+                    try {
+                      for (let i = 0; i < files.length; i++) {
+                        const file = files[i];
+                        setUploadProgress({ current: i + 1, total: files.length, fileName: file.name, phase: 'staging' });
+                        const staged = await academicApi.stageSource(file, file.name, undefined, id);
+                        setUploadProgress({ current: i + 1, total: files.length, fileName: file.name, phase: 'indexing' });
+                        try {
+                          await academicApi.indexSource(staged.id);
+                        } finally {
+                          await sources.refetch();
+                        }
                       }
+                    } finally {
+                      setUploadProgress(null);
                     }
                   });
                 }}
@@ -352,47 +556,71 @@ export function BlueprintPage() {
             {sources.isLoading
               ? 'Đang đọc tài liệu…'
               : !sources.data?.length && <p>Chưa có tài liệu trong hồ sơ.</p>}
-            {sources.data?.map((m) => (
-              <section key={m.id} className="bp-bar">
-                <div>
-                  <strong>{m.originalFileName}</strong>
-                  <p>
-                    {states[m.status] || m.status} · {Math.ceil(m.sizeBytes / 1024)} KB {m.lastError}
-                  </p>
-                </div>
-                {rows.some((l) => l.sourceId === m.id) ? (
-                  <small>Đã đưa vào bản thiết kế</small>
-                ) : m.status === 'INDEXED' ? (
-                  <Button
-                    onClick={() =>
-                      mutate(
-                        id + '/revisions',
-                        { sourceId: m.id },
-                        2,
-                        'DeepTutor đang đọc tài liệu và soạn bài…'
-                      )
-                    }
-                  >
-                    Sinh bản thiết kế AI
-                  </Button>
-                ) : (
-                  <Button
-                    variant="secondary"
-                    onClick={() =>
-                      run('Đang kiểm tra chỉ mục…', async () => {
-                        try {
-                          await academicApi.indexSource(m.id);
-                        } finally {
-                          await sources.refetch();
-                        }
-                      })
-                    }
-                  >
-                    Kiểm tra / thử lại
-                  </Button>
-                )}
-              </section>
-            ))}
+            {sources.data?.map((m) => {
+              const usedInBlueprint =
+                rows.some((l) => l.sourceId === m.id) ||
+                flow.history.some((rev) => rev.lessons.some((l) => l.sourceId === m.id));
+              return (
+                <section key={m.id} className="bp-bar">
+                  <div>
+                    <strong>{m.originalFileName}</strong>
+                    <p>
+                      {states[m.status] || m.status} · {Math.ceil(m.sizeBytes / 1024)} KB {m.lastError}
+                    </p>
+                  </div>
+                  {usedInBlueprint ? (
+                    <small>Đã đưa vào bản thiết kế</small>
+                  ) : (
+                    <div className="bp-actions">
+                      {m.status === 'INDEXED' ? (
+                        <Button
+                          onClick={() =>
+                            mutate(
+                              id + '/revisions',
+                              { sourceId: m.id },
+                              2,
+                              'DeepTutor đang đọc tài liệu và soạn bài…',
+                              m.knowledgeBaseName ?? undefined
+                            )
+                          }
+                        >
+                          Sinh bản thiết kế AI
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            run('Đang kiểm tra chỉ mục…', async () => {
+                              try {
+                                await academicApi.indexSource(m.id);
+                              } finally {
+                                await sources.refetch();
+                              }
+                            })
+                          }
+                        >
+                          Kiểm tra / thử lại
+                        </Button>
+                      )}
+                      <Button
+                        variant="danger"
+                        onClick={() => {
+                          if (!window.confirm(`Xóa tài liệu "${m.originalFileName}" khỏi hồ sơ này?`)) return;
+                          void run('Đang xóa tài liệu…', async () => {
+                            await request<{ id: string; deleted: boolean }>(`${base}${id}/sources/${m.id}`, {
+                              method: 'DELETE'
+                            });
+                            await sources.refetch();
+                          });
+                        }}
+                      >
+                        Xóa tài liệu
+                      </Button>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </>
         )}
         {step === 2 && flow && (
