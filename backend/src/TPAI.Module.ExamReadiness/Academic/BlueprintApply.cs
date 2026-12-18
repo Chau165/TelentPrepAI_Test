@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Domain;
 using TPAI.Module.ExamReadiness.Infrastructure;
@@ -17,11 +18,15 @@ public static class BlueprintApply
         bool publish, decimal maxScore, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
-        var current = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WITH (UPDLOCK) WHERE Id={flow.Id} AND OwnerId={flow.OwnerId}").SingleAsync(ct);
+        var current = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WITH (UPDLOCK) WHERE Id={flow.Id} AND OwnerId={flow.OwnerId}").SingleOrDefaultAsync(ct)
+            ?? throw new AcademicValidationException("Không tìm thấy hồ sơ hoặc không có quyền thực hiện.");
         if (current.Revision != revision || revision < 1) throw new AcademicValidationException("Cần xem lại phiên bản mới nhất.");
         if (publish && current.ApprovedAt == null) throw new AcademicValidationException("Phải duyệt trước khi xuất bản.");
         if (current.PublishedAt != null || (!publish && current.ApprovedAt != null)) return false;
-        var rows = JsonSerializer.Deserialize<BlueprintRevision[]>(current.History)!.Last().Lessons;
+        var currentHistory = JsonSerializer.Deserialize<BlueprintRevision[]>(current.History) ?? [];
+        if (currentHistory.Length < current.Revision || currentHistory[current.Revision - 1]?.Lessons is null)
+            throw new AcademicValidationException("Thiếu lịch sử bản thiết kế.");
+        var rows = currentHistory[current.Revision - 1].Lessons;
         BlueprintBook.Validate(rows);
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
@@ -39,47 +44,76 @@ public static class BlueprintApply
                 rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
                 rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
                 rule.BlueprintSourceReviewNote);
-            var cohort = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WHERE SchoolId={current.SchoolId} AND TrackId={current.TrackId} AND AcademicYear={current.AcademicYear}").ToListAsync(ct);
+            var cohort = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WITH (UPDLOCK) WHERE SchoolId={current.SchoolId} AND TrackId={current.TrackId} AND AcademicYear={current.AcademicYear}").ToListAsync(ct);
             var cohortRows = new List<(FlowRow Flow, BlueprintLesson[] Lessons)>();
             foreach (var member in cohort)
             {
                 if (member.Revision < 1) throw new AcademicValidationException("Mọi môn của kỳ thi phải có bản thiết kế trước khi xuất bản.");
                 var history = JsonSerializer.Deserialize<BlueprintRevision[]>(member.History) ?? [];
-                if (history.Length < member.Revision) throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
+                if (history.Length < member.Revision || history[member.Revision - 1]?.Lessons is null)
+                    throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
                 var memberLessons = history[member.Revision - 1].Lessons;
                 BlueprintBook.Validate(memberLessons);
                 cohortRows.Add((member, memberLessons));
             }
-            var citations = cohortRows.SelectMany(x => x.Lessons).SelectMany(BlueprintBook.CitationsForReview).ToArray();
-            BlueprintPublicationPolicy.ValidatePublication(ruleSource, school.Name, school.ProvinceCode,
-                current.AcademicYear, citations, cohort.Count, cohort.Count(x => x.ApprovedAt != null));
+
+            var citationsByLessonId = ValidateCohortCitations(
+                ruleSource,
+                school.Name,
+                school.ProvinceCode,
+                current.AcademicYear,
+                cohortRows,
+                cohort.Count,
+                cohort.Count(x => x.ApprovedAt != null));
 
             var curriculum = await db.CurriculumVersions.SingleAsync(x => x.Id == curriculumId, ct);
             if (cohortRows.Any(x => x.Flow.CurriculumId != curriculum.Id))
                 throw new AcademicValidationException("Các môn chưa cùng trỏ tới chương trình học được chia sẻ.");
-            var lessonIds = cohortRows.SelectMany(x => x.Lessons).Select(x => x.Id).ToArray();
+            var lessonIds = citationsByLessonId.Keys.ToArray();
+            var unitIds = await db.CurriculumUnits
+                .Where(u => u.CurriculumVersionId == curriculum.Id && u.UnitType == "LESSON" && u.IsActive && lessonIds.Contains(u.Id))
+                .Select(u => u.Id)
+                .ToListAsync(ct);
             var lessons = await db.LessonContents.Where(x => lessonIds.Contains(x.CurriculumUnitId)).ToListAsync(ct);
-            if (curriculum.Status != "DRAFT" || lessons.Count != lessonIds.Length || lessons.Any(x => x.ApprovalStatus != "DRAFT") || !NonEmpty(rule.SourceReference, 1000))
+            if (curriculum.Status != "DRAFT" || unitIds.Count != lessonIds.Length || lessons.Count != lessonIds.Length ||
+                lessons.Any(x => x.ApprovalStatus != "DRAFT") || !NonEmpty(rule.SourceReference, 1000))
                 throw new AcademicValidationException("Cần đủ bài nháp và nguồn quy chế trước khi xuất bản.");
+            var lessonsByUnitId = IndexLessonsByUnitId(lessons);
+
+            var lessonUpdates = new List<(LessonContent Lesson, string ContentJson)>(lessons.Count);
             foreach (var (member, memberLessons) in cohortRows)
             {
                 foreach (var source in memberLessons.GroupBy(r => r.SourceId))
                 {
                     var m = await staging.GetAsync(source.Key, ct);
                     if (m == null || m.FlowId != member.Id || m.UploadedBy != member.OwnerId || m.Status != "INDEXED" ||
-                        source.Any(row => !lessons.Any(l => l.SourceMaterialId == source.Key && l.CurriculumUnitId == row.Id && l.Title == row.Title)))
+                        source.Any(row => row.Hash != m.Sha256 || row.File != m.OriginalFileName))
                         throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
-                    await BlueprintBook.VerifyFile(staging, m, source.First().Hash, ct);
+                    await BlueprintBook.VerifyFile(staging, m, m.Sha256, ct);
+                    foreach (var row in source)
+                    {
+                        if (!lessonsByUnitId.TryGetValue(row.Id, out var lessonContent))
+                            throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
+                        var syncedJson = SynchronizeLessonCitations(lessonContent, row, citationsByLessonId[row.Id]);
+                        lessonUpdates.Add((lessonContent, syncedJson));
+                    }
                 }
             }
-            foreach (var lesson in lessons)
+
+            foreach (var (lesson, contentJson) in lessonUpdates)
             {
-                lesson.ApprovalStatus = "APPROVED"; lesson.ApprovedAt = now; lesson.ApprovedBy = actor;
+                lesson.ContentJson = contentJson;
+                lesson.ApprovalStatus = "APPROVED";
+                lesson.ApprovedAt = now;
+                lesson.ApprovedBy = actor;
             }
             curriculum.Status = rule.Status = "PUBLISHED"; curriculum.PublishedAt = rule.PublishedAt = now; curriculum.PublishedBy = rule.PublishedBy = actor;
             await db.SaveChangesAsync(ct);
             foreach (var member in cohort)
-                await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET PublishedAt={now} WHERE Id={member.Id} AND PublishedAt IS NULL", ct);
+            {
+                var updated = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET PublishedAt={now} WHERE Id={member.Id} AND PublishedAt IS NULL", ct);
+                if (updated != 1) throw new AcademicValidationException("Trạng thái hồ sơ đã thay đổi trong lúc xuất bản.");
+            }
             await tx.CommitAsync(ct);
             return true;
         }
@@ -239,4 +273,142 @@ public static class BlueprintApply
         }
         return true;
     }
+
+    /// <summary>Validates citation reviews for every lesson across all subjects sharing the exam track.</summary>
+    public static IReadOnlyDictionary<Guid, BlueprintCitationEvidence[]> ValidateCohortCitations(
+        BlueprintRuleSourceEvidence ruleSource,
+        string schoolName,
+        string? provinceCode,
+        short academicYear,
+        IReadOnlyCollection<(FlowRow Flow, BlueprintLesson[] Lessons)> cohortRows,
+        int flowCount,
+        int approvedFlowCount)
+    {
+        var citationsByLessonId = new Dictionary<Guid, BlueprintCitationEvidence[]>();
+        var allCitations = new List<BlueprintCitationEvidence>();
+        foreach (var (_, memberLessons) in cohortRows)
+        {
+            foreach (var row in memberLessons)
+            {
+                var lessonCitations = ExtractRequiredLessonCitations(row);
+                if (!citationsByLessonId.TryAdd(row.Id, lessonCitations))
+                    throw new AcademicValidationException("Mã bài học bị trùng giữa các môn trong kỳ thi.");
+                allCitations.AddRange(lessonCitations);
+            }
+        }
+
+        BlueprintPublicationPolicy.ValidatePublication(
+            ruleSource, schoolName, provinceCode, academicYear, allCitations, flowCount, approvedFlowCount);
+        foreach (var lessonCitations in citationsByLessonId.Values)
+            ValidateLessonCitations(lessonCitations);
+        return citationsByLessonId;
+    }
+
+    /// <summary>Verifies lesson identity/provenance and synchronizes individually reviewed citations into ContentJson.</summary>
+    public static string SynchronizeLessonCitations(
+        LessonContent lessonContent,
+        BlueprintLesson lesson,
+        IReadOnlyCollection<BlueprintCitationEvidence>? reviewedCitations = null)
+    {
+        if (lessonContent.CurriculumUnitId != lesson.Id ||
+            lessonContent.SourceMaterialId != lesson.SourceId ||
+            lessonContent.Title != lesson.Title ||
+            lessonContent.ApprovalStatus != "DRAFT")
+            throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
+
+        var citations = (reviewedCitations ?? ExtractRequiredLessonCitations(lesson)).ToArray();
+        ValidateLessonCitations(citations);
+
+        if (string.IsNullOrWhiteSpace(lessonContent.ContentJson))
+            throw new AcademicValidationException("Nội dung bài học không hợp lệ để đồng bộ trích dẫn.");
+
+        JsonObject root;
+        try
+        {
+            root = JsonNode.Parse(lessonContent.ContentJson) as JsonObject
+                ?? throw new AcademicValidationException("Nội dung bài học không hợp lệ để đồng bộ trích dẫn.");
+        }
+        catch (JsonException)
+        {
+            throw new AcademicValidationException("Nội dung bài học không hợp lệ để đồng bộ trích dẫn.");
+        }
+
+        if (root.TryGetPropertyValue("title", out var titleNode) && titleNode is not null &&
+            (titleNode.GetValueKind() != JsonValueKind.String || titleNode.GetValue<string>() != lesson.Title))
+            throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
+
+        if (root.TryGetPropertyValue("provenance", out var provenanceNode) && provenanceNode is not null)
+            ValidateProvenance(provenanceNode, lesson);
+
+        root["citations"] = JsonSerializer.SerializeToNode(citations.Select(citation => new
+        {
+            value = citation.Text.Trim(),
+            status = citation.Status,
+            evidence = string.IsNullOrWhiteSpace(citation.Evidence) ? null : citation.Evidence.Trim(),
+            reviewedBy = citation.ReviewedBy!.Value,
+            reviewedAt = NormalizeUtc(citation.ReviewedAt!.Value),
+            note = citation.Note!.Trim()
+        }));
+        return root.ToJsonString();
+    }
+
+    private static BlueprintCitationEvidence[] ExtractRequiredLessonCitations(BlueprintLesson row)
+    {
+        if (row.CitationReviews is not { Length: > 0 } && string.IsNullOrWhiteSpace(row.Citation))
+            throw new AcademicValidationException("Bản thiết kế chưa có trích dẫn để rà soát.");
+
+        var citations = BlueprintBook.CitationsForReview(row);
+        if (citations.Length == 0 || citations.Any(c => c is null))
+            throw new AcademicValidationException("Mỗi trích dẫn cần quyết định của Quản lý học thuật, thời điểm và ghi chú.");
+        return citations;
+    }
+
+    private static void ValidateLessonCitations(IReadOnlyCollection<BlueprintCitationEvidence> citations)
+    {
+        if (citations.Count == 0 || citations.Any(c => c is null))
+            throw new AcademicValidationException("Bản thiết kế chưa có trích dẫn để rà soát.");
+        foreach (var citation in citations)
+            BlueprintPublicationPolicy.ValidateCitation(citation);
+        if (citations.Select(c => c.Text.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != citations.Count)
+            throw new AcademicValidationException("Trích dẫn trong cùng một bài học bị trùng lặp.");
+    }
+
+    private static Dictionary<Guid, LessonContent> IndexLessonsByUnitId(IReadOnlyCollection<LessonContent> lessons)
+    {
+        var byUnitId = new Dictionary<Guid, LessonContent>(lessons.Count);
+        foreach (var lesson in lessons)
+        {
+            if (!byUnitId.TryAdd(lesson.CurriculumUnitId, lesson))
+                throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
+        }
+        return byUnitId;
+    }
+
+    private static void ValidateProvenance(JsonNode provenanceNode, BlueprintLesson lesson)
+    {
+        if (provenanceNode is not JsonObject provenance ||
+            !TryGetString(provenance, "deepTutorBookId", out var bookId) || bookId != lesson.Book ||
+            !TryGetString(provenance, "pageId", out var pageId) || pageId != lesson.Page ||
+            !TryGetString(provenance, "sourceId", out var sourceIdText) || !Guid.TryParse(sourceIdText, out var sourceId) || sourceId != lesson.SourceId ||
+            !TryGetString(provenance, "sha256", out var sha256) || !string.Equals(sha256, lesson.Hash, StringComparison.OrdinalIgnoreCase))
+            throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
+    }
+
+    private static bool TryGetString(JsonObject obj, string propertyName, out string value)
+    {
+        if (obj.TryGetPropertyValue(propertyName, out var node) && node is not null && node.GetValueKind() == JsonValueKind.String)
+        {
+            value = node.GetValue<string>();
+            return true;
+        }
+        value = "";
+        return false;
+    }
+
+    private static DateTime NormalizeUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 }
