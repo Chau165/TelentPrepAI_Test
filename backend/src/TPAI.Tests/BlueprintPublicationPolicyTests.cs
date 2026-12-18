@@ -12,6 +12,37 @@ public sealed class BlueprintPublicationPolicyTests
         "OFFICIAL_DOCUMENT", "SCHOOL", 2027, "Trường A", "01", "Quyết định 123/QĐ-SGDĐT",
         "https://example.gov.vn/quyet-dinh-123", "VERIFIED", Manager, ReviewedAt, "Đã đối chiếu văn bản của Sở.");
 
+    private static BlueprintLesson Lesson() => new(
+        Guid.NewGuid(), "Đại số", "Phương trình", "Giải phương trình", "Giải phương trình bậc nhất", [],
+        "Chương 1", "Bài 1", new string('a', 200), false, Guid.NewGuid(), "toan.pdf", new string('a', 64),
+        "book-1", "page-1", "trang 12 • trang 13");
+
+    [Fact]
+    public void Legacy_citations_start_unverified_until_a_manager_reviews_them()
+    {
+        var citations = BlueprintBook.CitationsForReview(Lesson());
+
+        Assert.Equal(["trang 12", "trang 13"], citations.Select(x => x.Text));
+        Assert.All(citations, citation => Assert.Equal("UNVERIFIED", citation.Status));
+        Assert.All(citations, citation => Assert.Null(citation.ReviewedBy));
+    }
+
+    [Fact]
+    public void Editing_lesson_content_clears_previous_citation_decisions()
+    {
+        var reviewed = Lesson() with
+        {
+            CitationReviews =
+            [new BlueprintCitationEvidence("trang 12", "VERIFIED", "https://example.edu.vn/book", Manager, ReviewedAt, "Đã đối chiếu.")]
+        };
+
+        var edited = BlueprintBook.Merge([reviewed], [reviewed with { Body = new string('b', 200) }]);
+
+        Assert.Equal("UNVERIFIED", Assert.Single(edited[0].CitationReviews!).Status);
+        Assert.Null(edited[0].CitationReviews![0].ReviewedBy);
+        Assert.Null(edited[0].CitationReviews[0].Evidence);
+    }
+
     [Fact]
     public void Rule_source_must_match_scope_school_province_and_year_and_have_evidence()
     {
