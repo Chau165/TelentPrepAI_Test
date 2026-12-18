@@ -59,13 +59,22 @@ export const SourcesPage: React.FC = () => {
       queryClient.setQueryData(queryKeys.sources, (current: StagedSource[] | undefined) => current?.map((item) => item.id === source.id ? source : item));
       if (source.status === 'INDEXED') toast.notify('DeepTutor đã xác nhận lập chỉ mục.');
     },
-    onError: (cause) => toast.notify(toUserMessage(cause), 'error')
+    onError: async (cause) => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.sources });
+      toast.notify(toUserMessage(cause), 'error');
+    }
   });
 
   const index = useMutation({
     mutationFn: academicApi.indexSource,
     onSuccess: async (source) => { await invalidate(); toast.notify(source.status === 'INDEXED' ? 'Nguồn đã được DeepTutor xác nhận lập chỉ mục.' : 'Yêu cầu lập chỉ mục đã gửi; trạng thái đang tiếp tục được thăm dò.', source.status === 'INDEXED' ? 'success' : 'info'); },
-    onError: async (cause, id) => { await queryClient.invalidateQueries({ queryKey: queryKeys.sourceStatus(id) }); toast.notify(toUserMessage(cause), 'error'); }
+    onError: async (cause, id) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.sources }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.sourceStatus(id) })
+      ]);
+      toast.notify(toUserMessage(cause), 'error');
+    }
   });
 
   const filtered = useMemo(() => (sources.data ?? []).filter((source) => `${source.title ?? ''} ${source.originalFileName} ${source.status} ${source.sha256}`.toLocaleLowerCase('vi-VN').includes(search.trim().toLocaleLowerCase('vi-VN'))), [sources.data, search]);

@@ -46,7 +46,7 @@ export const ExamsPage: React.FC = () => {
         if (!CODE_PATTERN.test(form.code?.trim() ?? '') || !form.name?.trim()) throw new Error('Nhập mã hợp lệ và tên RuleSet.');
         const year = Number(form.academicYear);
         if (!Number.isInteger(year) || year < 2020 || year > 2100) throw new Error('Năm học phải trong khoảng 2020–2100.');
-        return academicApi.createRuleSet({ code: form.code.trim(), name: form.name.trim(), academicYear: year, scopeType: form.scopeType, provinceCode: form.provinceCode.trim() || null, targetSchoolName: form.targetSchoolName.trim() || null, sourceReference: form.sourceReference.trim() || null, isPilot: form.isPilot === 'true' });
+        return academicApi.createRuleSet({ code: form.code.trim(), name: form.name.trim(), academicYear: year, scopeType: form.scopeType, provinceCode: form.provinceCode?.trim() || null, targetSchoolName: form.targetSchoolName?.trim() || null, sourceReference: form.sourceReference?.trim() || null, isPilot: form.isPilot === 'true' });
       }
       if (kind === 'track') {
         if (!form.ruleSetId || !CODE_PATTERN.test(form.code?.trim() ?? '') || !form.name?.trim()) throw new Error('Chọn RuleSet và nhập mã, tên track hợp lệ.');

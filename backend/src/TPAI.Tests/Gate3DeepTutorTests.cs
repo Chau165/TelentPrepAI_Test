@@ -55,6 +55,33 @@ public sealed class Gate3DeepTutorTests
     }
 
     [Fact]
+    public async Task Indexing_MissingBaseUrl_FailsAsConfigurationErrorBeforeSending()
+    {
+        var requestCount = 0;
+        var http = new HttpClient(new StubHandler(_ =>
+        {
+            requestCount++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var client = new DeepTutorClient(http, new DeepTutorOptions());
+        var filePath = Path.GetTempFileName();
+
+        try
+        {
+            var error = await Record.ExceptionAsync(() => client.CreateAndUploadAsync(
+                "tpai-test", filePath, "test.pdf", CancellationToken.None));
+
+            Assert.IsAssignableFrom<HttpRequestException>(error);
+            Assert.Contains("DeepTutor:BaseUrl", error!.Message, StringComparison.Ordinal);
+            Assert.Equal(0, requestCount);
+        }
+        finally
+        {
+            File.Delete(filePath);
+        }
+    }
+
+    [Fact]
     public async Task NineRouterReadiness_DoesNotExposeConfiguredProviderUrl()
     {
         const string secret = "unit-test-ninerouter-key";
