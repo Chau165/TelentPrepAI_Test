@@ -35,15 +35,17 @@ public sealed class NativeDeepTutorTests
                         return new { page = new {
                             id = Mode == "wrong" ? "pg_b" : "pg_a", book_id = "bk_a", chapter_id = "ch_a",
                             title = Topic, status = "ready", content_type = "concept",
-                            learning_objectives = Mode == "missing" ? Array.Empty<string>() : new[] { Objective },
+                            learning_objectives = Mode == "missing" ? Array.Empty<string>() : new[] { Mode == "unsupported" ? "Mục tiêu ngoài chương" : Objective },
                             blocks = new[] { new { type = "section", status = "ready",
                                 payload = new { intro = Evidence + " Khi a dương, parabol mở lên. Khi a âm, parabol mở xuống. Hãy xác định chiều mở khi a bằng hai." },
-                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : kb, snippet = Evidence } }
+                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : kb, snippet = Mode == "empty" ? "" : Evidence } }
                             } }
                         } };
                     default: throw new InvalidOperationException(path);
                 }
             }
+            if (Mode == "unavailable" && request.RequestUri!.AbsolutePath.EndsWith("/pg_a"))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = JsonContent.Create(Reply(request.RequestUri!.AbsolutePath)) });
         }
@@ -53,6 +55,9 @@ public sealed class NativeDeepTutorTests
     [InlineData("missing")]
     [InlineData("foreign")]
     [InlineData("wrong")]
+    [InlineData("empty")]
+    [InlineData("unsupported")]
+    [InlineData("unavailable")]
     public async Task Native_page_requires_evidence_and_resumes_same_book(string mode)
     {
         var root = Directory.CreateTempSubdirectory();
@@ -73,7 +78,8 @@ public sealed class NativeDeepTutorTests
             Task<BlueprintLesson[]> Generate() => BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null),
                 staging, client, client, default);
 
-            await Assert.ThrowsAsync<AcademicValidationException>(Generate);
+            if (mode == "unavailable") await Assert.ThrowsAsync<DeepTutorUpstreamException>(Generate);
+            else await Assert.ThrowsAsync<AcademicValidationException>(Generate);
             var failed = Assert.Single(await staging.ListJobsAsync(default));
             Assert.Equal("FAILED", failed.Status);
             Assert.Equal("bk_a", failed.ExternalBookId);
