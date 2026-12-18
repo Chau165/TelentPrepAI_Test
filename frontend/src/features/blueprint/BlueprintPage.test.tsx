@@ -209,3 +209,40 @@ it('chặn điều hướng và cảnh báo đóng trang khi có bản nháp ch�
   window.dispatchEvent(beforeUnload);
   expect(beforeUnload.defaultPrevented).toBe(true);
 });
+
+it('hiện trạng thái chờ khi sinh nội dung và cho phép thử lại sau lỗi dịch vụ', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'job-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 0, approvedAt: null, history: []
+  };
+  let finishFirstAttempt!: (response: Response) => void;
+  let attempts = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST' && path === 'job-flow/revisions') {
+      attempts++;
+      if (attempts === 1) return await new Promise<Response>((resolve) => { finishFirstAttempt = resolve; });
+      return new Response(JSON.stringify({ id: flow.id }), { status: 200 });
+    }
+    const data = path === '' ? [flow] : path === 'job-flow' ? flow : path === 'job-flow/sources' ? [{
+      id: 'source-1', originalFileName: 'Toán.pdf', sizeBytes: 1024, status: 'INDEXED', lastError: null
+    }] : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'job-flow');
+  await user.click(await screen.findByRole('button', { name: 'Sinh bản thiết kế AI' }));
+
+  expect(await screen.findByRole('status')).toHaveTextContent('DeepTutor đang đọc tài liệu và soạn bài…');
+  expect(screen.getByRole('button', { name: 'Sinh bản thiết kế AI' })).toBeDisabled();
+  finishFirstAttempt(new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Sinh bản thiết kế AI' })).toBeEnabled();
+
+  await user.click(screen.getByRole('button', { name: 'Sinh bản thiết kế AI' }));
+  expect(await screen.findByRole('button', { name: 'Rà soát nội dung →' })).toBeVisible();
+  expect(attempts).toBe(2);
+});
