@@ -23,6 +23,23 @@ public sealed record BlueprintCitationEvidence(
 
 public static class BlueprintPublicationPolicy
 {
+    public static void ValidatePublication(
+        BlueprintRuleSourceEvidence source,
+        string schoolName,
+        string? provinceCode,
+        short year,
+        IReadOnlyCollection<BlueprintCitationEvidence> citations,
+        int flowCount,
+        int approvedFlowCount)
+    {
+        if (flowCount < 1 || approvedFlowCount != flowCount)
+            throw new AcademicValidationException("Cần duyệt đầy đủ các môn của kỳ thi trước khi xuất bản.");
+        ValidateRuleSource(source, schoolName, provinceCode, year);
+        if (citations.Count == 0)
+            throw new AcademicValidationException("Bản thiết kế chưa có trích dẫn để rà soát.");
+        foreach (var citation in citations) ValidateCitation(citation);
+    }
+
     public static void ValidateRuleSource(BlueprintRuleSourceEvidence source, string schoolName, string? provinceCode, short year)
     {
         if (source.AcademicYear is < 2020 or > 2100 || source.AcademicYear != year)
