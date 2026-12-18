@@ -13,6 +13,10 @@ type Entry = {
   level: string;
   url: string;
   updated: string;
+  status: string;
+  provider?: string;
+  providerId?: string;
+  version?: string;
 };
 type Ward = { province: string; city: string; code: string; name: string };
 type Place = {
@@ -20,6 +24,16 @@ type Place = {
   displayName: { text: string };
   formattedAddress: string;
   attributions?: { provider: string }[];
+};
+type LocationCode = { code: string; name: string; provinceCode: string; provinceName: string };
+type PlaceDetails = Place & {
+  locationSuggestion: {
+    provinceCode: string | null;
+    wardCode: string | null;
+    provinceCandidates: LocationCode[];
+    wardCandidates: LocationCode[];
+    ambiguous: boolean;
+  };
 };
 const levels = { TH: 'Tiểu học', THCS: 'THCS', THPT: 'THPT', OTHER: 'Khác' };
 const options = Object.entries(levels).map(([id, name]) => (
@@ -37,7 +51,9 @@ export function Setup({ create }: { create: (body: object) => void }) {
   const [manual, setManual] = useState(false);
   const [placeQuery, typePlace] = useState('');
   const [places, show] = useState<Place[]>([]);
-  const [detail, confirm] = useState<Place>();
+  const [detail, confirm] = useState<PlaceDetails>();
+  const [wardCode, selectWard] = useState('');
+  const [address, setAddress] = useState('');
   const [message, notify] = useState('');
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query), 250);
@@ -54,11 +70,18 @@ export function Setup({ create }: { create: (body: object) => void }) {
     queryFn: () =>
       request<Entry[]>('/api/academic/flow/schools?' + new URLSearchParams({ q: term, level, province }))
   });
-  const existing = selected && !selected.id.startsWith('Q');
+  const existing = selected && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selected.id);
   async function lookup(id?: string) {
     notify('Đang tra cứu…');
     try {
-      if (id) confirm(await request<Place>('/api/academic/flow/places?placeId=' + encodeURIComponent(id)));
+      if (id) {
+        const selectedPlace = await request<PlaceDetails>('/api/academic/flow/places?placeId=' + encodeURIComponent(id));
+        confirm(selectedPlace);
+        if (selectedPlace.locationSuggestion.provinceCode) {
+          locate(selectedPlace.locationSuggestion.provinceCode);
+          selectWard(selectedPlace.locationSuggestion.wardCode ?? '');
+        } else selectWard('');
+      }
       else {
         confirm(undefined);
         const data = await request<{ places?: Place[] }>(
@@ -84,6 +107,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
           ...data,
           schoolId: selected?.id,
           province,
+          confirmSchoolData: data.confirmSchoolData === 'on',
           year: Number(data.year),
           grade: Number(data.grade)
         });
@@ -109,6 +133,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
             value={province}
             onChange={(e) => {
               locate(e.target.value);
+              selectWard('');
               if (existing) select(undefined);
             }}
           >
@@ -142,6 +167,8 @@ export function Setup({ create }: { create: (body: object) => void }) {
           onChange={(e) => {
             const item = schools.data?.find((s) => s.id === e.target.value);
             select(item);
+            setAddress(item?.address ?? '');
+            selectWard('');
             setManual(false);
             show([]);
             confirm(undefined);
@@ -153,13 +180,15 @@ export function Setup({ create }: { create: (body: object) => void }) {
           <option value="">{schools.data?.length ? 'Chọn trường phù hợp' : 'Chưa có kết quả'}</option>
           {schools.data?.map((s) => (
             <option key={s.id} value={s.id}>
-              {[s.name, s.address, s.area, s.id.startsWith('Q') ? s.id : ''].filter(Boolean).join(' · ')}
+              {[s.name, s.address, s.area, s.provider, s.status, s.id].filter(Boolean).join(' · ')}
             </option>
           ))}
         </select>
       </label>
       <div className="bp-bar">
-        <small>Danh mục có giới hạn · Dữ liệu chưa xác minh</small>
+        <small>
+          Danh mục có giới hạn · {selected?.status ?? 'UNVERIFIED'} · Tình trạng này không phải kiểm định hay công nhận chất lượng.
+        </small>
         <Button
           variant="secondary"
           onClick={() => {
@@ -169,6 +198,8 @@ export function Setup({ create }: { create: (body: object) => void }) {
             confirm(undefined);
             notify('');
             typePlace(query);
+            setAddress('');
+            selectWard('');
           }}
         >
           + Thêm trường còn thiếu
@@ -176,7 +207,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
       </div>
       {selected?.url && (
         <a href={selected.url} target="_blank" rel="noreferrer">
-          Wikidata · {selected.updated?.slice(0, 10)} ↗
+          {selected.provider ?? 'Nguồn dữ liệu'} · {selected.updated?.slice(0, 10)} · {selected.version ?? ''} ↗
         </a>
       )}
       {(manual || (selected && !existing)) && (
@@ -204,13 +235,27 @@ export function Setup({ create }: { create: (body: object) => void }) {
               </button>
             ))}
             {detail && (
-              <p>
-                <strong>{detail.displayName.text}</strong> · {detail.formattedAddress}{' '}
-                {detail.attributions?.map((a) => a.provider).join(', ')}
-              </p>
+              <div>
+                <p>
+                  <strong>{detail.displayName.text}</strong> · {detail.formattedAddress}{' '}
+                  {detail.attributions?.map((a) => a.provider).join(', ')}
+                </p>
+                {detail.locationSuggestion.ambiguous && (
+                  <p role="alert">Google Maps có nhiều khớp địa giới. Hãy chọn tỉnh và xã/phường độc lập từ danh mục bên dưới.</p>
+                )}
+                {!detail.locationSuggestion.ambiguous && !detail.locationSuggestion.provinceCode && (
+                  <p role="status">Không có khớp địa giới duy nhất. Hãy chọn tỉnh và xã/phường thủ công.</p>
+                )}
+                {detail.locationSuggestion.wardCandidates.length > 0 && (
+                  <small>
+                    Gợi ý đối chiếu từ danh mục hành chính độc lập{' '}
+                    {detail.locationSuggestion.wardCandidates.map((w) => `${w.name} · ${w.code}`).join(' / ')}
+                  </small>
+                )}
+              </div>
             )}
             <small>
-              Google Maps ·{' '}
+              <span translate="no">Google Maps</span> ·{' '}
               <a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noreferrer">
                 Điều khoản
               </a>{' '}
@@ -234,7 +279,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
             </label>
             <label>
               Xã, phường
-              <select key={province} required name="ward">
+              <select key={province} required name="ward" value={wardCode} onChange={(e) => selectWard(e.target.value)}>
                 <option value="">Chọn xã/phường</option>
                 {wards.data
                   ?.filter((w) => w.province === province)
@@ -248,7 +293,11 @@ export function Setup({ create }: { create: (body: object) => void }) {
           </div>
           <label>
             Địa chỉ đã xác nhận
-            <input required name="address" defaultValue={selected?.address ?? ''} />
+            <input required name="address" value={address} onChange={(e) => setAddress(e.target.value)} />
+          </label>
+          <label className="bp-wide">
+            <input required name="confirmSchoolData" type="checkbox" />
+            Tôi là Quản lý học thuật và đã đối chiếu độc lập tên trường cùng mã địa giới trước khi lưu.
           </label>
           <small>
             Open Admin Data ·{' '}
