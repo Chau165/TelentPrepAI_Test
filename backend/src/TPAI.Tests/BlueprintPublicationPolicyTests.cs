@@ -40,7 +40,7 @@ public sealed class BlueprintPublicationPolicyTests
 
         Assert.Equal("UNVERIFIED", Assert.Single(edited[0].CitationReviews!).Status);
         Assert.Null(edited[0].CitationReviews![0].ReviewedBy);
-        Assert.Null(edited[0].CitationReviews[0].Evidence);
+        Assert.Null(edited[0].CitationReviews![0].Evidence);
     }
 
     [Fact]
@@ -128,5 +128,54 @@ public sealed class BlueprintPublicationPolicyTests
 
         BlueprintPublicationPolicy.ValidatePublication(
             RuleSource(), "Trường A", "01", 2027, citations, flowCount: 3, approvedFlowCount: 3);
+    }
+
+    [Fact]
+    public void Targeted_edit_matches_the_requested_lesson_and_fails_when_missing_or_ambiguous()
+    {
+        var target = Lesson() with { Title = "Bài cần sửa", Chapter = "Chương Hai" };
+        var unrelated = target with { Id = Guid.NewGuid(), Title = "Bài khác", Chapter = "Chương Một" };
+        var replacement = target with { Id = Guid.NewGuid() };
+
+        Assert.Equal(replacement.Id, BlueprintBook.SelectTargetProposal(target, [unrelated, replacement]).Id);
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.SelectTargetProposal(target, [unrelated]));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.SelectTargetProposal(target, [replacement, replacement with { Id = Guid.NewGuid() }]));
+    }
+
+    [Fact]
+    public void Lesson_taxonomy_keeps_multiple_skills_and_reuses_duplicate_skills_across_lessons()
+    {
+        var first = Lesson() with
+        {
+            SkillProposals = [new("Giải phương trình", ["Tìm nghiệm"]), new("Kiểm tra nghiệm", ["Thế nghiệm vào phương trình"])]
+        };
+        var second = first with { Id = Guid.NewGuid(), Title = "Bài tiếp theo", SkillProposals = [new("Giải phương trình", ["Tìm nghiệm nâng cao"])] };
+
+        BlueprintBook.Validate([first, second]);
+        Assert.Equal(2, BlueprintBook.SkillsForLesson(first).Length);
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.Validate([first with
+        {
+            SkillProposals = [new("Trùng", ["Mục tiêu"]), new(" trùng ", ["Mục tiêu khác"])]
+        }]));
+    }
+
+    [Fact]
+    public void Taxonomy_metadata_must_be_explicit_and_page_identity_must_match_the_requested_source()
+    {
+        using var valid = System.Text.Json.JsonDocument.Parse("""
+        {"id":"page-1","book_id":"book-1","chapter_id":"chapter-1","taxonomy":{"domain":"Hình học","topic":"Tam giác","skills":[{"name":"Tính góc","objectives":["Tính tổng ba góc"]}]},"learning_objectives":["Giải bài tập"]}
+        """);
+        using var missing = System.Text.Json.JsonDocument.Parse("""{"title":"Bài học"}""");
+        using var chapter = System.Text.Json.JsonDocument.Parse("{}");
+
+        var proposal = BlueprintBook.ParseTaxonomy(valid.RootElement, chapter.RootElement);
+        Assert.Equal("Hình học", proposal.Domain);
+        Assert.Equal("Tam giác", proposal.Topic);
+        Assert.Equal("Tính góc", proposal.Skills.Single().Name);
+        BlueprintBook.ValidatePageIdentity(valid.RootElement, "page-1", "book-1", "chapter-1");
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ParseTaxonomy(missing.RootElement, chapter.RootElement));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ValidatePageIdentity(valid.RootElement, "different-page", "book-1", "chapter-1"));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ValidatePageIdentity(valid.RootElement, "page-1", "different-book", "chapter-1"));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ValidatePageIdentity(valid.RootElement, "page-1", "book-1", "different-chapter"));
     }
 }
