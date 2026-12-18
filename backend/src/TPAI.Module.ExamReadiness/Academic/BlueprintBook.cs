@@ -132,6 +132,40 @@ public static class BlueprintBook
             Field(skill, "name"), Strings(skill, "objectives").Length > 0 ? Strings(skill, "objectives") :
                 Field(skill, "objective") is { Length: > 0 } objective ? [objective] : [])).ToArray();
     }
+    private static BlueprintTaxonomyProposal PageTaxonomy(JsonElement page, JsonElement chapter, string subject, string kb)
+    {
+        static IEnumerable<JsonElement> ArrayItems(JsonElement element, string key) =>
+            element.TryGetProperty(key, out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray() : [];
+
+        var anchors = ArrayItems(chapter, "source_anchors")
+            .Concat(ArrayItems(page, "source_anchors"))
+            .Concat(ArrayItems(page, "blocks").SelectMany(block => ArrayItems(block, "source_anchors")))
+            .Where(anchor => Field(anchor, "kind") == "kb").ToArray();
+        if (anchors.Any(anchor =>
+            (Field(anchor, "kb_name") is { Length: > 0 } name && name != kb) ||
+            (Field(anchor, "ref") is var reference && reference.StartsWith("tpai-", StringComparison.Ordinal) && reference != kb)))
+            throw new AcademicValidationException("Trang hoặc chương tham chiếu KB ngoài tài liệu đã chọn.");
+
+        // Never repair a partial explicit proposal by guessing its missing fields.
+        if (page.EnumerateObject().Any(p => p.Name is "taxonomy" or "domain" or "knowledge_domain" or "topic" or "knowledge_topic" or "skills"))
+            return ParseTaxonomy(page, chapter);
+
+        // Native DeepTutor supplies action objectives, not a separate skills list.
+        // Keep the provider's wording verbatim and require chapter and source evidence.
+        var objectives = Strings(page, "learning_objectives");
+        var chapterObjectives = Strings(chapter, "learning_objectives");
+        if (!anchors.Any(a => (Field(a, "kb_name") == kb || Field(a, "ref") == kb) && !string.IsNullOrWhiteSpace(Field(a, "snippet"))) ||
+            objectives.Length == 0 || objectives.Any(o => !NonEmpty(o, 200) || !chapterObjectives.Contains(o)) ||
+            !NonEmpty(Field(page, "title"), 250) || !NonEmpty(Field(chapter, "title"), 150))
+            throw new AcademicValidationException($"Trang {Field(page, "id")} thiếu căn cứ cho kỹ năng hoặc mục tiêu. Cần rà soát trang và nguồn trước khi thử lại.");
+
+        return ParseTaxonomy(JsonSerializer.SerializeToElement(new
+        {
+            domain = subject, topic = Field(chapter, "title"),
+            skills = objectives.Select(name => new { name, objectives = new[] { name } })
+        }), page);
+    }
+
     public static BlueprintTaxonomyProposal ParseTaxonomy(JsonElement payload, JsonElement chapter)
     {
         var taxonomy = payload.TryGetProperty("taxonomy", out var nestedTaxonomy) ? nestedTaxonomy : payload;
@@ -170,6 +204,8 @@ public static class BlueprintBook
         if (target != null) prompt += $" Chỉ viết lại đúng bài {target.Title} trong chương {target.Chapter}, thuộc trang nguồn {target.Page}. Giữ nguyên tiêu đề và chương. Nội dung hiện tại: {target.Body[..Math.Min(4000, target.Body.Length)]}. Yêu cầu: {change.Feedback}";
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{flow.Revision}/{target?.Id}/{m.Id}/{prompt}")));
         var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct);
+        if (job.CreatedBy != flow.OwnerId || (job.KnowledgeBaseName != null && job.KnowledgeBaseName != m.KnowledgeBaseName))
+            throw new AcademicValidationException("Tác vụ không khớp người tạo hoặc nguồn tài liệu.");
         try
         {
             job.Status = "RUNNING"; job.LastError = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
@@ -202,7 +238,10 @@ public static class BlueprintBook
             }
             var spine = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("Chưa có cấu trúc sách.");
             // The engine inserts a reading guide ahead of the substantive chapters.
-            var chapters = spine.GetProperty("spine").GetProperty("chapters").EnumerateArray()
+            var structure = spine.GetProperty("spine");
+            if (Field(structure, "book_id") is { Length: > 0 } spineBook && spineBook != book)
+                throw new AcademicValidationException("Cấu trúc không khớp sách DeepTutor.");
+            var chapters = structure.GetProperty("chapters").EnumerateArray()
                 .Where(ch => Field(ch, "content_type") != "overview").ToArray();
             if (chapters.Length == 0) throw new AcademicValidationException("Chưa có chương học ngoài trang hướng dẫn.");
             var pages = chapters.SelectMany(ch => Strings(ch, "page_ids").Select(page => (ch, page))).ToArray();
@@ -212,13 +251,16 @@ public static class BlueprintBook
                 pages = BookContentExtractor.EnumeratePages(snapshot).Select(p => (chapters.First(c => Field(c, "id") == p.ChapterId), p.PageId)).ToArray();
             }
             if (pages.Length is 0 or > 100) throw new AcademicValidationException("Sách cần từ 1 đến 100 trang bài học.");
-            job.PageIds = pages.Select(x => x.page).ToList();
+            var pageIds = pages.Select(x => x.page).ToList();
+            if (pageIds.Distinct().Count() != pageIds.Count || (job.PageIds.Count > 0 && !job.PageIds.SequenceEqual(pageIds)))
+                throw new AcademicValidationException("Danh sách trang DeepTutor bị trùng hoặc đã thay đổi. Cần rà soát trước khi tiếp tục.");
+            job.PageIds = pageIds;
             var ids = pages.ToDictionary(x => x.page, _ => Guid.NewGuid());
             var rows = new List<BlueprintLesson>();
             foreach (var (ch, page) in pages)
             {
                 var json = await ai.GetPageAsync(book, page, ct);
-                if (json == null || (json.Value.TryGetProperty("page", out var raw) && Field(raw, "status") != "ready") || BookContentExtractor.ExtractLessons(json.Value).First().BodyText.Length < 150)
+                if (json == null || Field(json.Value.TryGetProperty("page", out var raw) ? raw : json.Value, "status") is "pending" or "partial" or "error")
                     json = await ai.CompilePageAsync(book, page, ct);
                 var lesson = BookContentExtractor.ExtractLessons(json.Value).First();
                 var payload = json.Value.TryGetProperty("page", out var inner) ? inner : json.Value;
@@ -226,7 +268,7 @@ public static class BlueprintBook
                     throw new AcademicValidationException("Trang DeepTutor chưa hoàn tất hoặc chỉ sinh được một phần. Thử lại để tiếp tục.");
                 ValidatePageIdentity(payload, page, book, Field(ch, "id"));
                 var chapter = Field(ch, "title");
-                var taxonomy = ParseTaxonomy(payload, ch);
+                var taxonomy = PageTaxonomy(payload, ch, flow.Subject, m.KnowledgeBaseName!);
                 var objective = string.Join("\n", taxonomy.Objectives);
                 var requires = Strings(ch, "prerequisites").Select(reference =>
                 {
@@ -237,11 +279,6 @@ public static class BlueprintBook
                     return ids[pages.Last(x => Field(x.ch, "id") == Field(referenced[0], "id")).page];
                 }).ToArray();
                 var anchors = BookContentExtractor.ExtractLessons(ch).First().Citations;
-                if (ch.TryGetProperty("source_anchors", out var refs) && refs.ValueKind == JsonValueKind.Array &&
-                    refs.EnumerateArray().Any(r => Field(r, "kind") == "kb" &&
-                        (Field(r, "kb_name").Length > 0 ? Field(r, "kb_name") != m.KnowledgeBaseName :
-                        Field(r, "ref").StartsWith("tpai-") && Field(r, "ref") != m.KnowledgeBaseName)))
-                    throw new AcademicValidationException("Chương tham chiếu KB ngoài tài liệu đã chọn.");
                 var citationValues = lesson.Citations.Concat(anchors).Distinct()
                     .Where(value => value != m.KnowledgeBaseName).Take(4);
                 var citations = citationValues.ToArray();
@@ -272,6 +309,7 @@ public static class BlueprintBook
                     Domain = target.Domain,
                     Topic = target.Topic,
                     Skill = target.Skill,
+                    SkillProposals = target.SkillProposals,
                     Objective = target.Objective,
                     Requires = target.Requires,
                     Chapter = target.Chapter,
@@ -280,6 +318,7 @@ public static class BlueprintBook
                 result = previous.Select(lesson => lesson.Id == target.Id ? replacement : lesson).ToArray();
             }
             Validate(result);
+            job.CreatedDraftUnits = rows.Count;
             job.Stage = "CONTENT_RETRIEVED"; job.Status = "COMPLETED"; await staging.SaveJobAsync(job, ct);
             return result;
         }

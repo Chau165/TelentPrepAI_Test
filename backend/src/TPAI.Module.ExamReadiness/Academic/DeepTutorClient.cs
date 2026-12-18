@@ -211,10 +211,8 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     public async Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct)
     {
         using var response = await SendAsync(() => null, HttpMethod.Get, $"/api/books/{Uri.EscapeDataString(bookId)}/pages/{Uri.EscapeDataString(pageId)}", ct);
-        if (!response.IsSuccessStatusCode) return null;
-        var body = await response.Content.ReadAsStringAsync(ct);
-        try { return JsonDocument.Parse(body).RootElement.Clone(); }
-        catch (JsonException) { return null; }
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        return await ReadJsonOrThrowAsync(response, ct);
     }
 
     /// <summary>Send with the shared service session; on 401 the session is refreshed once and the request resent (request was rejected before processing).</summary>
