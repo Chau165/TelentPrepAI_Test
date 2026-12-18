@@ -1,0 +1,95 @@
+using System.Net;
+using System.Net.Http.Json;
+using TPAI.Module.ExamReadiness.Academic;
+using Xunit;
+
+namespace TPAI.Tests;
+
+public sealed class NativeDeepTutorTests
+{
+    private const string Topic = "Hàm số y = ax² và đồ thị parabol";
+    private const string Objective = "Mô tả đỉnh, trục đối xứng và chiều mở của parabol.";
+    private const string Evidence = "Đồ thị là một parabol có đỉnh tại gốc tọa độ và trục đối xứng là trục Oy.";
+
+    private sealed class Books(string kb) : HttpMessageHandler
+    {
+        public int Created, Compiled, Confirmed;
+        public string Mode = "ready";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            object Reply(string path)
+            {
+                switch (path)
+                {
+                    case "/api/books/health" or "/api/knowledge-bases/health": return new { };
+                    case "/api/books": Created++; return new { id = "bk_a", proposal = new { title = Topic } };
+                    case "/api/books/confirm-proposal" or "/api/books/confirm-spine": Confirmed++; return new { };
+                    case "/api/books/bk_a/spine":
+                        return new { spine = new { book_id = "bk_a", chapters = new[] {
+                            new { id = "ch_a", title = Topic, content_type = "concept",
+                                learning_objectives = new[] { Objective }, page_ids = new[] { "pg_a" } }
+                        } } };
+                    case "/api/books/compile-page": Compiled++; goto case "/api/books/bk_a/pages/pg_a";
+                    case "/api/books/bk_a/pages/pg_a":
+                        return new { page = new {
+                            id = Mode == "wrong" ? "pg_b" : "pg_a", book_id = "bk_a", chapter_id = "ch_a",
+                            title = Topic, status = "ready", content_type = "concept",
+                            learning_objectives = Mode == "missing" ? Array.Empty<string>() : new[] { Objective },
+                            blocks = new[] { new { type = "section", status = "ready",
+                                payload = new { intro = Evidence + " Khi a dương, parabol mở lên. Khi a âm, parabol mở xuống. Hãy xác định chiều mở khi a bằng hai." },
+                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : kb, snippet = Evidence } }
+                            } }
+                        } };
+                    default: throw new InvalidOperationException(path);
+                }
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(Reply(request.RequestUri!.AbsolutePath)) });
+        }
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("foreign")]
+    [InlineData("wrong")]
+    public async Task Native_page_requires_evidence_and_resumes_same_book(string mode)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            var books = new Books(source.KnowledgeBaseName) { Mode = mode };
+            using var http = new HttpClient(books);
+            var client = new DeepTutorClient(http, new DeepTutorOptions { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+            Task<BlueprintLesson[]> Generate() => BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null),
+                staging, client, client, default);
+
+            await Assert.ThrowsAsync<AcademicValidationException>(Generate);
+            var failed = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal("FAILED", failed.Status);
+            Assert.Equal("bk_a", failed.ExternalBookId);
+            books.Mode = "ready";
+            var row = Assert.Single(await Generate());
+            Assert.Equal(("Toán", Topic, "bk_a", "pg_a", source.Id, source.Sha256),
+                (row.Domain, row.Topic, row.Book, row.Page, row.SourceId, row.Hash));
+            var skill = Assert.Single(BlueprintBook.SkillsForLesson(row));
+            Assert.Equal(Objective, skill.Name);
+            Assert.Equal(Objective, Assert.Single(skill.Objectives));
+            Assert.Contains(Evidence, row.Citation);
+            Assert.All(BlueprintBook.CitationsForReview(row), c => Assert.Equal("UNVERIFIED", c.Status));
+            Assert.Equal((1, 2, 0), (books.Created, books.Confirmed, books.Compiled));
+            var completed = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal((failed.Id, "COMPLETED", 1), (completed.Id, completed.Status, completed.CreatedDraftUnits));
+        }
+        finally { root.Delete(true); }
+    }
+}
