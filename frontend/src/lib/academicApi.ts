@@ -62,7 +62,7 @@ interface ErrorPayload {
   message?: string;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -209,9 +209,10 @@ export const academicApi = {
 
   // Sources
   listSources: () => request<StagedSource[]>('/api/academic/sources'),
-  stageSource: async (file: File, title?: string, sourceCitation?: string) => {
+  stageSource: async (file: File, title?: string, sourceCitation?: string, flowId?: string) => {
     const form = new FormData();
     form.append('file', file);
+    if (flowId) form.append('flowId',flowId);
     if (title) form.append('title', title);
     if (sourceCitation) form.append('sourceCitation', sourceCitation);
     return request<StagedSource>('/api/academic/sources/stage', { method: 'POST', body: form });

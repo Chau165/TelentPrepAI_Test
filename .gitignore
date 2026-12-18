@@ -10,6 +10,9 @@
 .local/
 publish-staging/
 vendor/deeptutor/.git/
+vendor/deeptutor/.github/
+vendor/deeptutor/.agents/
+vendor/deeptutor/.claude/
 vendor/deeptutor/data/
 vendor/deeptutor/.local/
 vendor/deeptutor/runtime/
@@ -64,6 +67,9 @@ pnpm-debug.log*
 **/data/knowledge_bases/
 **/data/books/
 **/data/cache/
+
+# Local conversation logs are private.
+/data/user/logs/
 
 # Models, databases, archives, uploaded/private documents and logs
 *.gguf

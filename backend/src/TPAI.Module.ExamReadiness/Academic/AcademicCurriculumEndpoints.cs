@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -54,6 +55,7 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (curriculum is null) return NotFound("Chương trình");
+            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (curriculum.Status != "DRAFT") return Conflict("Chỉ thêm unit vào chương trình DRAFT; bản PUBLISHED là bất biến (hãy clone sang phiên bản mới).");
             if (body.UnitType is not ("LESSON" or "TOPIC" or "CHAPTER")) return Validation("unitType phải thuộc LESSON/TOPIC/CHAPTER (CK_unit_type).");
             if (!NonEmpty(body.Title, 500)) return Validation("Tiêu đề unit là bắt buộc.");
@@ -72,6 +74,7 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (curriculum is null) return NotFound("Chương trình");
+            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (curriculum.Status != "DRAFT") return Conflict($"Không thể xuất bản chương trình đang ở trạng thái {curriculum.Status}.");
             if (!await db.CurriculumUnits.AnyAsync(u => u.CurriculumVersionId == id, ct)) return Validation("Chương trình cần ít nhất một unit trước khi xuất bản.");
             curriculum.Status = "PUBLISHED"; curriculum.PublishedAt = DateTime.UtcNow; curriculum.PublishedBy = principal!.UserId;
@@ -113,7 +116,7 @@ public static class AcademicCurriculumEndpoints
         {
             var (_, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var rows = await staging.ListManifestsAsync(ct);
-            return Results.Ok(rows.OrderByDescending(m => m.CreatedAt).Select(PublicManifest));
+            return Results.Ok(rows.Where(m=>m.FlowId==null).OrderByDescending(m => m.CreatedAt).Select(PublicManifest));
         });
 
         group.MapPost("/sources/stage", async (HttpContext http, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
@@ -125,10 +128,20 @@ public static class AcademicCurriculumEndpoints
             if (file is null || file.Length == 0) return Validation("Chưa chọn tệp hợp lệ.");
             var title = form["title"].FirstOrDefault();
             var citation = form["sourceCitation"].FirstOrDefault();
+            Guid? flowId = null;
+            if (form.ContainsKey("flowId"))
+            {
+                if (!Guid.TryParse(form["flowId"].FirstOrDefault(), out var parsed)) return Validation("Sai mã hồ sơ.");
+                var db = http.RequestServices.GetRequiredService<ExamReadinessDbContext>();
+                var flow = await BlueprintFlow.Load(db, principal!.UserId, parsed, ct);
+                if (flow is null || flow.ApprovedAt != null) return Conflict("Hồ sơ không còn nhận tài liệu.");
+                flowId = parsed;
+            }
             try
             {
                 await using var stream = file.OpenReadStream();
                 var manifest = await staging.StageAsync(stream, file.FileName, file.ContentType, title, citation, principal!.UserId, ct);
+                if (flowId.HasValue) { manifest.FlowId=flowId; await staging.SaveAsync(manifest,ct); }
                 await AuditQuietlyAsync(auth, principal.UserId, "SOURCE_STAGED", "source_staging", manifest.Id, new { manifest.OriginalFileName, manifest.Sha256 }, ct);
                 return Results.Created($"/api/academic/sources/{manifest.Id}/status", PublicManifest(manifest));
             }
@@ -139,7 +152,7 @@ public static class AcademicCurriculumEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var manifest = await staging.GetAsync(id, ct);
-            if (manifest is null) return NotFound("Nguồn đã stage");
+            if (manifest is null || (manifest.FlowId!=null && manifest.UploadedBy!=principal!.UserId)) return NotFound("Nguồn đã stage");
             if (manifest.Status == "INDEXING")
             {
                 var before = manifest.Status;
@@ -168,7 +181,8 @@ public static class AcademicCurriculumEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var manifest = await staging.GetAsync(id, ct);
-            if (manifest is null) return NotFound("Nguồn đã stage");
+            if (manifest is null || (manifest.FlowId!=null && manifest.UploadedBy!=principal!.UserId)) return NotFound("Nguồn đã stage");
+            if (manifest.FlowId.HasValue) return Conflict("Nguồn thuộc bản thiết kế, chỉ liên kết khi duyệt.");
             if (body.SkillId is null && body.CurriculumUnitId is null) return Validation("Phải chọn ít nhất một trong skillId/curriculumUnitId (CK_material_scope cấm cả hai đều null).");
             if (body.SkillId is not null && !await learning.Skills.AnyAsync(s => s.Id == body.SkillId.Value, ct)) return Validation("skillId không tồn tại.");
             if (body.CurriculumUnitId is not null && !await db.CurriculumUnits.AnyAsync(u => u.Id == body.CurriculumUnitId.Value, ct)) return Validation("curriculumUnitId không tồn tại.");
@@ -184,7 +198,8 @@ public static class AcademicCurriculumEndpoints
             };
             db.LearningMaterials.Add(material);
             await db.SaveChangesAsync(ct);
-            manifest.Status = "LINKED"; manifest.LearningMaterialId = material.Id; manifest.SkillId = body.SkillId; manifest.CurriculumUnitId = body.CurriculumUnitId;
+            if (manifest.Status != "INDEXED") manifest.Status = "LINKED";
+            manifest.LearningMaterialId = material.Id; manifest.SkillId = body.SkillId; manifest.CurriculumUnitId = body.CurriculumUnitId;
             await staging.SaveAsync(manifest, ct);
             await AuditQuietlyAsync(auth, principal.UserId, "SOURCE_LINKED", "learning_materials", material.Id, new { StagedSourceId = id, material.MaterialType }, ct);
             return Results.Created($"/api/academic/sources/{id}/link", new { material.Id, material.Title, material.MaterialType, material.ApprovalStatus, SkillId = material.SkillId, CurriculumUnitId = material.CurriculumUnitId, StorageUri = material.StorageUri });
@@ -194,10 +209,10 @@ public static class AcademicCurriculumEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var manifest = await staging.GetAsync(id, ct);
-            if (manifest is null) return NotFound("Nguồn đã stage");
-            if (manifest.LearningMaterialId is null) return Validation("Cần liên kết nguồn với Skill/CurriculumUnit trước khi lập chỉ mục.");
+            if (manifest is null || (manifest.FlowId!=null && manifest.UploadedBy!=principal!.UserId)) return NotFound("Nguồn đã stage");
+            if (manifest.UploadedBy != principal!.UserId && manifest.LearningMaterialId is null) return Error(403, "Nguồn thuộc quản lý khác.");
             if (manifest.Status == "INDEXED") return Results.Ok(PublicManifest(manifest)); // idempotent: never re-upload a verified source
-            var kbName = manifest.KnowledgeBaseName ?? $"tpai-{manifest.LearningMaterialId.Value:N}"[..Math.Min(48, $"tpai-{manifest.LearningMaterialId.Value:N}".Length)];
+            var kbName = manifest.KnowledgeBaseName ?? $"tpai-{manifest.LearningMaterialId ?? manifest.Id:N}";
             manifest.KnowledgeBaseName = kbName;
             if (manifest.Status == "INDEXING")
             {
@@ -282,13 +297,14 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (curriculum is null) return NotFound("Chương trình");
+            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (curriculum.Status != "DRAFT") return Conflict("Chỉ sinh bản nháp AI vào chương trình DRAFT.");
             var job = await staging.CreateJobAsync(id, principal!.UserId, body.IdempotencyKey, ct);
             if (job.Status == "COMPLETED") return Results.Ok(PublicJob(job));
 
             // Authorize KBs: only KBs of sources that are truly INDEXED (verified via DeepTutor progress) may be used.
             var allManifests = await staging.ListManifestsAsync(ct);
-            var indexedManifests = allManifests.Where(m => m.Status == "INDEXED" && !string.IsNullOrWhiteSpace(m.KnowledgeBaseName)).ToList();
+            var indexedManifests = allManifests.Where(m => m.FlowId == null && m.Status == "INDEXED" && !string.IsNullOrWhiteSpace(m.KnowledgeBaseName)).ToList();
             var allowedByKb = indexedManifests.GroupBy(m => m.KnowledgeBaseName!, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             var requestedMaterialIds = body.SourceMaterialIds ?? [];
             var derived = new List<string>();
@@ -581,6 +597,7 @@ public static class AcademicCurriculumEndpoints
             if (unit is null) return NotFound("Đơn vị chương trình");
             var curriculum = await db.CurriculumVersions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == unit.CurriculumVersionId, ct);
             if (curriculum is null || curriculum.Status != "DRAFT") return Conflict("Chỉ sửa bài nháp khi chương trình còn DRAFT; bản đã xuất bản là bất biến.");
+            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (lesson.ApprovalStatus != "DRAFT") return Conflict("Chỉ sửa bài học ở trạng thái DRAFT.");
             if (body.ContentJson is not null)
             {
@@ -739,7 +756,7 @@ public static class AcademicCurriculumEndpoints
     }
 
     /// <summary>Polls upstream progress+readiness once and advances the manifest only on classified terminal evidence.</summary>
-    private static async Task<IndexingState> RefreshIndexStateAsync(StagedSourceManifest manifest, SourceStagingService staging, IAcademicSourceIngestionPort ingestion, CancellationToken ct)
+    internal static async Task<IndexingState> RefreshIndexStateAsync(StagedSourceManifest manifest, SourceStagingService staging, IAcademicSourceIngestionPort ingestion, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(manifest.KnowledgeBaseName)) return IndexingState.Unknown;
         var progress = await ingestion.GetIndexProgressAsync(manifest.KnowledgeBaseName, ct);
@@ -812,13 +829,13 @@ public static class AcademicCurriculumEndpoints
         return titles;
     }
 
-    private static string MaterialTypeFromExtension(string extension) => extension.ToLowerInvariant() switch
+    internal static string MaterialTypeFromExtension(string extension) => extension.ToLowerInvariant() switch
     {
         ".pdf" => "PDF", ".docx" => "DOCX", ".png" or ".jpg" or ".jpeg" => "IMAGE", ".md" or ".txt" => "OTHER", _ => "OTHER"
     };
 
     private static object PublicCurriculum(CurriculumVersion c) => new { c.Id, c.Code, c.Name, c.VersionNo, c.Status, c.CreatedBy, c.PublishedBy, c.PublishedAt, c.CreatedAt };
-    private static object PublicManifest(StagedSourceManifest m) => new { m.Id, m.OriginalFileName, m.Sha256, m.SizeBytes, m.ContentType, m.Title, m.SourceCitation, m.Status, m.LearningMaterialId, m.SkillId, m.CurriculumUnitId, m.KnowledgeBaseName, m.LastError, m.UpstreamUploadConfirmed, m.UploadAttempts, m.IndexTaskId, m.IndexStartedAt, m.IndexUpdatedAt, m.IndexEvidence, m.CreatedAt };
+    internal static object PublicManifest(StagedSourceManifest m) => new { m.Id, m.OriginalFileName, m.Sha256, m.SizeBytes, m.ContentType, m.Title, m.SourceCitation, m.Status, m.LearningMaterialId, m.SkillId, m.CurriculumUnitId, m.KnowledgeBaseName, m.LastError, m.UpstreamUploadConfirmed, m.UploadAttempts, m.IndexTaskId, m.IndexStartedAt, m.IndexUpdatedAt, m.IndexEvidence, m.CreatedAt };
     private static object PublicJob(GenerationJobManifest j) => new { j.Id, j.CurriculumVersionId, j.IdempotencyKey, j.Status, j.Stage, j.KnowledgeBaseName, j.ExternalBookId, PageCount = j.PageIds.Count, j.CreatedDraftUnits, j.LastError, j.CreatedAt, j.UpdatedAt };
 
     public sealed record CurriculumRequest(string Code, string Name, int? VersionNo);

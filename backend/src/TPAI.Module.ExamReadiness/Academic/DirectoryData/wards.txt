@@ -1,0 +1,3321 @@
+01|Hà Nội|00004|Ba Đình
+01|Hà Nội|00008|Ngọc Hà
+01|Hà Nội|00025|Giảng Võ
+01|Hà Nội|00070|Hoàn Kiếm
+01|Hà Nội|00082|Cửa Nam
+01|Hà Nội|00091|Phú Thượng
+01|Hà Nội|00097|Hồng Hà
+01|Hà Nội|00103|Tây Hồ
+01|Hà Nội|00118|Bồ Đề
+01|Hà Nội|00127|Việt Hưng
+01|Hà Nội|00136|Phúc Lợi
+01|Hà Nội|00145|Long Biên
+01|Hà Nội|00160|Nghĩa Đô
+01|Hà Nội|00166|Cầu Giấy
+01|Hà Nội|00175|Yên Hòa
+01|Hà Nội|00190|Ô Chợ Dừa
+01|Hà Nội|00199|Láng
+01|Hà Nội|00226|Văn Miếu - Quốc Tử Giám
+01|Hà Nội|00229|Kim Liên
+01|Hà Nội|00235|Đống Đa
+01|Hà Nội|00256|Hai Bà Trưng
+01|Hà Nội|00283|Vĩnh Tuy
+01|Hà Nội|00292|Bạch Mai
+01|Hà Nội|00301|Vĩnh Hưng
+01|Hà Nội|00316|Định Công
+01|Hà Nội|00322|Tương Mai
+01|Hà Nội|00328|Lĩnh Nam
+01|Hà Nội|00331|Hoàng Mai
+01|Hà Nội|00337|Hoàng Liệt
+01|Hà Nội|00340|Yên Sở
+01|Hà Nội|00352|Phương Liệt
+01|Hà Nội|00364|Khương Đình
+01|Hà Nội|00367|Thanh Xuân
+01|Hà Nội|00592|Từ Liêm
+01|Hà Nội|00598|Thượng Cát
+01|Hà Nội|00602|Đông Ngạc
+01|Hà Nội|00611|Xuân Đỉnh
+01|Hà Nội|00613|Tây Tựu
+01|Hà Nội|00619|Phú Diễn
+01|Hà Nội|00622|Xuân Phương
+01|Hà Nội|00634|Tây Mỗ
+01|Hà Nội|00637|Đại Mỗ
+01|Hà Nội|00643|Thanh Liệt
+01|Hà Nội|09552|Kiến Hưng
+01|Hà Nội|09556|Hà Đông
+01|Hà Nội|09562|Yên Nghĩa
+01|Hà Nội|09568|Phú Lương
+01|Hà Nội|09574|Sơn Tây
+01|Hà Nội|09604|Tùng Thiện
+01|Hà Nội|09886|Dương Nội
+01|Hà Nội|10015|Chương Mỹ
+01|Hà Nội|00376|Sóc Sơn
+01|Hà Nội|00382|Kim Anh
+01|Hà Nội|00385|Trung Giã
+01|Hà Nội|00430|Đa Phúc
+01|Hà Nội|00433|Nội Bài
+01|Hà Nội|00454|Đông Anh
+01|Hà Nội|00466|Phúc Thịnh
+01|Hà Nội|00475|Thư Lâm
+01|Hà Nội|00493|Thiên Lộc
+01|Hà Nội|00508|Vĩnh Thanh
+01|Hà Nội|00541|Phù Đổng
+01|Hà Nội|00562|Thuận An
+01|Hà Nội|00565|Gia Lâm
+01|Hà Nội|00577|Bát Tràng
+01|Hà Nội|00640|Thanh Trì
+01|Hà Nội|00664|Đại Thanh
+01|Hà Nội|00679|Ngọc Hồi
+01|Hà Nội|00685|Nam Phù
+01|Hà Nội|04930|Yên Xuân
+01|Hà Nội|08974|Quang Minh
+01|Hà Nội|08980|Yên Lãng
+01|Hà Nội|08995|Tiến Thắng
+01|Hà Nội|09022|Mê Linh
+01|Hà Nội|09616|Đoài Phương
+01|Hà Nội|09619|Quảng Oai
+01|Hà Nội|09634|Cổ Đô
+01|Hà Nội|09661|Minh Châu
+01|Hà Nội|09664|Vật Lại
+01|Hà Nội|09676|Bất Bạt
+01|Hà Nội|09694|Suối Hai
+01|Hà Nội|09700|Ba Vì
+01|Hà Nội|09706|Yên Bài
+01|Hà Nội|09715|Phúc Thọ
+01|Hà Nội|09739|Phúc Lộc
+01|Hà Nội|09772|Hát Môn
+01|Hà Nội|09784|Đan Phượng
+01|Hà Nội|09787|Liên Minh
+01|Hà Nội|09817|Ô Diên
+01|Hà Nội|09832|Hoài Đức
+01|Hà Nội|09856|Dương Hòa
+01|Hà Nội|09871|Sơn Đồng
+01|Hà Nội|09877|An Khánh
+01|Hà Nội|09895|Quốc Oai
+01|Hà Nội|09910|Kiều Phú
+01|Hà Nội|09931|Hưng Đạo
+01|Hà Nội|09952|Phú Cát
+01|Hà Nội|09955|Thạch Thất
+01|Hà Nội|09982|Hạ Bằng
+01|Hà Nội|09988|Hòa Lạc
+01|Hà Nội|10003|Tây Phương
+01|Hà Nội|10030|Phú Nghĩa
+01|Hà Nội|10045|Xuân Mai
+01|Hà Nội|10072|Quảng Bị
+01|Hà Nội|10081|Trần Phú
+01|Hà Nội|10096|Hòa Phú
+01|Hà Nội|10114|Thanh Oai
+01|Hà Nội|10126|Bình Minh
+01|Hà Nội|10144|Tam Hưng
+01|Hà Nội|10180|Dân Hòa
+01|Hà Nội|10183|Thường Tín
+01|Hà Nội|10210|Hồng Vân
+01|Hà Nội|10231|Thượng Phúc
+01|Hà Nội|10237|Chương Dương
+01|Hà Nội|10273|Phú Xuyên
+01|Hà Nội|10279|Phượng Dực
+01|Hà Nội|10330|Chuyên Mỹ
+01|Hà Nội|10342|Đại Xuyên
+01|Hà Nội|10354|Vân Đình
+01|Hà Nội|10369|Ứng Thiên
+01|Hà Nội|10402|Ứng Hòa
+01|Hà Nội|10417|Hòa Xá
+01|Hà Nội|10441|Mỹ Đức
+01|Hà Nội|10459|Phúc Sơn
+01|Hà Nội|10465|Hồng Sơn
+01|Hà Nội|10489|Hương Sơn
+04|Cao Bằng|01273|Thục Phán
+04|Cao Bằng|01279|Nùng Trí Cao
+04|Cao Bằng|01288|Tân Giang
+04|Cao Bằng|01290|Bảo Lâm
+04|Cao Bằng|01294|Lý Bôn
+04|Cao Bằng|01297|Nam Quang
+04|Cao Bằng|01304|Quảng Lâm
+04|Cao Bằng|01318|Yên Thổ
+04|Cao Bằng|01321|Bảo Lạc
+04|Cao Bằng|01324|Cốc Pàng
+04|Cao Bằng|01327|Cô Ba
+04|Cao Bằng|01336|Khánh Xuân
+04|Cao Bằng|01339|Xuân Trường
+04|Cao Bằng|01351|Hưng Đạo
+04|Cao Bằng|01354|Huy Giáp
+04|Cao Bằng|01360|Sơn Lộ
+04|Cao Bằng|01363|Thông Nông
+04|Cao Bằng|01366|Cần Yên
+04|Cao Bằng|01387|Thanh Long
+04|Cao Bằng|01392|Trường Hà
+04|Cao Bằng|01393|Lũng Nặm
+04|Cao Bằng|01414|Tổng Cọt
+04|Cao Bằng|01438|Hà Quảng
+04|Cao Bằng|01447|Trà Lĩnh
+04|Cao Bằng|01456|Quang Hán
+04|Cao Bằng|01465|Quang Trung
+04|Cao Bằng|01477|Trùng Khánh
+04|Cao Bằng|01489|Đình Phong
+04|Cao Bằng|01501|Đàm Thủy
+04|Cao Bằng|01525|Đoài Dương
+04|Cao Bằng|01537|Lý Quốc
+04|Cao Bằng|01552|Quang Long
+04|Cao Bằng|01558|Hạ Lang
+04|Cao Bằng|01561|Vinh Quý
+04|Cao Bằng|01576|Quảng Uyên
+04|Cao Bằng|01594|Độc Lập
+04|Cao Bằng|01618|Hạnh Phúc
+04|Cao Bằng|01636|Bế Văn Đàn
+04|Cao Bằng|01648|Phục Hòa
+04|Cao Bằng|01654|Hòa An
+04|Cao Bằng|01660|Nam Tuấn
+04|Cao Bằng|01699|Nguyễn Huệ
+04|Cao Bằng|01708|Bạch Đằng
+04|Cao Bằng|01726|Nguyên Bình
+04|Cao Bằng|01729|Tĩnh Túc
+04|Cao Bằng|01738|Ca Thành
+04|Cao Bằng|01747|Minh Tâm
+04|Cao Bằng|01768|Phan Thanh
+04|Cao Bằng|01774|Tam Kim
+04|Cao Bằng|01777|Thành Công
+04|Cao Bằng|01786|Đông Khê
+04|Cao Bằng|01789|Canh Tân
+04|Cao Bằng|01792|Kim Đồng
+04|Cao Bằng|01795|Minh Khai
+04|Cao Bằng|01807|Thạch An
+04|Cao Bằng|01822|Đức Long
+08|Tuyên Quang|00691|Hà Giang 2
+08|Tuyên Quang|00694|Hà Giang 1
+08|Tuyên Quang|02212|Nông Tiến
+08|Tuyên Quang|02215|Minh Xuân
+08|Tuyên Quang|02509|Mỹ Lâm
+08|Tuyên Quang|02512|An Tường
+08|Tuyên Quang|02524|Bình Thuận
+08|Tuyên Quang|00700|Ngọc Đường
+08|Tuyên Quang|00706|Phú Linh
+08|Tuyên Quang|00715|Lũng Cú
+08|Tuyên Quang|00721|Đồng Văn
+08|Tuyên Quang|00733|Sà Phìn
+08|Tuyên Quang|00745|Phó Bảng
+08|Tuyên Quang|00763|Lũng Phìn
+08|Tuyên Quang|00769|Mèo Vạc
+08|Tuyên Quang|00778|Sơn Vĩ
+08|Tuyên Quang|00787|Sủng Máng
+08|Tuyên Quang|00802|Khâu Vai
+08|Tuyên Quang|00808|Tát Ngà
+08|Tuyên Quang|00817|Niêm Sơn
+08|Tuyên Quang|00820|Yên Minh
+08|Tuyên Quang|00829|Thắng Mố
+08|Tuyên Quang|00832|Bạch Đích
+08|Tuyên Quang|00847|Mậu Duệ
+08|Tuyên Quang|00859|Ngọc Long
+08|Tuyên Quang|00865|Đường Thượng
+08|Tuyên Quang|00871|Du Già
+08|Tuyên Quang|00874|Quản Bạ
+08|Tuyên Quang|00883|Cán Tỷ
+08|Tuyên Quang|00889|Nghĩa Thuận
+08|Tuyên Quang|00892|Tùng Vài
+08|Tuyên Quang|00901|Lùng Tám
+08|Tuyên Quang|00913|Vị Xuyên
+08|Tuyên Quang|00919|Minh Tân
+08|Tuyên Quang|00922|Thuận Hòa
+08|Tuyên Quang|00925|Tùng Bá
+08|Tuyên Quang|00928|Thanh Thủy
+08|Tuyên Quang|00937|Lao Chải
+08|Tuyên Quang|00952|Cao Bồ
+08|Tuyên Quang|00958|Thượng Sơn
+08|Tuyên Quang|00967|Việt Lâm
+08|Tuyên Quang|00970|Linh Hồ
+08|Tuyên Quang|00976|Bạch Ngọc
+08|Tuyên Quang|00982|Minh Sơn
+08|Tuyên Quang|00985|Giáp Trung
+08|Tuyên Quang|00991|Bắc Mê
+08|Tuyên Quang|00994|Minh Ngọc
+08|Tuyên Quang|01006|Yên Cường
+08|Tuyên Quang|01012|Đường Hồng
+08|Tuyên Quang|01021|Hoàng Su Phì
+08|Tuyên Quang|01024|Bản Máy
+08|Tuyên Quang|01033|Thàng Tín
+08|Tuyên Quang|01051|Tân Tiến
+08|Tuyên Quang|01057|Pờ Ly Ngài
+08|Tuyên Quang|01075|Nậm Dịch
+08|Tuyên Quang|01084|Hồ Thầu
+08|Tuyên Quang|01090|Thông Nguyên
+08|Tuyên Quang|01096|Pà Vầy Sủ
+08|Tuyên Quang|01108|Xín Mần
+08|Tuyên Quang|01117|Trung Thịnh
+08|Tuyên Quang|01141|Nấm Dẩn
+08|Tuyên Quang|01144|Quảng Nguyên
+08|Tuyên Quang|01147|Khuôn Lùng
+08|Tuyên Quang|01153|Bắc Quang
+08|Tuyên Quang|01156|Vĩnh Tuy
+08|Tuyên Quang|01165|Đồng Tâm
+08|Tuyên Quang|01171|Tân Quang
+08|Tuyên Quang|01180|Bằng Hành
+08|Tuyên Quang|01192|Liên Hiệp
+08|Tuyên Quang|01201|Hùng An
+08|Tuyên Quang|01216|Đồng Yên
+08|Tuyên Quang|01225|Tiên Nguyên
+08|Tuyên Quang|01234|Yên Thành
+08|Tuyên Quang|01237|Quang Bình
+08|Tuyên Quang|01243|Tân Trịnh
+08|Tuyên Quang|01246|Bằng Lang
+08|Tuyên Quang|01255|Xuân Giang
+08|Tuyên Quang|01261|Tiên Yên
+08|Tuyên Quang|02221|Nà Hang
+08|Tuyên Quang|02239|Thượng Nông
+08|Tuyên Quang|02245|Côn Lôn
+08|Tuyên Quang|02248|Yên Hoa
+08|Tuyên Quang|02260|Hồng Thái
+08|Tuyên Quang|02266|Lâm Bình
+08|Tuyên Quang|02269|Thượng Lâm
+08|Tuyên Quang|02287|Chiêm Hóa
+08|Tuyên Quang|02296|Bình An
+08|Tuyên Quang|02302|Minh Quang
+08|Tuyên Quang|02305|Trung Hà
+08|Tuyên Quang|02308|Tân Mỹ
+08|Tuyên Quang|02317|Yên Lập
+08|Tuyên Quang|02320|Tân An
+08|Tuyên Quang|02332|Kiên Đài
+08|Tuyên Quang|02350|Kim Bình
+08|Tuyên Quang|02353|Hòa An
+08|Tuyên Quang|02359|Tri Phú
+08|Tuyên Quang|02365|Yên Nguyên
+08|Tuyên Quang|02374|Hàm Yên
+08|Tuyên Quang|02380|Bạch Xa
+08|Tuyên Quang|02392|Phù Lưu
+08|Tuyên Quang|02398|Yên Phú
+08|Tuyên Quang|02404|Bình Xa
+08|Tuyên Quang|02407|Thái Sơn
+08|Tuyên Quang|02419|Thái Hòa
+08|Tuyên Quang|02425|Hùng Đức
+08|Tuyên Quang|02434|Lực Hành
+08|Tuyên Quang|02437|Kiến Thiết
+08|Tuyên Quang|02449|Xuân Vân
+08|Tuyên Quang|02455|Hùng Lợi
+08|Tuyên Quang|02458|Trung Sơn
+08|Tuyên Quang|02470|Tân Long
+08|Tuyên Quang|02473|Yên Sơn
+08|Tuyên Quang|02494|Thái Bình
+08|Tuyên Quang|02530|Nhữ Khê
+08|Tuyên Quang|02536|Sơn Dương
+08|Tuyên Quang|02545|Tân Trào
+08|Tuyên Quang|02548|Bình Ca
+08|Tuyên Quang|02554|Minh Thanh
+08|Tuyên Quang|02572|Đông Thọ
+08|Tuyên Quang|02578|Tân Thanh
+08|Tuyên Quang|02608|Hồng Sơn
+08|Tuyên Quang|02611|Phú Lương
+08|Tuyên Quang|02620|Sơn Thủy
+08|Tuyên Quang|02623|Trường Sinh
+11|Điện Biên|03127|Điện Biên Phủ
+11|Điện Biên|03151|Mường Lay
+11|Điện Biên|03334|Mường Thanh
+11|Điện Biên|03158|Sín Thầu
+11|Điện Biên|03160|Mường Nhé
+11|Điện Biên|03162|Nậm Kè
+11|Điện Biên|03163|Mường Toong
+11|Điện Biên|03164|Quảng Lâm
+11|Điện Biên|03166|Mường Chà
+11|Điện Biên|03169|Nà Hỳ
+11|Điện Biên|03172|Na Sang
+11|Điện Biên|03175|Chà Tở
+11|Điện Biên|03176|Nà Bủng
+11|Điện Biên|03181|Mường Tùng
+11|Điện Biên|03193|Pa Ham
+11|Điện Biên|03194|Nậm Nèn
+11|Điện Biên|03199|Si Pa Phìn
+11|Điện Biên|03202|Mường Pồn
+11|Điện Biên|03203|Na Son
+11|Điện Biên|03208|Xa Dung
+11|Điện Biên|03214|Mường Luân
+11|Điện Biên|03217|Tủa Chùa
+11|Điện Biên|03220|Tủa Thàng
+11|Điện Biên|03226|Sín Chải
+11|Điện Biên|03241|Sính Phình
+11|Điện Biên|03244|Sáng Nhè
+11|Điện Biên|03253|Tuần Giáo
+11|Điện Biên|03256|Mường Ảng
+11|Điện Biên|03260|Pú Nhung
+11|Điện Biên|03268|Mường Mùn
+11|Điện Biên|03283|Chiềng Sinh
+11|Điện Biên|03295|Quài Tở
+11|Điện Biên|03301|Búng Lao
+11|Điện Biên|03313|Mường Lạn
+11|Điện Biên|03316|Nà Tấu
+11|Điện Biên|03325|Mường Phăng
+11|Điện Biên|03328|Thanh Nưa
+11|Điện Biên|03349|Thanh Yên
+11|Điện Biên|03352|Thanh An
+11|Điện Biên|03356|Sam Mứn
+11|Điện Biên|03358|Núa Ngam
+11|Điện Biên|03368|Mường Nhà
+11|Điện Biên|03370|Pu Nhi
+11|Điện Biên|03382|Phình Giàng
+11|Điện Biên|03385|Tìa Dình
+12|Lai Châu|03388|Đoàn Kết
+12|Lai Châu|03408|Tân Phong
+12|Lai Châu|03390|Bình Lư
+12|Lai Châu|03394|Sin Suối Hồ
+12|Lai Châu|03405|Tả Lèng
+12|Lai Châu|03424|Bản Bo
+12|Lai Châu|03430|Khun Há
+12|Lai Châu|03433|Bum Tở
+12|Lai Châu|03434|Nậm Hàng
+12|Lai Châu|03439|Thu Lũm
+12|Lai Châu|03442|Pa Ủ
+12|Lai Châu|03445|Mường Tè
+12|Lai Châu|03451|Mù Cả
+12|Lai Châu|03460|Hua Bum
+12|Lai Châu|03463|Tà Tổng
+12|Lai Châu|03466|Bum Nưa
+12|Lai Châu|03472|Mường Mô
+12|Lai Châu|03478|Sìn Hồ
+12|Lai Châu|03487|Lê Lợi
+12|Lai Châu|03503|Pa Tần
+12|Lai Châu|03508|Hồng Thu
+12|Lai Châu|03517|Nậm Tăm
+12|Lai Châu|03529|Tủa Sín Chải
+12|Lai Châu|03532|Pu Sam Cáp
+12|Lai Châu|03538|Nậm Mạ
+12|Lai Châu|03544|Nậm Cuổi
+12|Lai Châu|03549|Phong Thổ
+12|Lai Châu|03562|Sì Lở Lầu
+12|Lai Châu|03571|Dào San
+12|Lai Châu|03583|Khổng Lào
+12|Lai Châu|03595|Than Uyên
+12|Lai Châu|03598|Tân Uyên
+12|Lai Châu|03601|Mường Khoa
+12|Lai Châu|03613|Nậm Sỏ
+12|Lai Châu|03616|Pắc Ta
+12|Lai Châu|03618|Mường Than
+12|Lai Châu|03637|Mường Kim
+12|Lai Châu|03640|Khoen On
+14|Sơn La|03646|Tô Hiệu
+14|Sơn La|03664|Chiềng An
+14|Sơn La|03670|Chiềng Cơi
+14|Sơn La|03679|Chiềng Sinh
+14|Sơn La|03979|Mộc Sơn
+14|Sơn La|03980|Mộc Châu
+14|Sơn La|03982|Thảo Nguyên
+14|Sơn La|04033|Vân Sơn
+14|Sơn La|03688|Mường Chiên
+14|Sơn La|03694|Mường Giôn
+14|Sơn La|03703|Quỳnh Nhai
+14|Sơn La|03712|Mường Sại
+14|Sơn La|03721|Thuận Châu
+14|Sơn La|03724|Bình Thuận
+14|Sơn La|03727|Mường É
+14|Sơn La|03754|Chiềng La
+14|Sơn La|03757|Mường Khiêng
+14|Sơn La|03760|Mường Bám
+14|Sơn La|03763|Long Hẹ
+14|Sơn La|03781|Co Mạ
+14|Sơn La|03784|Nậm Lầu
+14|Sơn La|03799|Muổi Nọi
+14|Sơn La|03808|Mường La
+14|Sơn La|03814|Chiềng Lao
+14|Sơn La|03820|Ngọc Chiến
+14|Sơn La|03847|Mường Bú
+14|Sơn La|03850|Chiềng Hoa
+14|Sơn La|03856|Bắc Yên
+14|Sơn La|03862|Xím Vàng
+14|Sơn La|03868|Tà Xùa
+14|Sơn La|03871|Pắc Ngà
+14|Sơn La|03880|Tạ Khoa
+14|Sơn La|03892|Chiềng Sại
+14|Sơn La|03901|Suối Tọ
+14|Sơn La|03907|Mường Cơi
+14|Sơn La|03910|Phù Yên
+14|Sơn La|03922|Gia Phù
+14|Sơn La|03943|Mường Bang
+14|Sơn La|03958|Tường Hạ
+14|Sơn La|03961|Kim Bon
+14|Sơn La|03970|Tân Phong
+14|Sơn La|03985|Chiềng Sơn
+14|Sơn La|03997|Tân Yên
+14|Sơn La|04000|Đoàn Kết
+14|Sơn La|04006|Song Khủa
+14|Sơn La|04018|Tô Múa
+14|Sơn La|04045|Lóng Sập
+14|Sơn La|04048|Vân Hồ
+14|Sơn La|04057|Xuân Nha
+14|Sơn La|04075|Yên Châu
+14|Sơn La|04078|Chiềng Hặc
+14|Sơn La|04087|Yên Sơn
+14|Sơn La|04096|Lóng Phiêng
+14|Sơn La|04099|Phiêng Khoài
+14|Sơn La|04105|Mai Sơn
+14|Sơn La|04108|Chiềng Sung
+14|Sơn La|04117|Mường Chanh
+14|Sơn La|04123|Chiềng Mung
+14|Sơn La|04132|Chiềng Mai
+14|Sơn La|04136|Tà Hộc
+14|Sơn La|04144|Phiêng Cằm
+14|Sơn La|04159|Phiêng Pằn
+14|Sơn La|04168|Sông Mã
+14|Sơn La|04171|Bó Sinh
+14|Sơn La|04183|Mường Lầm
+14|Sơn La|04186|Nậm Ty
+14|Sơn La|04195|Chiềng Sơ
+14|Sơn La|04204|Chiềng Khoong
+14|Sơn La|04210|Huổi Một
+14|Sơn La|04219|Mường Hung
+14|Sơn La|04222|Chiềng Khương
+14|Sơn La|04228|Púng Bánh
+14|Sơn La|04231|Sốp Cộp
+14|Sơn La|04240|Mường Lèo
+14|Sơn La|04246|Mường Lạn
+15|Lào Cai|02647|Lào Cai
+15|Lào Cai|02671|Cam Đường
+15|Lào Cai|03006|Sa Pa
+15|Lào Cai|04252|Yên Bái
+15|Lào Cai|04273|Nam Cường
+15|Lào Cai|04279|Văn Phú
+15|Lào Cai|04288|Nghĩa Lộ
+15|Lào Cai|04543|Âu Lâu
+15|Lào Cai|04663|Trung Tâm
+15|Lào Cai|04681|Cầu Thia
+15|Lào Cai|02680|Hợp Thành
+15|Lào Cai|02683|Bát Xát
+15|Lào Cai|02686|A Mú Sung
+15|Lào Cai|02695|Trịnh Tường
+15|Lào Cai|02701|Y Tý
+15|Lào Cai|02707|Dền Sáng
+15|Lào Cai|02725|Bản Xèo
+15|Lào Cai|02728|Mường Hum
+15|Lào Cai|02746|Cốc San
+15|Lào Cai|02752|Pha Long
+15|Lào Cai|02761|Mường Khương
+15|Lào Cai|02782|Cao Sơn
+15|Lào Cai|02788|Bản Lầu
+15|Lào Cai|02809|Si Ma Cai
+15|Lào Cai|02824|Sín Chéng
+15|Lào Cai|02839|Bắc Hà
+15|Lào Cai|02842|Tả Củ Tỷ
+15|Lào Cai|02848|Lùng Phình
+15|Lào Cai|02869|Bản Liền
+15|Lào Cai|02890|Bảo Nhai
+15|Lào Cai|02896|Cốc Lầu
+15|Lào Cai|02902|Phong Hải
+15|Lào Cai|02905|Bảo Thắng
+15|Lào Cai|02908|Tằng Loỏng
+15|Lào Cai|02923|Gia Phú
+15|Lào Cai|02926|Xuân Quang
+15|Lào Cai|02947|Bảo Yên
+15|Lào Cai|02953|Nghĩa Đô
+15|Lào Cai|02962|Xuân Hòa
+15|Lào Cai|02968|Thượng Hà
+15|Lào Cai|02989|Bảo Hà
+15|Lào Cai|02998|Phúc Khánh
+15|Lào Cai|03004|Ngũ Chỉ Sơn
+15|Lào Cai|03013|Tả Phìn
+15|Lào Cai|03037|Tả Van
+15|Lào Cai|03043|Mường Bo
+15|Lào Cai|03046|Bản Hồ
+15|Lào Cai|03061|Võ Lao
+15|Lào Cai|03076|Nậm Chày
+15|Lào Cai|03082|Văn Bàn
+15|Lào Cai|03085|Nậm Xé
+15|Lào Cai|03091|Chiềng Ken
+15|Lào Cai|03103|Khánh Yên
+15|Lào Cai|03106|Dương Quỳ
+15|Lào Cai|03121|Minh Lương
+15|Lào Cai|04303|Lục Yên
+15|Lào Cai|04309|Lâm Thượng
+15|Lào Cai|04336|Tân Lĩnh
+15|Lào Cai|04342|Khánh Hòa
+15|Lào Cai|04345|Mường Lai
+15|Lào Cai|04363|Phúc Lợi
+15|Lào Cai|04375|Mậu A
+15|Lào Cai|04381|Lâm Giang
+15|Lào Cai|04387|Châu Quế
+15|Lào Cai|04399|Đông Cuông
+15|Lào Cai|04402|Phong Dụ Hạ
+15|Lào Cai|04423|Phong Dụ Thượng
+15|Lào Cai|04429|Tân Hợp
+15|Lào Cai|04441|Xuân Ái
+15|Lào Cai|04450|Mỏ Vàng
+15|Lào Cai|04456|Mù Cang Chải
+15|Lào Cai|04462|Nậm Có
+15|Lào Cai|04465|Khao Mang
+15|Lào Cai|04474|Lao Chải
+15|Lào Cai|04489|Chế Tạo
+15|Lào Cai|04492|Púng Luông
+15|Lào Cai|04498|Trấn Yên
+15|Lào Cai|04531|Quy Mông
+15|Lào Cai|04537|Lương Thịnh
+15|Lào Cai|04564|Việt Hồng
+15|Lào Cai|04576|Hưng Khánh
+15|Lào Cai|04585|Hạnh Phúc
+15|Lào Cai|04603|Tà Xi Láng
+15|Lào Cai|04606|Trạm Tấu
+15|Lào Cai|04609|Phình Hồ
+15|Lào Cai|04630|Tú Lệ
+15|Lào Cai|04636|Gia Hội
+15|Lào Cai|04651|Sơn Lương
+15|Lào Cai|04660|Liên Sơn
+15|Lào Cai|04672|Văn Chấn
+15|Lào Cai|04693|Cát Thịnh
+15|Lào Cai|04699|Chấn Thịnh
+15|Lào Cai|04705|Thượng Bằng La
+15|Lào Cai|04711|Nghĩa Tâm
+15|Lào Cai|04714|Yên Bình
+15|Lào Cai|04717|Thác Bà
+15|Lào Cai|04726|Cảm Nhân
+15|Lào Cai|04744|Yên Thành
+15|Lào Cai|04750|Bảo Ái
+19|Thái Nguyên|01840|Đức Xuân
+19|Thái Nguyên|01843|Bắc Kạn
+19|Thái Nguyên|05443|Phan Đình Phùng
+19|Thái Nguyên|05455|Quyết Thắng
+19|Thái Nguyên|05467|Gia Sàng
+19|Thái Nguyên|05482|Quan Triều
+19|Thái Nguyên|05500|Tích Lương
+19|Thái Nguyên|05518|Sông Công
+19|Thái Nguyên|05528|Bách Quang
+19|Thái Nguyên|05533|Bá Xuyên
+19|Thái Nguyên|05710|Linh Sơn
+19|Thái Nguyên|05857|Phúc Thuận
+19|Thái Nguyên|05860|Phổ Yên
+19|Thái Nguyên|05890|Vạn Xuân
+19|Thái Nguyên|05899|Trung Thành
+19|Thái Nguyên|01849|Phong Quang
+19|Thái Nguyên|01864|Bằng Thành
+19|Thái Nguyên|01879|Cao Minh
+19|Thái Nguyên|01882|Nghiên Loan
+19|Thái Nguyên|01894|Phúc Lộc
+19|Thái Nguyên|01906|Ba Bể
+19|Thái Nguyên|01912|Chợ Rã
+19|Thái Nguyên|01921|Thượng Minh
+19|Thái Nguyên|01933|Đồng Phúc
+19|Thái Nguyên|01936|Nà Phặc
+19|Thái Nguyên|01942|Bằng Vân
+19|Thái Nguyên|01954|Ngân Sơn
+19|Thái Nguyên|01957|Thượng Quan
+19|Thái Nguyên|01960|Hiệp Lực
+19|Thái Nguyên|01969|Phủ Thông
+19|Thái Nguyên|01981|Vĩnh Thông
+19|Thái Nguyên|02008|Cẩm Giàng
+19|Thái Nguyên|02014|Bạch Thông
+19|Thái Nguyên|02020|Chợ Đồn
+19|Thái Nguyên|02026|Nam Cường
+19|Thái Nguyên|02038|Quảng Bạch
+19|Thái Nguyên|02044|Yên Thịnh
+19|Thái Nguyên|02071|Nghĩa Tá
+19|Thái Nguyên|02083|Yên Phong
+19|Thái Nguyên|02086|Chợ Mới
+19|Thái Nguyên|02101|Thanh Mai
+19|Thái Nguyên|02104|Tân Kỳ
+19|Thái Nguyên|02107|Thanh Thịnh
+19|Thái Nguyên|02116|Yên Bình
+19|Thái Nguyên|02143|Văn Lang
+19|Thái Nguyên|02152|Cường Lợi
+19|Thái Nguyên|02155|Na Rì
+19|Thái Nguyên|02176|Trần Phú
+19|Thái Nguyên|02185|Côn Minh
+19|Thái Nguyên|02191|Xuân Dương
+19|Thái Nguyên|05488|Đại Phúc
+19|Thái Nguyên|05503|Tân Cương
+19|Thái Nguyên|05542|Lam Vỹ
+19|Thái Nguyên|05551|Kim Phượng
+19|Thái Nguyên|05563|Phượng Tiến
+19|Thái Nguyên|05569|Định Hóa
+19|Thái Nguyên|05581|Trung Hội
+19|Thái Nguyên|05587|Bình Yên
+19|Thái Nguyên|05602|Phú Đình
+19|Thái Nguyên|05605|Bình Thành
+19|Thái Nguyên|05611|Phú Lương
+19|Thái Nguyên|05620|Yên Trạch
+19|Thái Nguyên|05632|Hợp Thành
+19|Thái Nguyên|05641|Vô Tranh
+19|Thái Nguyên|05662|Trại Cau
+19|Thái Nguyên|05665|Văn Lăng
+19|Thái Nguyên|05674|Quang Sơn
+19|Thái Nguyên|05680|Văn Hán
+19|Thái Nguyên|05692|Đồng Hỷ
+19|Thái Nguyên|05707|Nam Hòa
+19|Thái Nguyên|05716|Võ Nhai
+19|Thái Nguyên|05719|Sảng Mộc
+19|Thái Nguyên|05722|Nghinh Tường
+19|Thái Nguyên|05725|Thần Sa
+19|Thái Nguyên|05740|La Hiên
+19|Thái Nguyên|05746|Tràng Xá
+19|Thái Nguyên|05755|Dân Tiến
+19|Thái Nguyên|05773|Phú Xuyên
+19|Thái Nguyên|05776|Đức Lương
+19|Thái Nguyên|05788|Phú Lạc
+19|Thái Nguyên|05800|Phú Thịnh
+19|Thái Nguyên|05809|An Khánh
+19|Thái Nguyên|05818|La Bằng
+19|Thái Nguyên|05830|Đại Từ
+19|Thái Nguyên|05845|Vạn Phú
+19|Thái Nguyên|05851|Quân Chu
+19|Thái Nguyên|05881|Thành Công
+19|Thái Nguyên|05908|Phú Bình
+19|Thái Nguyên|05917|Tân Khánh
+19|Thái Nguyên|05923|Tân Thành
+19|Thái Nguyên|05941|Điềm Thụy
+19|Thái Nguyên|05953|Kha Sơn
+20|Lạng Sơn|05977|Đông Kinh
+20|Lạng Sơn|05983|Lương Văn Tri
+20|Lạng Sơn|05986|Tam Thanh
+20|Lạng Sơn|06187|Kỳ Lừa
+20|Lạng Sơn|06001|Đoàn Kết
+20|Lạng Sơn|06004|Quốc Khánh
+20|Lạng Sơn|06019|Tân Tiến
+20|Lạng Sơn|06037|Kháng Chiến
+20|Lạng Sơn|06040|Thất Khê
+20|Lạng Sơn|06046|Tràng Định
+20|Lạng Sơn|06058|Quốc Việt
+20|Lạng Sơn|06073|Hoa Thám
+20|Lạng Sơn|06076|Quý Hòa
+20|Lạng Sơn|06079|Hồng Phong
+20|Lạng Sơn|06085|Thiện Hòa
+20|Lạng Sơn|06091|Thiện Thuật
+20|Lạng Sơn|06103|Thiện Long
+20|Lạng Sơn|06112|Bình Gia
+20|Lạng Sơn|06115|Tân Văn
+20|Lạng Sơn|06124|Na Sầm
+20|Lạng Sơn|06148|Thụy Hùng
+20|Lạng Sơn|06151|Hội Hoan
+20|Lạng Sơn|06154|Văn Lãng
+20|Lạng Sơn|06172|Hoàng Văn Thụ
+20|Lạng Sơn|06184|Đồng Đăng
+20|Lạng Sơn|06196|Ba Sơn
+20|Lạng Sơn|06211|Cao Lộc
+20|Lạng Sơn|06220|Công Sơn
+20|Lạng Sơn|06253|Văn Quan
+20|Lạng Sơn|06280|Điềm He
+20|Lạng Sơn|06286|Khánh Khê
+20|Lạng Sơn|06298|Yên Phúc
+20|Lạng Sơn|06313|Tri Lễ
+20|Lạng Sơn|06316|Tân Đoàn
+20|Lạng Sơn|06325|Bắc Sơn
+20|Lạng Sơn|06337|Tân Tri
+20|Lạng Sơn|06349|Hưng Vũ
+20|Lạng Sơn|06364|Vũ Lễ
+20|Lạng Sơn|06367|Vũ Lăng
+20|Lạng Sơn|06376|Nhất Hòa
+20|Lạng Sơn|06385|Hữu Lũng
+20|Lạng Sơn|06391|Yên Bình
+20|Lạng Sơn|06400|Hữu Liên
+20|Lạng Sơn|06415|Vân Nham
+20|Lạng Sơn|06427|Cai Kinh
+20|Lạng Sơn|06436|Thiện Tân
+20|Lạng Sơn|06445|Tân Thành
+20|Lạng Sơn|06457|Tuấn Sơn
+20|Lạng Sơn|06463|Chi Lăng
+20|Lạng Sơn|06475|Bằng Mạc
+20|Lạng Sơn|06481|Chiến Thắng
+20|Lạng Sơn|06496|Nhân Lý
+20|Lạng Sơn|06505|Vạn Linh
+20|Lạng Sơn|06517|Quan Sơn
+20|Lạng Sơn|06526|Na Dương
+20|Lạng Sơn|06529|Lộc Bình
+20|Lạng Sơn|06541|Mẫu Sơn
+20|Lạng Sơn|06565|Khuất Xá
+20|Lạng Sơn|06577|Thống Nhất
+20|Lạng Sơn|06601|Lợi Bác
+20|Lạng Sơn|06607|Xuân Dương
+20|Lạng Sơn|06613|Đình Lập
+20|Lạng Sơn|06616|Thái Bình
+20|Lạng Sơn|06625|Kiên Mộc
+20|Lạng Sơn|06637|Châu Sơn
+22|Quảng Ninh|06652|Hà Tu
+22|Quảng Ninh|06658|Cao Xanh
+22|Quảng Ninh|06661|Việt Hưng
+22|Quảng Ninh|06673|Bãi Cháy
+22|Quảng Ninh|06676|Hà Lầm
+22|Quảng Ninh|06685|Hồng Gai
+22|Quảng Ninh|06688|Hạ Long
+22|Quảng Ninh|06706|Tuần Châu
+22|Quảng Ninh|06709|Móng Cái 2
+22|Quảng Ninh|06712|Móng Cái 1
+22|Quảng Ninh|06736|Móng Cái 3
+22|Quảng Ninh|06760|Mông Dương
+22|Quảng Ninh|06778|Quang Hanh
+22|Quảng Ninh|06781|Cửa Ông
+22|Quảng Ninh|06793|Cẩm Phả
+22|Quảng Ninh|06811|Uông Bí
+22|Quảng Ninh|06820|Vàng Danh
+22|Quảng Ninh|06832|Yên Tử
+22|Quảng Ninh|07030|Hoành Bồ
+22|Quảng Ninh|07069|Mạo Khê
+22|Quảng Ninh|07081|Bình Khê
+22|Quảng Ninh|07090|An Sinh
+22|Quảng Ninh|07093|Đông Triều
+22|Quảng Ninh|07114|Hoàng Quế
+22|Quảng Ninh|07132|Quảng Yên
+22|Quảng Ninh|07135|Đông Mai
+22|Quảng Ninh|07147|Hiệp Hòa
+22|Quảng Ninh|07168|Hà An
+22|Quảng Ninh|07180|Liên Hòa
+22|Quảng Ninh|07183|Phong Cốc
+22|Quảng Ninh|06724|Hải Sơn
+22|Quảng Ninh|06733|Hải Ninh
+22|Quảng Ninh|06757|Vĩnh Thực
+22|Quảng Ninh|06799|Hải Hòa
+22|Quảng Ninh|06838|Bình Liêu
+22|Quảng Ninh|06841|Hoành Mô
+22|Quảng Ninh|06856|Lục Hồn
+22|Quảng Ninh|06862|Tiên Yên
+22|Quảng Ninh|06874|Điền Xá
+22|Quảng Ninh|06877|Đông Ngũ
+22|Quảng Ninh|06886|Hải Lạng
+22|Quảng Ninh|06895|Đầm Hà
+22|Quảng Ninh|06913|Quảng Tân
+22|Quảng Ninh|06922|Quảng Hà
+22|Quảng Ninh|06931|Quảng Đức
+22|Quảng Ninh|06946|Đường Hoa
+22|Quảng Ninh|06967|Cái Chiên
+22|Quảng Ninh|06978|Ba Chẽ
+22|Quảng Ninh|06979|Kỳ Thượng
+22|Quảng Ninh|06985|Lương Minh
+22|Quảng Ninh|07054|Quảng La
+22|Quảng Ninh|07060|Thống Nhất
+22|Quảng Ninh|06994|Vân Đồn
+22|Quảng Ninh|07192|Cô Tô
+24|Bắc Ninh|07420|Mỹ Thái
+24|Bắc Ninh|07210|Bắc Giang
+24|Bắc Ninh|07228|Đa Mai
+24|Bắc Ninh|07525|Chũ
+24|Bắc Ninh|07612|Phượng Sơn
+24|Bắc Ninh|07681|Yên Dũng
+24|Bắc Ninh|07682|Tân An
+24|Bắc Ninh|07696|Tiền Phong
+24|Bắc Ninh|07699|Tân Tiến
+24|Bắc Ninh|07738|Cảnh Thụy
+24|Bắc Ninh|07774|Tự Lạn
+24|Bắc Ninh|07777|Việt Yên
+24|Bắc Ninh|07795|Nếnh
+24|Bắc Ninh|07798|Vân Hà
+24|Bắc Ninh|09169|Vũ Ninh
+24|Bắc Ninh|09187|Kinh Bắc
+24|Bắc Ninh|09190|Võ Cường
+24|Bắc Ninh|09247|Quế Võ
+24|Bắc Ninh|09253|Nhân Hòa
+24|Bắc Ninh|09265|Phương Liễu
+24|Bắc Ninh|09286|Nam Sơn
+24|Bắc Ninh|09295|Bồng Lai
+24|Bắc Ninh|09301|Đào Viên
+24|Bắc Ninh|09325|Hạp Lĩnh
+24|Bắc Ninh|09367|Từ Sơn
+24|Bắc Ninh|09370|Tam Sơn
+24|Bắc Ninh|09379|Phù Khê
+24|Bắc Ninh|09385|Đồng Nguyên
+24|Bắc Ninh|09400|Thuận Thành
+24|Bắc Ninh|09409|Mão Điền
+24|Bắc Ninh|09427|Trí Quả
+24|Bắc Ninh|09430|Trạm Lộ
+24|Bắc Ninh|09433|Song Liễu
+24|Bắc Ninh|09445|Ninh Xá
+24|Bắc Ninh|07246|Xuân Lương
+24|Bắc Ninh|07264|Tam Tiến
+24|Bắc Ninh|07282|Đồng Kỳ
+24|Bắc Ninh|07288|Yên Thế
+24|Bắc Ninh|07294|Bố Hạ
+24|Bắc Ninh|07306|Nhã Nam
+24|Bắc Ninh|07330|Phúc Hòa
+24|Bắc Ninh|07333|Quang Trung
+24|Bắc Ninh|07339|Tân Yên
+24|Bắc Ninh|07351|Ngọc Thiện
+24|Bắc Ninh|07375|Lạng Giang
+24|Bắc Ninh|07381|Tiên Lục
+24|Bắc Ninh|07399|Kép
+24|Bắc Ninh|07432|Tân Dĩnh
+24|Bắc Ninh|07444|Lục Nam
+24|Bắc Ninh|07450|Đông Phú
+24|Bắc Ninh|07462|Bảo Đài
+24|Bắc Ninh|07486|Nghĩa Phương
+24|Bắc Ninh|07489|Trường Sơn
+24|Bắc Ninh|07492|Lục Sơn
+24|Bắc Ninh|07498|Bắc Lũng
+24|Bắc Ninh|07519|Cẩm Lý
+24|Bắc Ninh|07531|Tân Sơn
+24|Bắc Ninh|07534|Sa Lý
+24|Bắc Ninh|07537|Biên Sơn
+24|Bắc Ninh|07543|Sơn Hải
+24|Bắc Ninh|07552|Kiên Lao
+24|Bắc Ninh|07573|Biển Động
+24|Bắc Ninh|07582|Lục Ngạn
+24|Bắc Ninh|07594|Đèo Gia
+24|Bắc Ninh|07603|Nam Dương
+24|Bắc Ninh|07615|Sơn Động
+24|Bắc Ninh|07616|Tây Yên Tử
+24|Bắc Ninh|07621|Vân Sơn
+24|Bắc Ninh|07627|Đại Sơn
+24|Bắc Ninh|07642|Yên Định
+24|Bắc Ninh|07654|An Lạc
+24|Bắc Ninh|07663|Tuấn Đạo
+24|Bắc Ninh|07672|Dương Hưu
+24|Bắc Ninh|07735|Đồng Việt
+24|Bắc Ninh|07822|Hoàng Vân
+24|Bắc Ninh|07840|Hiệp Hòa
+24|Bắc Ninh|07864|Hợp Thịnh
+24|Bắc Ninh|07870|Xuân Cẩm
+24|Bắc Ninh|09193|Yên Phong
+24|Bắc Ninh|09202|Tam Giang
+24|Bắc Ninh|09205|Yên Trung
+24|Bắc Ninh|09208|Tam Đa
+24|Bắc Ninh|09238|Văn Môn
+24|Bắc Ninh|09292|Phù Lãng
+24|Bắc Ninh|09313|Chi Lăng
+24|Bắc Ninh|09319|Tiên Du
+24|Bắc Ninh|09334|Liên Bão
+24|Bắc Ninh|09340|Đại Đồng
+24|Bắc Ninh|09343|Tân Chi
+24|Bắc Ninh|09349|Phật Tích
+24|Bắc Ninh|09454|Gia Bình
+24|Bắc Ninh|09466|Cao Đức
+24|Bắc Ninh|09469|Đại Lai
+24|Bắc Ninh|09475|Nhân Thắng
+24|Bắc Ninh|09487|Đông Cứu
+24|Bắc Ninh|09496|Lương Tài
+24|Bắc Ninh|09499|Trung Kênh
+24|Bắc Ninh|09523|Trung Chính
+24|Bắc Ninh|09529|Lâm Thao
+25|Phú Thọ|04978|Kim Bôi
+25|Phú Thọ|04792|Tân Hòa
+25|Phú Thọ|04795|Hòa Bình
+25|Phú Thọ|04828|Thống Nhất
+25|Phú Thọ|04894|Kỳ Sơn
+25|Phú Thọ|07894|Nông Trang
+25|Phú Thọ|07900|Việt Trì
+25|Phú Thọ|07909|Thanh Miếu
+25|Phú Thọ|07918|Vân Phú
+25|Phú Thọ|07942|Phú Thọ
+25|Phú Thọ|07948|Âu Cơ
+25|Phú Thọ|07954|Phong Châu
+25|Phú Thọ|08707|Vĩnh Yên
+25|Phú Thọ|08716|Vĩnh Phúc
+25|Phú Thọ|08740|Phúc Yên
+25|Phú Thọ|08746|Xuân Hòa
+25|Phú Thọ|04831|Đà Bắc
+25|Phú Thọ|04846|Đức Nhàn
+25|Phú Thọ|04849|Tân Pheo
+25|Phú Thọ|04873|Quy Đức
+25|Phú Thọ|04876|Cao Sơn
+25|Phú Thọ|04891|Tiền Phong
+25|Phú Thọ|04897|Thịnh Minh
+25|Phú Thọ|04924|Lương Sơn
+25|Phú Thọ|04960|Liên Sơn
+25|Phú Thọ|04990|Nật Sơn
+25|Phú Thọ|05014|Mường Động
+25|Phú Thọ|05047|Cao Dương
+25|Phú Thọ|05068|Hợp Kim
+25|Phú Thọ|05086|Dũng Tiến
+25|Phú Thọ|05089|Cao Phong
+25|Phú Thọ|05092|Thung Nai
+25|Phú Thọ|05116|Mường Thàng
+25|Phú Thọ|05128|Tân Lạc
+25|Phú Thọ|05134|Mường Hoa
+25|Phú Thọ|05152|Vân Sơn
+25|Phú Thọ|05158|Mường Bi
+25|Phú Thọ|05191|Toàn Thắng
+25|Phú Thọ|05200|Mai Châu
+25|Phú Thọ|05206|Tân Mai
+25|Phú Thọ|05212|Pà Cò
+25|Phú Thọ|05245|Bao La
+25|Phú Thọ|05251|Mai Hạ
+25|Phú Thọ|05266|Lạc Sơn
+25|Phú Thọ|05287|Mường Vang
+25|Phú Thọ|05290|Nhân Nghĩa
+25|Phú Thọ|05293|Thượng Cốc
+25|Phú Thọ|05305|Yên Phú
+25|Phú Thọ|05323|Quyết Thắng
+25|Phú Thọ|05329|Ngọc Sơn
+25|Phú Thọ|05347|Đại Đồng
+25|Phú Thọ|05353|Yên Thủy
+25|Phú Thọ|05362|Lạc Lương
+25|Phú Thọ|05386|Yên Trị
+25|Phú Thọ|05392|Lạc Thủy
+25|Phú Thọ|05395|An Nghĩa
+25|Phú Thọ|05425|An Bình
+25|Phú Thọ|07969|Đoan Hùng
+25|Phú Thọ|07996|Bằng Luân
+25|Phú Thọ|07999|Chí Đám
+25|Phú Thọ|08023|Tây Cốc
+25|Phú Thọ|08038|Chân Mộng
+25|Phú Thọ|08053|Hạ Hòa
+25|Phú Thọ|08071|Đan Thượng
+25|Phú Thọ|08110|Hiền Lương
+25|Phú Thọ|08113|Yên Kỳ
+25|Phú Thọ|08134|Văn Lang
+25|Phú Thọ|08143|Vĩnh Chân
+25|Phú Thọ|08152|Thanh Ba
+25|Phú Thọ|08173|Quảng Yên
+25|Phú Thọ|08203|Hoàng Cương
+25|Phú Thọ|08209|Đông Thành
+25|Phú Thọ|08218|Chí Tiên
+25|Phú Thọ|08227|Liên Minh
+25|Phú Thọ|08230|Phù Ninh
+25|Phú Thọ|08236|Phú Mỹ
+25|Phú Thọ|08245|Trạm Thản
+25|Phú Thọ|08254|Dân Chủ
+25|Phú Thọ|08275|Bình Phú
+25|Phú Thọ|08290|Yên Lập
+25|Phú Thọ|08296|Sơn Lương
+25|Phú Thọ|08305|Xuân Viên
+25|Phú Thọ|08311|Trung Sơn
+25|Phú Thọ|08323|Thượng Long
+25|Phú Thọ|08338|Minh Hòa
+25|Phú Thọ|08341|Cẩm Khê
+25|Phú Thọ|08344|Tiên Lương
+25|Phú Thọ|08377|Vân Bán
+25|Phú Thọ|08398|Phú Khê
+25|Phú Thọ|08416|Hùng Việt
+25|Phú Thọ|08431|Đồng Lương
+25|Phú Thọ|08434|Tam Nông
+25|Phú Thọ|08443|Hiền Quan
+25|Phú Thọ|08467|Vạn Xuân
+25|Phú Thọ|08479|Thọ Văn
+25|Phú Thọ|08494|Lâm Thao
+25|Phú Thọ|08500|Xuân Lũng
+25|Phú Thọ|08515|Hy Cương
+25|Phú Thọ|08521|Phùng Nguyên
+25|Phú Thọ|08527|Bản Nguyên
+25|Phú Thọ|08542|Thanh Sơn
+25|Phú Thọ|08545|Thu Cúc
+25|Phú Thọ|08560|Lai Đồng
+25|Phú Thọ|08566|Tân Sơn
+25|Phú Thọ|08584|Võ Miếu
+25|Phú Thọ|08590|Xuân Đài
+25|Phú Thọ|08593|Minh Đài
+25|Phú Thọ|08611|Văn Miếu
+25|Phú Thọ|08614|Cự Đồng
+25|Phú Thọ|08620|Long Cốc
+25|Phú Thọ|08632|Hương Cần
+25|Phú Thọ|08635|Khả Cửu
+25|Phú Thọ|08656|Yên Sơn
+25|Phú Thọ|08662|Đào Xá
+25|Phú Thọ|08674|Thanh Thủy
+25|Phú Thọ|08686|Tu Vũ
+25|Phú Thọ|08761|Lập Thạch
+25|Phú Thọ|08770|Hợp Lý
+25|Phú Thọ|08773|Yên Lãng
+25|Phú Thọ|08782|Hải Lựu
+25|Phú Thọ|08788|Thái Hòa
+25|Phú Thọ|08812|Liên Hòa
+25|Phú Thọ|08824|Tam Sơn
+25|Phú Thọ|08842|Tiên Lữ
+25|Phú Thọ|08848|Sông Lô
+25|Phú Thọ|08866|Sơn Đông
+25|Phú Thọ|08869|Tam Dương
+25|Phú Thọ|08872|Tam Dương Bắc
+25|Phú Thọ|08896|Hoàng An
+25|Phú Thọ|08905|Hội Thịnh
+25|Phú Thọ|08911|Tam Đảo
+25|Phú Thọ|08914|Đạo Trù
+25|Phú Thọ|08923|Đại Đình
+25|Phú Thọ|08935|Bình Nguyên
+25|Phú Thọ|08944|Bình Tuyền
+25|Phú Thọ|08950|Bình Xuyên
+25|Phú Thọ|08971|Xuân Lãng
+25|Phú Thọ|09025|Yên Lạc
+25|Phú Thọ|09040|Tề Lỗ
+25|Phú Thọ|09043|Tam Hồng
+25|Phú Thọ|09052|Nguyệt Đức
+25|Phú Thọ|09064|Liên Châu
+25|Phú Thọ|09076|Vĩnh Tường
+25|Phú Thọ|09079|Vĩnh An
+25|Phú Thọ|09100|Vĩnh Hưng
+25|Phú Thọ|09106|Vĩnh Thành
+25|Phú Thọ|09112|Thổ Tang
+25|Phú Thọ|09154|Vĩnh Phú
+31|Hải Phòng|10507|Thành Đông
+31|Hải Phòng|10525|Hải Dương
+31|Hải Phòng|10532|Lê Thanh Nghị
+31|Hải Phòng|10537|Tân Hưng
+31|Hải Phòng|10543|Việt Hòa
+31|Hải Phòng|10546|Chí Linh
+31|Hải Phòng|10549|Chu Văn An
+31|Hải Phòng|10552|Nguyễn Trãi
+31|Hải Phòng|10570|Trần Hưng Đạo
+31|Hải Phòng|10573|Trần Nhân Tông
+31|Hải Phòng|10603|Lê Đại Hành
+31|Hải Phòng|10660|Ái Quốc
+31|Hải Phòng|10675|Kinh Môn
+31|Hải Phòng|10678|Bắc An Phụ
+31|Hải Phòng|10714|Nhị Chiểu
+31|Hải Phòng|10726|Phạm Sư Mạnh
+31|Hải Phòng|10729|Trần Liễu
+31|Hải Phòng|10744|Nguyễn Đại Năng
+31|Hải Phòng|10837|Nam Đồng
+31|Hải Phòng|10891|Tứ Minh
+31|Hải Phòng|11002|Thạch Khôi
+31|Hải Phòng|11311|Hồng Bàng
+31|Hải Phòng|11329|Ngô Quyền
+31|Hải Phòng|11359|Gia Viên
+31|Hải Phòng|11383|Lê Chân
+31|Hải Phòng|11407|An Biên
+31|Hải Phòng|11411|Đông Hải
+31|Hải Phòng|11413|Hải An
+31|Hải Phòng|11443|Kiến An
+31|Hải Phòng|11446|Phù Liễn
+31|Hải Phòng|11455|Đồ Sơn
+31|Hải Phòng|11473|Bạch Đằng
+31|Hải Phòng|11488|Lưu Kiếm
+31|Hải Phòng|11506|Lê Ích Mộc
+31|Hải Phòng|11533|Hòa Bình
+31|Hải Phòng|11542|Nam Triệu
+31|Hải Phòng|11557|Thiên Hương
+31|Hải Phòng|11560|Thủy Nguyên
+31|Hải Phòng|11581|An Dương
+31|Hải Phòng|11593|An Phong
+31|Hải Phòng|11602|Hồng An
+31|Hải Phòng|11617|An Hải
+31|Hải Phòng|11689|Hưng Đạo
+31|Hải Phòng|11692|Dương Kinh
+31|Hải Phòng|11737|Nam Đồ Sơn
+31|Hải Phòng|10606|Nam Sách
+31|Hải Phòng|10615|Hợp Tiến
+31|Hải Phòng|10633|Trần Phú
+31|Hải Phòng|10642|Thái Tân
+31|Hải Phòng|10645|An Phú
+31|Hải Phòng|10705|Nam An Phụ
+31|Hải Phòng|10750|Phú Thái
+31|Hải Phòng|10756|Lai Khê
+31|Hải Phòng|10792|An Thành
+31|Hải Phòng|10804|Kim Thành
+31|Hải Phòng|10813|Thanh Hà
+31|Hải Phòng|10816|Hà Bắc
+31|Hải Phòng|10843|Hà Nam
+31|Hải Phòng|10846|Hà Tây
+31|Hải Phòng|10882|Hà Đông
+31|Hải Phòng|10888|Cẩm Giang
+31|Hải Phòng|10903|Cẩm Giàng
+31|Hải Phòng|10909|Tuệ Tĩnh
+31|Hải Phòng|10930|Mao Điền
+31|Hải Phòng|10945|Kẻ Sặt
+31|Hải Phòng|10966|Bình Giang
+31|Hải Phòng|10972|Đường An
+31|Hải Phòng|10993|Thượng Hồng
+31|Hải Phòng|10999|Gia Lộc
+31|Hải Phòng|11020|Yết Kiêu
+31|Hải Phòng|11050|Gia Phúc
+31|Hải Phòng|11065|Trường Tân
+31|Hải Phòng|11074|Tứ Kỳ
+31|Hải Phòng|11086|Đại Sơn
+31|Hải Phòng|11113|Tân Kỳ
+31|Hải Phòng|11131|Chí Minh
+31|Hải Phòng|11140|Lạc Phượng
+31|Hải Phòng|11146|Nguyên Giáp
+31|Hải Phòng|11164|Vĩnh Lại
+31|Hải Phòng|11167|Tân An
+31|Hải Phòng|11203|Ninh Giang
+31|Hải Phòng|11218|Hồng Châu
+31|Hải Phòng|11224|Khúc Thừa Dụ
+31|Hải Phòng|11239|Thanh Miện
+31|Hải Phòng|11242|Nguyễn Lương Bằng
+31|Hải Phòng|11254|Bắc Thanh Miện
+31|Hải Phòng|11257|Hải Hưng
+31|Hải Phòng|11284|Nam Thanh Miện
+31|Hải Phòng|11503|Việt Khê
+31|Hải Phòng|11629|An Lão
+31|Hải Phòng|11635|An Trường
+31|Hải Phòng|11647|An Quang
+31|Hải Phòng|11668|An Khánh
+31|Hải Phòng|11674|An Hưng
+31|Hải Phòng|11680|Kiến Thụy
+31|Hải Phòng|11713|Nghi Dương
+31|Hải Phòng|11725|Kiến Minh
+31|Hải Phòng|11728|Kiến Hưng
+31|Hải Phòng|11749|Kiến Hải
+31|Hải Phòng|11755|Tiên Lãng
+31|Hải Phòng|11761|Quyết Thắng
+31|Hải Phòng|11779|Tân Minh
+31|Hải Phòng|11791|Tiên Minh
+31|Hải Phòng|11806|Chấn Hưng
+31|Hải Phòng|11809|Hùng Thắng
+31|Hải Phòng|11824|Vĩnh Bảo
+31|Hải Phòng|11836|Vĩnh Thịnh
+31|Hải Phòng|11842|Vĩnh Thuận
+31|Hải Phòng|11848|Vĩnh Hòa
+31|Hải Phòng|11875|Vĩnh Hải
+31|Hải Phòng|11887|Vĩnh Am
+31|Hải Phòng|11911|Nguyễn Bỉnh Khiêm
+31|Hải Phòng|11914|Cát Hải
+31|Hải Phòng|11948|Bạch Long Vĩ
+33|Hưng Yên|11953|Phố Hiến
+33|Hưng Yên|11980|Hồng Châu
+33|Hưng Yên|11983|Sơn Nam
+33|Hưng Yên|12103|Mỹ Hào
+33|Hưng Yên|12127|Thượng Hồng
+33|Hưng Yên|12133|Đường Hào
+33|Hưng Yên|12452|Trần Hưng Đạo
+33|Hưng Yên|12454|Trần Lãm
+33|Hưng Yên|12466|Vũ Phúc
+33|Hưng Yên|12817|Trà Lý
+33|Hưng Yên|13225|Thái Bình
+33|Hưng Yên|11977|Tân Hưng
+33|Hưng Yên|11992|Lạc Đạo
+33|Hưng Yên|11995|Đại Đồng
+33|Hưng Yên|12004|Như Quỳnh
+33|Hưng Yên|12019|Văn Giang
+33|Hưng Yên|12025|Phụng Công
+33|Hưng Yên|12031|Nghĩa Trụ
+33|Hưng Yên|12049|Mễ Sở
+33|Hưng Yên|12064|Nguyễn Văn Linh
+33|Hưng Yên|12070|Hoàn Long
+33|Hưng Yên|12073|Yên Mỹ
+33|Hưng Yên|12091|Việt Yên
+33|Hưng Yên|12142|Ân Thi
+33|Hưng Yên|12148|Phạm Ngũ Lão
+33|Hưng Yên|12166|Xuân Trúc
+33|Hưng Yên|12184|Nguyễn Trãi
+33|Hưng Yên|12196|Hồng Quang
+33|Hưng Yên|12205|Khoái Châu
+33|Hưng Yên|12223|Triệu Việt Vương
+33|Hưng Yên|12238|Việt Tiến
+33|Hưng Yên|12247|Châu Ninh
+33|Hưng Yên|12271|Chí Minh
+33|Hưng Yên|12280|Lương Bằng
+33|Hưng Yên|12286|Nghĩa Dân
+33|Hưng Yên|12313|Đức Hợp
+33|Hưng Yên|12322|Hiệp Cường
+33|Hưng Yên|12337|Hoàng Hoa Thám
+33|Hưng Yên|12361|Tiên Hoa
+33|Hưng Yên|12364|Tiên Lữ
+33|Hưng Yên|12391|Quang Hưng
+33|Hưng Yên|12406|Đoàn Đào
+33|Hưng Yên|12424|Tiên Tiến
+33|Hưng Yên|12427|Tống Trân
+33|Hưng Yên|12472|Quỳnh Phụ
+33|Hưng Yên|12499|A Sào
+33|Hưng Yên|12511|Minh Thọ
+33|Hưng Yên|12517|Ngọc Lâm
+33|Hưng Yên|12523|Phụ Dực
+33|Hưng Yên|12526|Đồng Bằng
+33|Hưng Yên|12532|Nguyễn Du
+33|Hưng Yên|12577|Quỳnh An
+33|Hưng Yên|12583|Tân Tiến
+33|Hưng Yên|12586|Hưng Hà
+33|Hưng Yên|12595|Ngự Thiên
+33|Hưng Yên|12613|Long Hưng
+33|Hưng Yên|12619|Diên Hà
+33|Hưng Yên|12631|Thần Khê
+33|Hưng Yên|12634|Tiên La
+33|Hưng Yên|12676|Lê Quý Đôn
+33|Hưng Yên|12685|Hồng Minh
+33|Hưng Yên|12688|Đông Hưng
+33|Hưng Yên|12694|Bắc Đông Hưng
+33|Hưng Yên|12700|Bắc Tiên Hưng
+33|Hưng Yên|12736|Đông Tiên Hưng
+33|Hưng Yên|12745|Bắc Đông Quan
+33|Hưng Yên|12754|Tiên Hưng
+33|Hưng Yên|12763|Nam Tiên Hưng
+33|Hưng Yên|12775|Nam Đông Hưng
+33|Hưng Yên|12793|Đông Quan
+33|Hưng Yên|12826|Thái Thụy
+33|Hưng Yên|12850|Tây Thụy Anh
+33|Hưng Yên|12859|Bắc Thụy Anh
+33|Hưng Yên|12862|Đông Thụy Anh
+33|Hưng Yên|12865|Thụy Anh
+33|Hưng Yên|12904|Nam Thụy Anh
+33|Hưng Yên|12916|Bắc Thái Ninh
+33|Hưng Yên|12919|Tây Thái Ninh
+33|Hưng Yên|12922|Thái Ninh
+33|Hưng Yên|12943|Đông Thái Ninh
+33|Hưng Yên|12961|Nam Thái Ninh
+33|Hưng Yên|12970|Tiền Hải
+33|Hưng Yên|12988|Đông Tiền Hải
+33|Hưng Yên|13003|Đồng Châu
+33|Hưng Yên|13021|Ái Quốc
+33|Hưng Yên|13039|Tây Tiền Hải
+33|Hưng Yên|13057|Nam Cường
+33|Hưng Yên|13063|Nam Tiền Hải
+33|Hưng Yên|13066|Hưng Phú
+33|Hưng Yên|13075|Kiến Xương
+33|Hưng Yên|13093|Trà Giang
+33|Hưng Yên|13096|Bình Nguyên
+33|Hưng Yên|13120|Lê Lợi
+33|Hưng Yên|13132|Quang Lịch
+33|Hưng Yên|13141|Vũ Quý
+33|Hưng Yên|13159|Hồng Vũ
+33|Hưng Yên|13183|Bình Thanh
+33|Hưng Yên|13186|Bình Định
+33|Hưng Yên|13192|Vũ Thư
+33|Hưng Yên|13219|Vạn Xuân
+33|Hưng Yên|13222|Thư Trì
+33|Hưng Yên|13246|Tân Thuận
+33|Hưng Yên|13264|Thư Vũ
+33|Hưng Yên|13279|Vũ Tiên
+37|Ninh Bình|13285|Phủ Lý
+37|Ninh Bình|13291|Phù Vân
+37|Ninh Bình|13318|Châu Sơn
+37|Ninh Bình|13324|Duy Tiên
+37|Ninh Bình|13330|Duy Tân
+37|Ninh Bình|13336|Duy Hà
+37|Ninh Bình|13348|Đồng Văn
+37|Ninh Bình|13363|Tiên Sơn
+37|Ninh Bình|13366|Hà Nam
+37|Ninh Bình|13384|Kim Bảng
+37|Ninh Bình|13393|Lê Hồ
+37|Ninh Bình|13396|Nguyễn Úy
+37|Ninh Bình|13402|Kim Thanh
+37|Ninh Bình|13420|Tam Chúc
+37|Ninh Bình|13435|Lý Thường Kiệt
+37|Ninh Bình|13444|Liêm Tuyền
+37|Ninh Bình|13669|Nam Định
+37|Ninh Bình|13684|Thiên Trường
+37|Ninh Bình|13693|Đông A
+37|Ninh Bình|13699|Thành Nam
+37|Ninh Bình|13708|Mỹ Lộc
+37|Ninh Bình|13777|Trường Thi
+37|Ninh Bình|13972|Vị Khê
+37|Ninh Bình|13984|Hồng Quang
+37|Ninh Bình|14329|Hoa Lư
+37|Ninh Bình|14359|Nam Hoa Lư
+37|Ninh Bình|14362|Tam Điệp
+37|Ninh Bình|14365|Trung Sơn
+37|Ninh Bình|14371|Yên Sơn
+37|Ninh Bình|14533|Tây Hoa Lư
+37|Ninh Bình|14566|Đông Hoa Lư
+37|Ninh Bình|14725|Yên Thắng
+37|Ninh Bình|13456|Liêm Hà
+37|Ninh Bình|13474|Tân Thanh
+37|Ninh Bình|13483|Thanh Bình
+37|Ninh Bình|13489|Thanh Lâm
+37|Ninh Bình|13495|Thanh Liêm
+37|Ninh Bình|13501|Bình Mỹ
+37|Ninh Bình|13504|Bình Lục
+37|Ninh Bình|13531|Bình Giang
+37|Ninh Bình|13540|Bình An
+37|Ninh Bình|13558|Bình Sơn
+37|Ninh Bình|13573|Lý Nhân
+37|Ninh Bình|13579|Bắc Lý
+37|Ninh Bình|13591|Nam Xang
+37|Ninh Bình|13594|Trần Thương
+37|Ninh Bình|13597|Vĩnh Trụ
+37|Ninh Bình|13609|Nhân Hà
+37|Ninh Bình|13627|Nam Lý
+37|Ninh Bình|13741|Vụ Bản
+37|Ninh Bình|13750|Minh Tân
+37|Ninh Bình|13753|Hiển Khánh
+37|Ninh Bình|13786|Liên Minh
+37|Ninh Bình|13795|Ý Yên
+37|Ninh Bình|13807|Tân Minh
+37|Ninh Bình|13822|Phong Doanh
+37|Ninh Bình|13834|Vũ Dương
+37|Ninh Bình|13864|Vạn Thắng
+37|Ninh Bình|13870|Yên Cường
+37|Ninh Bình|13879|Yên Đồng
+37|Ninh Bình|13891|Nghĩa Hưng
+37|Ninh Bình|13894|Rạng Đông
+37|Ninh Bình|13900|Đồng Thịnh
+37|Ninh Bình|13918|Nghĩa Sơn
+37|Ninh Bình|13927|Hồng Phong
+37|Ninh Bình|13939|Quỹ Nhất
+37|Ninh Bình|13957|Nghĩa Lâm
+37|Ninh Bình|13966|Nam Trực
+37|Ninh Bình|13987|Nam Hồng
+37|Ninh Bình|14005|Nam Ninh
+37|Ninh Bình|14011|Nam Minh
+37|Ninh Bình|14014|Nam Đồng
+37|Ninh Bình|14026|Cổ Lễ
+37|Ninh Bình|14038|Ninh Giang
+37|Ninh Bình|14053|Trực Ninh
+37|Ninh Bình|14056|Cát Thành
+37|Ninh Bình|14062|Quang Hưng
+37|Ninh Bình|14071|Minh Thái
+37|Ninh Bình|14077|Ninh Cường
+37|Ninh Bình|14089|Xuân Trường
+37|Ninh Bình|14095|Xuân Hồng
+37|Ninh Bình|14104|Xuân Giang
+37|Ninh Bình|14122|Xuân Hưng
+37|Ninh Bình|14161|Giao Minh
+37|Ninh Bình|14167|Giao Thủy
+37|Ninh Bình|14179|Giao Hưng
+37|Ninh Bình|14182|Giao Hòa
+37|Ninh Bình|14194|Giao Bình
+37|Ninh Bình|14203|Giao Phúc
+37|Ninh Bình|14212|Giao Ninh
+37|Ninh Bình|14215|Hải Hậu
+37|Ninh Bình|14218|Hải Tiến
+37|Ninh Bình|14221|Hải Thịnh
+37|Ninh Bình|14236|Hải Anh
+37|Ninh Bình|14248|Hải Hưng
+37|Ninh Bình|14281|Hải An
+37|Ninh Bình|14287|Hải Quang
+37|Ninh Bình|14308|Hải Xuân
+37|Ninh Bình|14389|Gia Lâm
+37|Ninh Bình|14401|Gia Tường
+37|Ninh Bình|14404|Cúc Phương
+37|Ninh Bình|14407|Phú Sơn
+37|Ninh Bình|14428|Nho Quan
+37|Ninh Bình|14434|Thanh Sơn
+37|Ninh Bình|14452|Quỳnh Lưu
+37|Ninh Bình|14458|Phú Long
+37|Ninh Bình|14464|Gia Viễn
+37|Ninh Bình|14482|Gia Hưng
+37|Ninh Bình|14488|Gia Vân
+37|Ninh Bình|14494|Gia Trấn
+37|Ninh Bình|14500|Đại Hoàng
+37|Ninh Bình|14524|Gia Phong
+37|Ninh Bình|14560|Yên Khánh
+37|Ninh Bình|14563|Khánh Thiện
+37|Ninh Bình|14608|Khánh Trung
+37|Ninh Bình|14611|Khánh Nhạc
+37|Ninh Bình|14614|Khánh Hội
+37|Ninh Bình|14620|Phát Diệm
+37|Ninh Bình|14623|Bình Minh
+37|Ninh Bình|14638|Kim Sơn
+37|Ninh Bình|14647|Quang Thiện
+37|Ninh Bình|14653|Chất Bình
+37|Ninh Bình|14674|Lai Thành
+37|Ninh Bình|14677|Định Hóa
+37|Ninh Bình|14698|Kim Đông
+37|Ninh Bình|14701|Yên Mô
+37|Ninh Bình|14728|Yên Từ
+37|Ninh Bình|14743|Yên Mạc
+37|Ninh Bình|14746|Đồng Thái
+38|Thanh Hóa|14758|Hàm Rồng
+38|Thanh Hóa|14797|Hạc Thành
+38|Thanh Hóa|14812|Bỉm Sơn
+38|Thanh Hóa|14818|Quang Trung
+38|Thanh Hóa|15853|Đông Tiến
+38|Thanh Hóa|15925|Nguyệt Viên
+38|Thanh Hóa|16378|Đông Sơn
+38|Thanh Hóa|16417|Đông Quang
+38|Thanh Hóa|16516|Nam Sầm Sơn
+38|Thanh Hóa|16522|Quảng Phú
+38|Thanh Hóa|16531|Sầm Sơn
+38|Thanh Hóa|16561|Tĩnh Gia
+38|Thanh Hóa|16576|Ngọc Sơn
+38|Thanh Hóa|16594|Tân Dân
+38|Thanh Hóa|16597|Hải Lĩnh
+38|Thanh Hóa|16609|Đào Duy Từ
+38|Thanh Hóa|16624|Trúc Lâm
+38|Thanh Hóa|16645|Hải Bình
+38|Thanh Hóa|16654|Nghi Sơn
+38|Thanh Hóa|14845|Mường Lát
+38|Thanh Hóa|14848|Tam Chung
+38|Thanh Hóa|14854|Mường Lý
+38|Thanh Hóa|14857|Trung Lý
+38|Thanh Hóa|14860|Quang Chiểu
+38|Thanh Hóa|14863|Pù Nhi
+38|Thanh Hóa|14864|Nhi Sơn
+38|Thanh Hóa|14866|Mường Chanh
+38|Thanh Hóa|14869|Hồi Xuân
+38|Thanh Hóa|14872|Trung Thành
+38|Thanh Hóa|14875|Trung Sơn
+38|Thanh Hóa|14878|Phú Lệ
+38|Thanh Hóa|14890|Phú Xuân
+38|Thanh Hóa|14896|Hiền Kiệt
+38|Thanh Hóa|14902|Nam Xuân
+38|Thanh Hóa|14908|Thiên Phủ
+38|Thanh Hóa|14923|Bá Thước
+38|Thanh Hóa|14932|Điền Quang
+38|Thanh Hóa|14950|Điền Lư
+38|Thanh Hóa|14953|Quý Lương
+38|Thanh Hóa|14956|Pù Luông
+38|Thanh Hóa|14959|Cổ Lũng
+38|Thanh Hóa|14974|Văn Nho
+38|Thanh Hóa|14980|Thiết Ống
+38|Thanh Hóa|15001|Trung Hạ
+38|Thanh Hóa|15007|Tam Thanh
+38|Thanh Hóa|15010|Sơn Thủy
+38|Thanh Hóa|15013|Na Mèo
+38|Thanh Hóa|15016|Quan Sơn
+38|Thanh Hóa|15019|Tam Lư
+38|Thanh Hóa|15022|Sơn Điện
+38|Thanh Hóa|15025|Mường Mìn
+38|Thanh Hóa|15031|Yên Khương
+38|Thanh Hóa|15034|Yên Thắng
+38|Thanh Hóa|15043|Giao An
+38|Thanh Hóa|15049|Văn Phú
+38|Thanh Hóa|15055|Linh Sơn
+38|Thanh Hóa|15058|Đồng Lương
+38|Thanh Hóa|15061|Ngọc Lặc
+38|Thanh Hóa|15085|Thạch Lập
+38|Thanh Hóa|15091|Ngọc Liên
+38|Thanh Hóa|15106|Nguyệt Ấn
+38|Thanh Hóa|15112|Kiên Thọ
+38|Thanh Hóa|15124|Minh Sơn
+38|Thanh Hóa|15127|Cẩm Thủy
+38|Thanh Hóa|15142|Cẩm Thạch
+38|Thanh Hóa|15148|Cẩm Tú
+38|Thanh Hóa|15163|Cẩm Vân
+38|Thanh Hóa|15178|Cẩm Tân
+38|Thanh Hóa|15187|Kim Tân
+38|Thanh Hóa|15190|Vân Du
+38|Thanh Hóa|15199|Thạch Quảng
+38|Thanh Hóa|15211|Thạch Bình
+38|Thanh Hóa|15229|Thành Vinh
+38|Thanh Hóa|15250|Ngọc Trạo
+38|Thanh Hóa|15271|Hà Trung
+38|Thanh Hóa|15274|Hà Long
+38|Thanh Hóa|15286|Hoạt Giang
+38|Thanh Hóa|15298|Lĩnh Toại
+38|Thanh Hóa|15316|Tống Sơn
+38|Thanh Hóa|15349|Vĩnh Lộc
+38|Thanh Hóa|15361|Tây Đô
+38|Thanh Hóa|15382|Biện Thượng
+38|Thanh Hóa|15409|Yên Phú
+38|Thanh Hóa|15412|Quý Lộc
+38|Thanh Hóa|15421|Yên Trường
+38|Thanh Hóa|15442|Yên Ninh
+38|Thanh Hóa|15448|Định Hòa
+38|Thanh Hóa|15457|Định Tân
+38|Thanh Hóa|15469|Yên Định
+38|Thanh Hóa|15499|Thọ Xuân
+38|Thanh Hóa|15505|Thọ Long
+38|Thanh Hóa|15520|Xuân Hòa
+38|Thanh Hóa|15544|Lam Sơn
+38|Thanh Hóa|15553|Sao Vàng
+38|Thanh Hóa|15568|Thọ Lập
+38|Thanh Hóa|15574|Xuân Tín
+38|Thanh Hóa|15592|Xuân Lập
+38|Thanh Hóa|15607|Bát Mọt
+38|Thanh Hóa|15610|Yên Nhân
+38|Thanh Hóa|15622|Vạn Xuân
+38|Thanh Hóa|15628|Lương Sơn
+38|Thanh Hóa|15634|Luận Thành
+38|Thanh Hóa|15643|Thắng Lộc
+38|Thanh Hóa|15646|Thường Xuân
+38|Thanh Hóa|15658|Xuân Chinh
+38|Thanh Hóa|15661|Tân Thành
+38|Thanh Hóa|15664|Triệu Sơn
+38|Thanh Hóa|15667|Thọ Bình
+38|Thanh Hóa|15682|Hợp Tiến
+38|Thanh Hóa|15715|Tân Ninh
+38|Thanh Hóa|15724|Đồng Tiến
+38|Thanh Hóa|15754|Thọ Ngọc
+38|Thanh Hóa|15763|Thọ Phú
+38|Thanh Hóa|15766|An Nông
+38|Thanh Hóa|15772|Thiệu Hóa
+38|Thanh Hóa|15778|Thiệu Tiến
+38|Thanh Hóa|15796|Thiệu Quang
+38|Thanh Hóa|15820|Thiệu Toán
+38|Thanh Hóa|15835|Thiệu Trung
+38|Thanh Hóa|15865|Hoằng Hóa
+38|Thanh Hóa|15880|Hoằng Giang
+38|Thanh Hóa|15889|Hoằng Phú
+38|Thanh Hóa|15910|Hoằng Sơn
+38|Thanh Hóa|15961|Hoằng Lộc
+38|Thanh Hóa|15976|Hoằng Châu
+38|Thanh Hóa|15991|Hoằng Tiến
+38|Thanh Hóa|16000|Hoằng Thanh
+38|Thanh Hóa|16012|Hậu Lộc
+38|Thanh Hóa|16021|Triệu Lộc
+38|Thanh Hóa|16033|Đông Thành
+38|Thanh Hóa|16072|Hoa Lộc
+38|Thanh Hóa|16078|Vạn Lộc
+38|Thanh Hóa|16093|Nga Sơn
+38|Thanh Hóa|16108|Tân Tiến
+38|Thanh Hóa|16114|Nga Thắng
+38|Thanh Hóa|16138|Hồ Vương
+38|Thanh Hóa|16144|Nga An
+38|Thanh Hóa|16171|Ba Đình
+38|Thanh Hóa|16174|Như Xuân
+38|Thanh Hóa|16177|Xuân Bình
+38|Thanh Hóa|16186|Hóa Quỳ
+38|Thanh Hóa|16213|Thanh Phong
+38|Thanh Hóa|16222|Thanh Quân
+38|Thanh Hóa|16225|Thượng Ninh
+38|Thanh Hóa|16228|Như Thanh
+38|Thanh Hóa|16234|Xuân Du
+38|Thanh Hóa|16249|Mậu Lâm
+38|Thanh Hóa|16258|Xuân Thái
+38|Thanh Hóa|16264|Yên Thọ
+38|Thanh Hóa|16273|Thanh Kỳ
+38|Thanh Hóa|16279|Nông Cống
+38|Thanh Hóa|16297|Trung Chính
+38|Thanh Hóa|16309|Thắng Lợi
+38|Thanh Hóa|16342|Thăng Bình
+38|Thanh Hóa|16348|Trường Văn
+38|Thanh Hóa|16363|Tượng Lĩnh
+38|Thanh Hóa|16369|Công Chính
+38|Thanh Hóa|16438|Lưu Vệ
+38|Thanh Hóa|16480|Quảng Yên
+38|Thanh Hóa|16489|Quảng Chính
+38|Thanh Hóa|16498|Quảng Ngọc
+38|Thanh Hóa|16540|Quảng Ninh
+38|Thanh Hóa|16543|Quảng Bình
+38|Thanh Hóa|16549|Tiên Trang
+38|Thanh Hóa|16591|Các Sơn
+38|Thanh Hóa|16636|Trường Lâm
+40|Nghệ An|16681|Thành Vinh
+40|Nghệ An|16690|Trường Vinh
+40|Nghệ An|16702|Vinh Phú
+40|Nghệ An|16708|Vinh Lộc
+40|Nghệ An|16732|Cửa Lò
+40|Nghệ An|16939|Thái Hòa
+40|Nghệ An|17011|Tây Hiếu
+40|Nghệ An|17110|Hoàng Mai
+40|Nghệ An|17125|Quỳnh Mai
+40|Nghệ An|17128|Tân Mai
+40|Nghệ An|17920|Vinh Hưng
+40|Nghệ An|16738|Quế Phong
+40|Nghệ An|16744|Thông Thụ
+40|Nghệ An|16750|Tiền Phong
+40|Nghệ An|16756|Tri Lễ
+40|Nghệ An|16774|Mường Quàng
+40|Nghệ An|16777|Quỳ Châu
+40|Nghệ An|16792|Châu Tiến
+40|Nghệ An|16801|Hùng Chân
+40|Nghệ An|16804|Châu Bình
+40|Nghệ An|16813|Mường Xén
+40|Nghệ An|16816|Mỹ Lý
+40|Nghệ An|16819|Bắc Lý
+40|Nghệ An|16822|Keng Đu
+40|Nghệ An|16828|Huồi Tụ
+40|Nghệ An|16831|Mường Lống
+40|Nghệ An|16834|Na Loi
+40|Nghệ An|16837|Nậm Cắn
+40|Nghệ An|16849|Hữu Kiệm
+40|Nghệ An|16855|Chiêu Lưu
+40|Nghệ An|16858|Mường Típ
+40|Nghệ An|16870|Na Ngoi
+40|Nghệ An|16876|Tương Dương
+40|Nghệ An|16882|Nhôn Mai
+40|Nghệ An|16885|Hữu Khuông
+40|Nghệ An|16903|Nga My
+40|Nghệ An|16906|Lượng Minh
+40|Nghệ An|16909|Yên Hòa
+40|Nghệ An|16912|Yên Na
+40|Nghệ An|16933|Tam Quang
+40|Nghệ An|16936|Tam Thái
+40|Nghệ An|16941|Nghĩa Đàn
+40|Nghệ An|16951|Nghĩa Lâm
+40|Nghệ An|16969|Nghĩa Thọ
+40|Nghệ An|16972|Nghĩa Hưng
+40|Nghệ An|16975|Nghĩa Mai
+40|Nghệ An|17017|Đông Hiếu
+40|Nghệ An|17029|Nghĩa Lộc
+40|Nghệ An|17032|Nghĩa Khánh
+40|Nghệ An|17035|Quỳ Hợp
+40|Nghệ An|17044|Châu Hồng
+40|Nghệ An|17056|Châu Lộc
+40|Nghệ An|17059|Tam Hợp
+40|Nghệ An|17071|Minh Hợp
+40|Nghệ An|17077|Mường Ham
+40|Nghệ An|17089|Mường Chọng
+40|Nghệ An|17143|Quỳnh Văn
+40|Nghệ An|17149|Quỳnh Tam
+40|Nghệ An|17170|Quỳnh Sơn
+40|Nghệ An|17176|Quỳnh Anh
+40|Nghệ An|17179|Quỳnh Lưu
+40|Nghệ An|17212|Quỳnh Phú
+40|Nghệ An|17224|Quỳnh Thắng
+40|Nghệ An|17230|Bình Chuẩn
+40|Nghệ An|17239|Mậu Thạch
+40|Nghệ An|17242|Cam Phục
+40|Nghệ An|17248|Châu Khê
+40|Nghệ An|17254|Con Cuông
+40|Nghệ An|17263|Môn Sơn
+40|Nghệ An|17266|Tân Kỳ
+40|Nghệ An|17272|Tân Phú
+40|Nghệ An|17278|Giai Xuân
+40|Nghệ An|17284|Nghĩa Đồng
+40|Nghệ An|17287|Tiên Đồng
+40|Nghệ An|17305|Tân An
+40|Nghệ An|17326|Nghĩa Hành
+40|Nghệ An|17329|Anh Sơn
+40|Nghệ An|17335|Thành Bình Thọ
+40|Nghệ An|17344|Nhân Hòa
+40|Nghệ An|17357|Vĩnh Tường
+40|Nghệ An|17365|Anh Sơn Đông
+40|Nghệ An|17380|Yên Xuân
+40|Nghệ An|17395|Hùng Châu
+40|Nghệ An|17416|Đức Châu
+40|Nghệ An|17419|Hải Châu
+40|Nghệ An|17443|Quảng Châu
+40|Nghệ An|17464|Diễn Châu
+40|Nghệ An|17476|Minh Châu
+40|Nghệ An|17479|An Châu
+40|Nghệ An|17488|Tân Châu
+40|Nghệ An|17506|Yên Thành
+40|Nghệ An|17515|Bình Minh
+40|Nghệ An|17521|Quang Đồng
+40|Nghệ An|17524|Giai Lạc
+40|Nghệ An|17530|Đông Thành
+40|Nghệ An|17560|Vân Du
+40|Nghệ An|17569|Quan Thành
+40|Nghệ An|17605|Hợp Minh
+40|Nghệ An|17611|Vân Tụ
+40|Nghệ An|17623|Bạch Ngọc
+40|Nghệ An|17641|Lương Sơn
+40|Nghệ An|17662|Đô Lương
+40|Nghệ An|17677|Văn Hiến
+40|Nghệ An|17689|Thuần Trung
+40|Nghệ An|17707|Bạch Hà
+40|Nghệ An|17713|Đại Đồng
+40|Nghệ An|17722|Hạnh Lâm
+40|Nghệ An|17728|Cát Ngạn
+40|Nghệ An|17743|Tam Đồng
+40|Nghệ An|17759|Sơn Lâm
+40|Nghệ An|17770|Hoa Quân
+40|Nghệ An|17779|Xuân Lâm
+40|Nghệ An|17791|Kim Bảng
+40|Nghệ An|17818|Bích Hào
+40|Nghệ An|17827|Nghi Lộc
+40|Nghệ An|17833|Hải Lộc
+40|Nghệ An|17842|Thần Lĩnh
+40|Nghệ An|17854|Văn Kiều
+40|Nghệ An|17857|Phúc Lộc
+40|Nghệ An|17866|Trung Lộc
+40|Nghệ An|17878|Đông Lộc
+40|Nghệ An|17935|Nam Đàn
+40|Nghệ An|17944|Đại Huệ
+40|Nghệ An|17950|Vạn An
+40|Nghệ An|17971|Kim Liên
+40|Nghệ An|17989|Thiên Nhẫn
+40|Nghệ An|18001|Hưng Nguyên
+40|Nghệ An|18007|Yên Trung
+40|Nghệ An|18028|Hưng Nguyên Nam
+40|Nghệ An|18040|Lam Thành
+42|Hà Tĩnh|18073|Thành Sen
+42|Hà Tĩnh|18100|Trần Phú
+42|Hà Tĩnh|18115|Bắc Hồng Lĩnh
+42|Hà Tĩnh|18118|Nam Hồng Lĩnh
+42|Hà Tĩnh|18652|Hà Huy Tập
+42|Hà Tĩnh|18754|Sông Trí
+42|Hà Tĩnh|18781|Hải Ninh
+42|Hà Tĩnh|18823|Vũng Áng
+42|Hà Tĩnh|18832|Hoành Sơn
+42|Hà Tĩnh|18133|Hương Sơn
+42|Hà Tĩnh|18160|Sơn Hồng
+42|Hà Tĩnh|18163|Sơn Tiến
+42|Hà Tĩnh|18172|Sơn Tây
+42|Hà Tĩnh|18184|Sơn Giang
+42|Hà Tĩnh|18196|Sơn Kim 1
+42|Hà Tĩnh|18199|Sơn Kim 2
+42|Hà Tĩnh|18202|Tứ Mỹ
+42|Hà Tĩnh|18223|Kim Hoa
+42|Hà Tĩnh|18229|Đức Thọ
+42|Hà Tĩnh|18244|Đức Minh
+42|Hà Tĩnh|18262|Đức Quang
+42|Hà Tĩnh|18277|Đức Thịnh
+42|Hà Tĩnh|18304|Đức Đồng
+42|Hà Tĩnh|18313|Vũ Quang
+42|Hà Tĩnh|18322|Mai Hoa
+42|Hà Tĩnh|18328|Thượng Đức
+42|Hà Tĩnh|18352|Nghi Xuân
+42|Hà Tĩnh|18364|Đan Hải
+42|Hà Tĩnh|18373|Tiên Điền
+42|Hà Tĩnh|18394|Cổ Đạm
+42|Hà Tĩnh|18406|Can Lộc
+42|Hà Tĩnh|18409|Hồng Lộc
+42|Hà Tĩnh|18418|Tùng Lộc
+42|Hà Tĩnh|18436|Trường Lưu
+42|Hà Tĩnh|18466|Gia Hanh
+42|Hà Tĩnh|18481|Xuân Lộc
+42|Hà Tĩnh|18484|Đồng Lộc
+42|Hà Tĩnh|18496|Hương Khê
+42|Hà Tĩnh|18502|Hà Linh
+42|Hà Tĩnh|18523|Hương Bình
+42|Hà Tĩnh|18532|Hương Phố
+42|Hà Tĩnh|18544|Hương Xuân
+42|Hà Tĩnh|18547|Phúc Trạch
+42|Hà Tĩnh|18550|Hương Đô
+42|Hà Tĩnh|18562|Thạch Hà
+42|Hà Tĩnh|18568|Lộc Hà
+42|Hà Tĩnh|18583|Mai Phụ
+42|Hà Tĩnh|18586|Đông Kinh
+42|Hà Tĩnh|18601|Việt Xuyên
+42|Hà Tĩnh|18604|Thạch Khê
+42|Hà Tĩnh|18619|Đồng Tiến
+42|Hà Tĩnh|18628|Thạch Lạc
+42|Hà Tĩnh|18634|Toàn Lưu
+42|Hà Tĩnh|18667|Thạch Xuân
+42|Hà Tĩnh|18673|Cẩm Xuyên
+42|Hà Tĩnh|18676|Thiên Cầm
+42|Hà Tĩnh|18682|Yên Hòa
+42|Hà Tĩnh|18685|Cẩm Bình
+42|Hà Tĩnh|18736|Cẩm Hưng
+42|Hà Tĩnh|18739|Cẩm Duệ
+42|Hà Tĩnh|18742|Cẩm Trung
+42|Hà Tĩnh|18748|Cẩm Lạc
+42|Hà Tĩnh|18766|Kỳ Xuân
+42|Hà Tĩnh|18775|Kỳ Anh
+42|Hà Tĩnh|18787|Kỳ Văn
+42|Hà Tĩnh|18790|Kỳ Khang
+42|Hà Tĩnh|18814|Kỳ Hoa
+42|Hà Tĩnh|18838|Kỳ Lạc
+42|Hà Tĩnh|18844|Kỳ Thượng
+44|Quảng Trị|18859|Đồng Thuận
+44|Quảng Trị|18871|Đồng Sơn
+44|Quảng Trị|18880|Đồng Hới
+44|Quảng Trị|19009|Ba Đồn
+44|Quảng Trị|19066|Bắc Gianh
+44|Quảng Trị|19333|Đông Hà
+44|Quảng Trị|19351|Nam Đông Hà
+44|Quảng Trị|19360|Quảng Trị
+44|Quảng Trị|18901|Minh Hóa
+44|Quảng Trị|18904|Dân Hóa
+44|Quảng Trị|18919|Tân Thành
+44|Quảng Trị|18922|Kim Điền
+44|Quảng Trị|18943|Kim Phú
+44|Quảng Trị|18949|Đồng Lê
+44|Quảng Trị|18952|Tuyên Sơn
+44|Quảng Trị|18958|Tuyên Lâm
+44|Quảng Trị|18985|Tuyên Phú
+44|Quảng Trị|18991|Tuyên Bình
+44|Quảng Trị|18997|Tuyên Hóa
+44|Quảng Trị|19021|Phú Trạch
+44|Quảng Trị|19030|Trung Thuần
+44|Quảng Trị|19033|Hòa Trạch
+44|Quảng Trị|19051|Tân Gianh
+44|Quảng Trị|19057|Quảng Trạch
+44|Quảng Trị|19075|Nam Ba Đồn
+44|Quảng Trị|19093|Nam Gianh
+44|Quảng Trị|19111|Hoàn Lão
+44|Quảng Trị|19126|Bắc Trạch
+44|Quảng Trị|19138|Phong Nha
+44|Quảng Trị|19141|Bố Trạch
+44|Quảng Trị|19147|Thượng Trạch
+44|Quảng Trị|19159|Đông Trạch
+44|Quảng Trị|19198|Nam Trạch
+44|Quảng Trị|19204|Trường Sơn
+44|Quảng Trị|19207|Quảng Ninh
+44|Quảng Trị|19225|Ninh Châu
+44|Quảng Trị|19237|Trường Ninh
+44|Quảng Trị|19246|Lệ Ninh
+44|Quảng Trị|19249|Lệ Thủy
+44|Quảng Trị|19255|Cam Hồng
+44|Quảng Trị|19288|Sen Ngư
+44|Quảng Trị|19291|Tân Mỹ
+44|Quảng Trị|19309|Trường Phú
+44|Quảng Trị|19318|Kim Ngân
+44|Quảng Trị|19363|Vĩnh Linh
+44|Quảng Trị|19366|Bến Quan
+44|Quảng Trị|19372|Vĩnh Hoàng
+44|Quảng Trị|19405|Vĩnh Thủy
+44|Quảng Trị|19414|Cửa Tùng
+44|Quảng Trị|19429|Khe Sanh
+44|Quảng Trị|19432|Lao Bảo
+44|Quảng Trị|19435|Hướng Lập
+44|Quảng Trị|19441|Hướng Phùng
+44|Quảng Trị|19462|Tân Lập
+44|Quảng Trị|19483|A Dơi
+44|Quảng Trị|19489|Lìa
+44|Quảng Trị|19495|Gio Linh
+44|Quảng Trị|19496|Cửa Việt
+44|Quảng Trị|19501|Bến Hải
+44|Quảng Trị|19537|Cồn Tiên
+44|Quảng Trị|19555|Hướng Hiệp
+44|Quảng Trị|19564|Đakrông
+44|Quảng Trị|19567|Ba Lòng
+44|Quảng Trị|19588|Tà Rụt
+44|Quảng Trị|19594|La Lay
+44|Quảng Trị|19597|Cam Lộ
+44|Quảng Trị|19603|Hiếu Giang
+44|Quảng Trị|19624|Triệu Phong
+44|Quảng Trị|19639|Nam Cửa Việt
+44|Quảng Trị|19645|Triệu Bình
+44|Quảng Trị|19654|Triệu Cơ
+44|Quảng Trị|19669|Ái Tử
+44|Quảng Trị|19681|Diên Sanh
+44|Quảng Trị|19699|Vĩnh Định
+44|Quảng Trị|19702|Hải Lăng
+44|Quảng Trị|19735|Nam Hải Lăng
+44|Quảng Trị|19741|Mỹ Thủy
+44|Quảng Trị|19742|Cồn Cỏ
+46|Huế|19753|Phú Xuân
+46|Huế|19774|Kim Long
+46|Huế|19777|Vỹ Dạ
+46|Huế|19789|Thuận Hóa
+46|Huế|19804|Hương An
+46|Huế|19813|Thủy Xuân
+46|Huế|19815|An Cựu
+46|Huế|19819|Phong Điền
+46|Huế|19828|Phong Phú
+46|Huế|19831|Phong Dinh
+46|Huế|19858|Phong Thái
+46|Huế|19873|Phong Quảng
+46|Huế|19900|Thuận An
+46|Huế|19909|Dương Nỗ
+46|Huế|19930|Mỹ Thượng
+46|Huế|19960|Phú Bài
+46|Huế|19969|Thanh Thủy
+46|Huế|19975|Hương Thủy
+46|Huế|19996|Hương Trà
+46|Huế|20014|Hóa Châu
+46|Huế|20017|Kim Trà
+46|Huế|19867|Quảng Điền
+46|Huế|19885|Đan Điền
+46|Huế|19918|Phú Hồ
+46|Huế|19942|Phú Vang
+46|Huế|19945|Phú Vinh
+46|Huế|20035|Bình Điền
+46|Huế|20044|A Lưới 2
+46|Huế|20050|A Lưới 5
+46|Huế|20056|A Lưới 1
+46|Huế|20071|A Lưới 3
+46|Huế|20101|A Lưới 4
+46|Huế|20107|Phú Lộc
+46|Huế|20122|Vinh Lộc
+46|Huế|20131|Hưng Lộc
+46|Huế|20137|Chân Mây - Lăng Cô
+46|Huế|20140|Lộc An
+46|Huế|20161|Khe Tre
+46|Huế|20179|Nam Đông
+46|Huế|20182|Long Quảng
+48|Đà Nẵng|20194|Hải Vân
+48|Đà Nẵng|20197|Liên Chiểu
+48|Đà Nẵng|20200|Hòa Khánh
+48|Đà Nẵng|20209|Thanh Khê
+48|Đà Nẵng|20242|Hải Châu
+48|Đà Nẵng|20257|Hòa Cường
+48|Đà Nẵng|20260|Cẩm Lệ
+48|Đà Nẵng|20263|Sơn Trà
+48|Đà Nẵng|20275|An Hải
+48|Đà Nẵng|20285|Ngũ Hành Sơn
+48|Đà Nẵng|20305|An Khê
+48|Đà Nẵng|20314|Hòa Xuân
+48|Đà Nẵng|20335|Bàn Thạch
+48|Đà Nẵng|20341|Tam Kỳ
+48|Đà Nẵng|20350|Hương Trà
+48|Đà Nẵng|20356|Quảng Phú
+48|Đà Nẵng|20401|Hội An Tây
+48|Đà Nẵng|20410|Hội An
+48|Đà Nẵng|20413|Hội An Đông
+48|Đà Nẵng|20551|Điện Bàn
+48|Đà Nẵng|20557|Điện Bàn Bắc
+48|Đà Nẵng|20575|An Thắng
+48|Đà Nẵng|20579|Điện Bàn Đông
+48|Đà Nẵng|20308|Bà Nà
+48|Đà Nẵng|20320|Hòa Vang
+48|Đà Nẵng|20332|Hòa Tiến
+48|Đà Nẵng|20364|Chiên Đàn
+48|Đà Nẵng|20380|Tây Hồ
+48|Đà Nẵng|20392|Phú Ninh
+48|Đà Nẵng|20434|Tân Hiệp
+48|Đà Nẵng|20443|Hùng Sơn
+48|Đà Nẵng|20455|Tây Giang
+48|Đà Nẵng|20458|Avương
+48|Đà Nẵng|20467|Đông Giang
+48|Đà Nẵng|20476|Sông Kôn
+48|Đà Nẵng|20485|Sông Vàng
+48|Đà Nẵng|20494|Bến Hiên
+48|Đà Nẵng|20500|Đại Lộc
+48|Đà Nẵng|20506|Thượng Đức
+48|Đà Nẵng|20515|Hà Nha
+48|Đà Nẵng|20539|Vu Gia
+48|Đà Nẵng|20542|Phú Thuận
+48|Đà Nẵng|20569|Điện Bàn Tây
+48|Đà Nẵng|20587|Gò Nổi
+48|Đà Nẵng|20599|Nam Phước
+48|Đà Nẵng|20611|Thu Bồn
+48|Đà Nẵng|20623|Duy Xuyên
+48|Đà Nẵng|20635|Duy Nghĩa
+48|Đà Nẵng|20641|Quế Sơn
+48|Đà Nẵng|20650|Xuân Phú
+48|Đà Nẵng|20656|Nông Sơn
+48|Đà Nẵng|20662|Quế Sơn Trung
+48|Đà Nẵng|20669|Quế Phước
+48|Đà Nẵng|20695|Thạnh Mỹ
+48|Đà Nẵng|20698|La Êê
+48|Đà Nẵng|20704|La Dêê
+48|Đà Nẵng|20707|Nam Giang
+48|Đà Nẵng|20710|Bến Giằng
+48|Đà Nẵng|20716|Đắc Pring
+48|Đà Nẵng|20722|Khâm Đức
+48|Đà Nẵng|20728|Phước Hiệp
+48|Đà Nẵng|20734|Phước Năng
+48|Đà Nẵng|20740|Phước Chánh
+48|Đà Nẵng|20752|Phước Thành
+48|Đà Nẵng|20767|Việt An
+48|Đà Nẵng|20770|Phước Trà
+48|Đà Nẵng|20779|Hiệp Đức
+48|Đà Nẵng|20791|Thăng Bình
+48|Đà Nẵng|20794|Thăng An
+48|Đà Nẵng|20818|Đồng Dương
+48|Đà Nẵng|20827|Thăng Phú
+48|Đà Nẵng|20836|Thăng Trường
+48|Đà Nẵng|20848|Thăng Điền
+48|Đà Nẵng|20854|Tiên Phước
+48|Đà Nẵng|20857|Sơn Cẩm Hà
+48|Đà Nẵng|20875|Lãnh Ngọc
+48|Đà Nẵng|20878|Thạnh Bình
+48|Đà Nẵng|20900|Trà My
+48|Đà Nẵng|20908|Trà Liên
+48|Đà Nẵng|20920|Trà Đốc
+48|Đà Nẵng|20923|Trà Tân
+48|Đà Nẵng|20929|Trà Giáp
+48|Đà Nẵng|20938|Trà Leng
+48|Đà Nẵng|20941|Trà Tập
+48|Đà Nẵng|20944|Nam Trà My
+48|Đà Nẵng|20950|Trà Linh
+48|Đà Nẵng|20959|Trà Vân
+48|Đà Nẵng|20965|Núi Thành
+48|Đà Nẵng|20971|Tam Xuân
+48|Đà Nẵng|20977|Đức Phú
+48|Đà Nẵng|20984|Tam Anh
+48|Đà Nẵng|20992|Tam Hải
+48|Đà Nẵng|21004|Tam Mỹ
+48|Đà Nẵng|20333|Hoàng Sa
+51|Quảng Ngãi|21025|Cẩm Thành
+51|Quảng Ngãi|21028|Nghĩa Lộ
+51|Quảng Ngãi|21172|Trương Quang Trọng
+51|Quảng Ngãi|21439|Đức Phổ
+51|Quảng Ngãi|21451|Trà Câu
+51|Quảng Ngãi|21478|Sa Huỳnh
+51|Quảng Ngãi|23284|Đăk Cấm
+51|Quảng Ngãi|23293|Kon Tum
+51|Quảng Ngãi|23302|Đăk Bla
+51|Quảng Ngãi|21034|An Phú
+51|Quảng Ngãi|21040|Bình Sơn
+51|Quảng Ngãi|21061|Vạn Tường
+51|Quảng Ngãi|21085|Bình Minh
+51|Quảng Ngãi|21100|Bình Chương
+51|Quảng Ngãi|21109|Đông Sơn
+51|Quảng Ngãi|21115|Trà Bồng
+51|Quảng Ngãi|21124|Thanh Bồng
+51|Quảng Ngãi|21127|Đông Trà Bồng
+51|Quảng Ngãi|21136|Cà Đam
+51|Quảng Ngãi|21154|Tây Trà
+51|Quảng Ngãi|21157|Tây Trà Bồng
+51|Quảng Ngãi|21181|Thọ Phong
+51|Quảng Ngãi|21196|Trường Giang
+51|Quảng Ngãi|21205|Ba Gia
+51|Quảng Ngãi|21211|Tịnh Khê
+51|Quảng Ngãi|21220|Sơn Tịnh
+51|Quảng Ngãi|21235|Tư Nghĩa
+51|Quảng Ngãi|21238|Vệ Giang
+51|Quảng Ngãi|21244|Trà Giang
+51|Quảng Ngãi|21250|Nghĩa Giang
+51|Quảng Ngãi|21289|Sơn Hà
+51|Quảng Ngãi|21292|Sơn Hạ
+51|Quảng Ngãi|21307|Sơn Linh
+51|Quảng Ngãi|21319|Sơn Thủy
+51|Quảng Ngãi|21325|Sơn Kỳ
+51|Quảng Ngãi|21334|Sơn Tây Thượng
+51|Quảng Ngãi|21340|Sơn Tây
+51|Quảng Ngãi|21343|Sơn Tây Hạ
+51|Quảng Ngãi|21349|Sơn Mai
+51|Quảng Ngãi|21361|Minh Long
+51|Quảng Ngãi|21364|Nghĩa Hành
+51|Quảng Ngãi|21370|Phước Giang
+51|Quảng Ngãi|21385|Đình Cương
+51|Quảng Ngãi|21388|Thiện Tín
+51|Quảng Ngãi|21400|Mộ Đức
+51|Quảng Ngãi|21409|Long Phụng
+51|Quảng Ngãi|21421|Mỏ Cày
+51|Quảng Ngãi|21433|Lân Phong
+51|Quảng Ngãi|21457|Nguyễn Nghiêm
+51|Quảng Ngãi|21472|Khánh Cường
+51|Quảng Ngãi|21484|Ba Tơ
+51|Quảng Ngãi|21490|Ba Vinh
+51|Quảng Ngãi|21496|Ba Động
+51|Quảng Ngãi|21499|Ba Dinh
+51|Quảng Ngãi|21520|Đặng Thùy Trâm
+51|Quảng Ngãi|21523|Ba Tô
+51|Quảng Ngãi|21529|Ba Vì
+51|Quảng Ngãi|21538|Ba Xa
+51|Quảng Ngãi|23317|Ngọk Bay
+51|Quảng Ngãi|23326|Ia Chim
+51|Quảng Ngãi|23332|Đăk Rơ Wa
+51|Quảng Ngãi|23341|Đăk Pék
+51|Quảng Ngãi|23344|Đăk Plô
+51|Quảng Ngãi|23356|Xốp
+51|Quảng Ngãi|23365|Ngọc Linh
+51|Quảng Ngãi|23368|Đăk Long
+51|Quảng Ngãi|23374|Đăk Môn
+51|Quảng Ngãi|23377|Bờ Y
+51|Quảng Ngãi|23383|Dục Nông
+51|Quảng Ngãi|23392|Sa Loong
+51|Quảng Ngãi|23401|Đăk Tô
+51|Quảng Ngãi|23416|Đăk Sao
+51|Quảng Ngãi|23419|Đăk Tờ Kan
+51|Quảng Ngãi|23425|Tu Mơ Rông
+51|Quảng Ngãi|23428|Ngọk Tụ
+51|Quảng Ngãi|23430|Kon Đào
+51|Quảng Ngãi|23446|Măng Ri
+51|Quảng Ngãi|23455|Măng Bút
+51|Quảng Ngãi|23473|Măng Đen
+51|Quảng Ngãi|23476|Kon Plông
+51|Quảng Ngãi|23479|Đăk Rve
+51|Quảng Ngãi|23485|Đăk Kôi
+51|Quảng Ngãi|23497|Kon Braih
+51|Quảng Ngãi|23500|Đăk Hà
+51|Quảng Ngãi|23504|Đăk Pxi
+51|Quảng Ngãi|23510|Đăk Ui
+51|Quảng Ngãi|23512|Đăk Mar
+51|Quảng Ngãi|23515|Ngọk Réo
+51|Quảng Ngãi|23527|Sa Thầy
+51|Quảng Ngãi|23530|Rờ Kơi
+51|Quảng Ngãi|23534|Sa Bình
+51|Quảng Ngãi|23535|Ia Đal
+51|Quảng Ngãi|23536|Mô Rai
+51|Quảng Ngãi|23538|Ia Tơi
+51|Quảng Ngãi|23548|Ya Ly
+51|Quảng Ngãi|21548|Lý Sơn
+52|Gia Lai|21553|Quy Nhơn Bắc
+52|Gia Lai|21583|Quy Nhơn
+52|Gia Lai|21589|Quy Nhơn Tây
+52|Gia Lai|21592|Quy Nhơn Nam
+52|Gia Lai|21601|Quy Nhơn Đông
+52|Gia Lai|21637|Tam Quan
+52|Gia Lai|21640|Bồng Sơn
+52|Gia Lai|21655|Hoài Nhơn Bắc
+52|Gia Lai|21661|Hoài Nhơn Tây
+52|Gia Lai|21664|Hoài Nhơn
+52|Gia Lai|21670|Hoài Nhơn Đông
+52|Gia Lai|21673|Hoài Nhơn Nam
+52|Gia Lai|21907|Bình Định
+52|Gia Lai|21910|An Nhơn
+52|Gia Lai|21925|An Nhơn Bắc
+52|Gia Lai|21934|An Nhơn Đông
+52|Gia Lai|21943|An Nhơn Nam
+52|Gia Lai|23563|Diên Hồng
+52|Gia Lai|23575|Pleiku
+52|Gia Lai|23584|Thống Nhất
+52|Gia Lai|23586|Hội Phú
+52|Gia Lai|23602|An Phú
+52|Gia Lai|23614|An Bình
+52|Gia Lai|23617|An Khê
+52|Gia Lai|24044|Ayun Pa
+52|Gia Lai|21607|Nhơn Châu
+52|Gia Lai|21609|An Lão
+52|Gia Lai|21616|An Vinh
+52|Gia Lai|21622|An Toàn
+52|Gia Lai|21628|An Hòa
+52|Gia Lai|21688|Hoài Ân
+52|Gia Lai|21697|Ân Hảo
+52|Gia Lai|21703|Vạn Đức
+52|Gia Lai|21715|Ân Tường
+52|Gia Lai|21727|Kim Sơn
+52|Gia Lai|21730|Phù Mỹ
+52|Gia Lai|21733|Bình Dương
+52|Gia Lai|21739|Phù Mỹ Bắc
+52|Gia Lai|21751|Phù Mỹ Đông
+52|Gia Lai|21757|Phù Mỹ Tây
+52|Gia Lai|21769|An Lương
+52|Gia Lai|21775|Phù Mỹ Nam
+52|Gia Lai|21786|Vĩnh Thạnh
+52|Gia Lai|21787|Vĩnh Sơn
+52|Gia Lai|21796|Vĩnh Thịnh
+52|Gia Lai|21805|Vĩnh Quang
+52|Gia Lai|21808|Tây Sơn
+52|Gia Lai|21817|Bình Hiệp
+52|Gia Lai|21820|Bình Khê
+52|Gia Lai|21829|Bình An
+52|Gia Lai|21835|Bình Phú
+52|Gia Lai|21853|Phù Cát
+52|Gia Lai|21859|Đề Gi
+52|Gia Lai|21868|Hội Sơn
+52|Gia Lai|21871|Hòa Hội
+52|Gia Lai|21880|Cát Tiến
+52|Gia Lai|21892|Xuân An
+52|Gia Lai|21901|Ngô Mây
+52|Gia Lai|21940|An Nhơn Tây
+52|Gia Lai|21952|Tuy Phước
+52|Gia Lai|21964|Tuy Phước Bắc
+52|Gia Lai|21970|Tuy Phước Đông
+52|Gia Lai|21985|Tuy Phước Tây
+52|Gia Lai|21994|Vân Canh
+52|Gia Lai|21997|Canh Liên
+52|Gia Lai|22006|Canh Vinh
+52|Gia Lai|23590|Biển Hồ
+52|Gia Lai|23611|Gào
+52|Gia Lai|23629|Cửu An
+52|Gia Lai|23638|Kbang
+52|Gia Lai|23644|Đak Rong
+52|Gia Lai|23647|Sơn Lang
+52|Gia Lai|23650|Krong
+52|Gia Lai|23668|Tơ Tung
+52|Gia Lai|23674|Kông Bơ La
+52|Gia Lai|23677|Đak Đoa
+52|Gia Lai|23683|Đak Sơmei
+52|Gia Lai|23701|Kon Gang
+52|Gia Lai|23710|Ia Băng
+52|Gia Lai|23714|KDang
+52|Gia Lai|23722|Chư Păh
+52|Gia Lai|23728|Ia Khươl
+52|Gia Lai|23734|Ia Ly
+52|Gia Lai|23938|Ia Mơ
+52|Gia Lai|23749|Ia Phí
+52|Gia Lai|23764|Ia Grai
+52|Gia Lai|23767|Ia Hrung
+52|Gia Lai|23776|Ia Krái
+52|Gia Lai|23782|Ia O
+52|Gia Lai|23788|Ia Chia
+52|Gia Lai|23794|Mang Yang
+52|Gia Lai|23798|Ayun
+52|Gia Lai|23799|Hra
+52|Gia Lai|23812|Lơ Pang
+52|Gia Lai|23818|Kon Chiêng
+52|Gia Lai|23824|Kông Chro
+52|Gia Lai|23830|Chư Krey
+52|Gia Lai|23833|Ya Ma
+52|Gia Lai|23839|SRó
+52|Gia Lai|23842|Đăk Song
+52|Gia Lai|23851|Chơ Long
+52|Gia Lai|23857|Đức Cơ
+52|Gia Lai|23866|Ia Krêl
+52|Gia Lai|23869|Ia Dơk
+52|Gia Lai|23872|Ia Dom
+52|Gia Lai|23881|Ia Pnôn
+52|Gia Lai|23884|Ia Nan
+52|Gia Lai|23887|Chư Prông
+52|Gia Lai|23896|Bàu Cạn
+52|Gia Lai|23908|Ia Tôr
+52|Gia Lai|23911|Ia Boòng
+52|Gia Lai|23917|Ia Púch
+52|Gia Lai|23926|Ia Pia
+52|Gia Lai|23935|Ia Lâu
+52|Gia Lai|23941|Chư Sê
+52|Gia Lai|23942|Chư Pưh
+52|Gia Lai|23947|Bờ Ngoong
+52|Gia Lai|23954|Al Bá
+52|Gia Lai|23971|Ia Hrú
+52|Gia Lai|23977|Ia Ko
+52|Gia Lai|23986|Ia Le
+52|Gia Lai|23995|Đak Pơ
+52|Gia Lai|24007|Ya Hội
+52|Gia Lai|24013|Pờ Tó
+52|Gia Lai|24022|Ia Pa
+52|Gia Lai|24028|Ia Tul
+52|Gia Lai|24043|Phú Thiện
+52|Gia Lai|24049|Chư A Thai
+52|Gia Lai|24061|Ia Hiao
+52|Gia Lai|24065|Ia Rbol
+52|Gia Lai|24073|Ia Sao
+52|Gia Lai|24076|Phú Túc
+52|Gia Lai|24100|Ia Dreh
+52|Gia Lai|24109|Uar
+52|Gia Lai|24112|Ia Rsai
+56|Khánh Hòa|22333|Bắc Nha Trang
+56|Khánh Hòa|22366|Nha Trang
+56|Khánh Hòa|22390|Tây Nha Trang
+56|Khánh Hòa|22402|Nam Nha Trang
+56|Khánh Hòa|22411|Bắc Cam Ranh
+56|Khánh Hòa|22420|Cam Ranh
+56|Khánh Hòa|22423|Ba Ngòi
+56|Khánh Hòa|22432|Cam Linh
+56|Khánh Hòa|22528|Ninh Hòa
+56|Khánh Hòa|22561|Đông Ninh Hòa
+56|Khánh Hòa|22591|Hòa Thắng
+56|Khánh Hòa|22738|Đô Vinh
+56|Khánh Hòa|22741|Bảo An
+56|Khánh Hòa|22759|Phan Rang
+56|Khánh Hòa|22780|Đông Hải
+56|Khánh Hòa|22834|Ninh Chử
+56|Khánh Hòa|22435|Cam Hiệp
+56|Khánh Hòa|22453|Cam Lâm
+56|Khánh Hòa|22465|Cam An
+56|Khánh Hòa|22480|Nam Cam Ranh
+56|Khánh Hòa|22489|Vạn Ninh
+56|Khánh Hòa|22498|Tu Bông
+56|Khánh Hòa|22504|Đại Lãnh
+56|Khánh Hòa|22516|Vạn Thắng
+56|Khánh Hòa|22525|Vạn Hưng
+56|Khánh Hòa|22546|Bắc Ninh Hòa
+56|Khánh Hòa|22552|Tây Ninh Hòa
+56|Khánh Hòa|22558|Hòa Trí
+56|Khánh Hòa|22576|Tân Định
+56|Khánh Hòa|22597|Nam Ninh Hòa
+56|Khánh Hòa|22609|Khánh Vĩnh
+56|Khánh Hòa|22612|Trung Khánh Vĩnh
+56|Khánh Hòa|22615|Bắc Khánh Vĩnh
+56|Khánh Hòa|22624|Tây Khánh Vĩnh
+56|Khánh Hòa|22648|Nam Khánh Vĩnh
+56|Khánh Hòa|22651|Diên Khánh
+56|Khánh Hòa|22657|Diên Điền
+56|Khánh Hòa|22660|Diên Lâm
+56|Khánh Hòa|22672|Diên Thọ
+56|Khánh Hòa|22678|Diên Lạc
+56|Khánh Hòa|22702|Suối Hiệp
+56|Khánh Hòa|22708|Suối Dầu
+56|Khánh Hòa|22714|Khánh Sơn
+56|Khánh Hòa|22720|Tây Khánh Sơn
+56|Khánh Hòa|22732|Đông Khánh Sơn
+56|Khánh Hòa|22786|Bác Ái Tây
+56|Khánh Hòa|22795|Bác Ái
+56|Khánh Hòa|22801|Bác Ái Đông
+56|Khánh Hòa|22810|Ninh Sơn
+56|Khánh Hòa|22813|Lâm Sơn
+56|Khánh Hòa|22822|Mỹ Sơn
+56|Khánh Hòa|22828|Anh Dũng
+56|Khánh Hòa|22840|Công Hải
+56|Khánh Hòa|22846|Vĩnh Hải
+56|Khánh Hòa|22849|Thuận Bắc
+56|Khánh Hòa|22852|Ninh Hải
+56|Khánh Hòa|22861|Xuân Hải
+56|Khánh Hòa|22870|Ninh Phước
+56|Khánh Hòa|22873|Phước Hậu
+56|Khánh Hòa|22888|Phước Dinh
+56|Khánh Hòa|22891|Phước Hữu
+56|Khánh Hòa|22897|Thuận Nam
+56|Khánh Hòa|22900|Phước Hà
+56|Khánh Hòa|22909|Cà Ná
+56|Khánh Hòa|22736|Trường Sa
+66|Đắk Lắk|22015|Tuy Hòa
+66|Đắk Lắk|22045|Bình Kiến
+66|Đắk Lắk|22051|Sông Cầu
+66|Đắk Lắk|22076|Xuân Đài
+66|Đắk Lắk|22240|Phú Yên
+66|Đắk Lắk|22258|Đông Hòa
+66|Đắk Lắk|22261|Hòa Hiệp
+66|Đắk Lắk|24121|Tân Lập
+66|Đắk Lắk|24133|Buôn Ma Thuột
+66|Đắk Lắk|24154|Thành Nhất
+66|Đắk Lắk|24163|Tân An
+66|Đắk Lắk|24169|Ea Kao
+66|Đắk Lắk|24305|Buôn Hồ
+66|Đắk Lắk|24340|Cư Bao
+66|Đắk Lắk|22057|Xuân Lộc
+66|Đắk Lắk|22060|Xuân Cảnh
+66|Đắk Lắk|22075|Xuân Thọ
+66|Đắk Lắk|22081|Đồng Xuân
+66|Đắk Lắk|22090|Xuân Lãnh
+66|Đắk Lắk|22096|Phú Mỡ
+66|Đắk Lắk|22111|Xuân Phước
+66|Đắk Lắk|22114|Tuy An Bắc
+66|Đắk Lắk|22120|Tuy An Đông
+66|Đắk Lắk|22132|Tuy An Tây
+66|Đắk Lắk|22147|Ô Loan
+66|Đắk Lắk|22153|Tuy An Nam
+66|Đắk Lắk|22165|Sơn Hòa
+66|Đắk Lắk|22171|Tây Sơn
+66|Đắk Lắk|22177|Vân Hòa
+66|Đắk Lắk|22192|Suối Trai
+66|Đắk Lắk|22207|Sông Hinh
+66|Đắk Lắk|22222|Đức Bình
+66|Đắk Lắk|22225|Ea Bá
+66|Đắk Lắk|22237|Ea Ly
+66|Đắk Lắk|22250|Sơn Thành
+66|Đắk Lắk|22255|Tây Hòa
+66|Đắk Lắk|22276|Hòa Thịnh
+66|Đắk Lắk|22285|Hòa Mỹ
+66|Đắk Lắk|22291|Hòa Xuân
+66|Đắk Lắk|22303|Phú Hòa 2
+66|Đắk Lắk|22319|Phú Hòa 1
+66|Đắk Lắk|24175|Hòa Phú
+66|Đắk Lắk|24181|Ea Drăng
+66|Đắk Lắk|24184|Ea H'Leo
+66|Đắk Lắk|24187|Ea Hiao
+66|Đắk Lắk|24193|Ea Wy
+66|Đắk Lắk|24208|Ea Khăl
+66|Đắk Lắk|24211|Ea Súp
+66|Đắk Lắk|24214|Ia Lốp
+66|Đắk Lắk|24217|Ea Rốk
+66|Đắk Lắk|24221|Ia Rvê
+66|Đắk Lắk|24229|Ea Bung
+66|Đắk Lắk|24235|Buôn Đôn
+66|Đắk Lắk|24241|Ea Wer
+66|Đắk Lắk|24250|Ea Nuôl
+66|Đắk Lắk|24259|Quảng Phú
+66|Đắk Lắk|24265|Ea Kiết
+66|Đắk Lắk|24277|Ea Tul
+66|Đắk Lắk|24280|Cư M'gar
+66|Đắk Lắk|24286|Ea M'Droh
+66|Đắk Lắk|24301|Cuôr Đăng
+66|Đắk Lắk|24310|Krông Búk
+66|Đắk Lắk|24313|Cư Pơng
+66|Đắk Lắk|24316|Pơng Drang
+66|Đắk Lắk|24328|Ea Drông
+66|Đắk Lắk|24343|Krông Năng
+66|Đắk Lắk|24346|Dliê Ya
+66|Đắk Lắk|24352|Tam Giang
+66|Đắk Lắk|24364|Phú Xuân
+66|Đắk Lắk|24373|Ea Kar
+66|Đắk Lắk|24376|Ea Knốp
+66|Đắk Lắk|24400|Ea Păl
+66|Đắk Lắk|24403|Ea Ô
+66|Đắk Lắk|24406|Cư Yang
+66|Đắk Lắk|24412|M'Drắk
+66|Đắk Lắk|24415|Cư Prao
+66|Đắk Lắk|24433|Ea Riêng
+66|Đắk Lắk|24436|Cư M'ta
+66|Đắk Lắk|24444|Krông Á
+66|Đắk Lắk|24445|Ea Trang
+66|Đắk Lắk|24448|Krông Bông
+66|Đắk Lắk|24454|Dang Kang
+66|Đắk Lắk|24472|Hòa Sơn
+66|Đắk Lắk|24478|Cư Pui
+66|Đắk Lắk|24484|Yang Mao
+66|Đắk Lắk|24490|Krông Pắc
+66|Đắk Lắk|24496|Ea Kly
+66|Đắk Lắk|24502|Ea Phê
+66|Đắk Lắk|24505|Ea Knuếc
+66|Đắk Lắk|24526|Tân Tiến
+66|Đắk Lắk|24529|Vụ Bổn
+66|Đắk Lắk|24538|Krông Ana
+66|Đắk Lắk|24540|Ea Ning
+66|Đắk Lắk|24544|Ea Ktur
+66|Đắk Lắk|24559|Ea Na
+66|Đắk Lắk|24561|Dray Bhăng
+66|Đắk Lắk|24568|Dur Kmăl
+66|Đắk Lắk|24580|Liên Sơn Lắk
+66|Đắk Lắk|24595|Đắk Liêng
+66|Đắk Lắk|24598|Đắk Phơi
+66|Đắk Lắk|24604|Krông Nô
+66|Đắk Lắk|24607|Nam Ka
+68|Lâm Đồng|22918|Mũi Né
+68|Lâm Đồng|22924|Phú Thủy
+68|Lâm Đồng|22933|Hàm Thắng
+68|Lâm Đồng|22945|Phan Thiết
+68|Lâm Đồng|22954|Tiến Thành
+68|Lâm Đồng|22960|Bình Thuận
+68|Lâm Đồng|23231|Phước Hội
+68|Lâm Đồng|23235|La Gi
+68|Lâm Đồng|24611|Bắc Gia Nghĩa
+68|Lâm Đồng|24615|Nam Gia Nghĩa
+68|Lâm Đồng|24617|Đông Gia Nghĩa
+68|Lâm Đồng|24778|Lâm Viên - Đà Lạt
+68|Lâm Đồng|24781|Xuân Hương - Đà Lạt
+68|Lâm Đồng|24787|Cam Ly - Đà Lạt
+68|Lâm Đồng|24805|Xuân Trường - Đà Lạt
+68|Lâm Đồng|24820|2 Bảo Lộc
+68|Lâm Đồng|24823|1 Bảo Lộc
+68|Lâm Đồng|24829|B'Lao
+68|Lâm Đồng|24841|3 Bảo Lộc
+68|Lâm Đồng|24846|Lang Biang - Đà Lạt
+68|Lâm Đồng|22963|Tuyên Quang
+68|Lâm Đồng|22969|Liên Hương
+68|Lâm Đồng|22972|Phan Rí Cửa
+68|Lâm Đồng|22978|Tuy Phong
+68|Lâm Đồng|22981|Vĩnh Hảo
+68|Lâm Đồng|23005|Bắc Bình
+68|Lâm Đồng|23008|Phan Sơn
+68|Lâm Đồng|23020|Hải Ninh
+68|Lâm Đồng|23023|Sông Lũy
+68|Lâm Đồng|23032|Lương Sơn
+68|Lâm Đồng|23041|Hồng Thái
+68|Lâm Đồng|23053|Hòa Thắng
+68|Lâm Đồng|23059|Hàm Thuận
+68|Lâm Đồng|23065|La Dạ
+68|Lâm Đồng|23074|Đông Giang
+68|Lâm Đồng|23086|Hồng Sơn
+68|Lâm Đồng|23089|Hàm Thuận Bắc
+68|Lâm Đồng|23095|Hàm Liêm
+68|Lâm Đồng|23110|Hàm Thuận Nam
+68|Lâm Đồng|23122|Hàm Thạnh
+68|Lâm Đồng|23128|Hàm Kiệm
+68|Lâm Đồng|23134|Tân Lập
+68|Lâm Đồng|23143|Tân Thành
+68|Lâm Đồng|23149|Tánh Linh
+68|Lâm Đồng|23152|Bắc Ruộng
+68|Lâm Đồng|23158|Nghị Đức
+68|Lâm Đồng|23173|Đồng Kho
+68|Lâm Đồng|23188|Suối Kiết
+68|Lâm Đồng|23191|Đức Linh
+68|Lâm Đồng|23194|Hoài Đức
+68|Lâm Đồng|23200|Nam Thành
+68|Lâm Đồng|23227|Trà Tân
+68|Lâm Đồng|23230|Tân Minh
+68|Lâm Đồng|23236|Hàm Tân
+68|Lâm Đồng|23246|Tân Hải
+68|Lâm Đồng|23266|Sơn Mỹ
+68|Lâm Đồng|24616|Quảng Sơn
+68|Lâm Đồng|24620|Quảng Hòa
+68|Lâm Đồng|24631|Quảng Khê
+68|Lâm Đồng|24637|Tà Đùng
+68|Lâm Đồng|24640|Cư Jút
+68|Lâm Đồng|24646|Đắk Wil
+68|Lâm Đồng|24649|Nam Dong
+68|Lâm Đồng|24664|Đức Lập
+68|Lâm Đồng|24670|Đắk Mil
+68|Lâm Đồng|24678|Đắk Sắk
+68|Lâm Đồng|24682|Thuận An
+68|Lâm Đồng|24688|Krông Nô
+68|Lâm Đồng|24697|Nam Đà
+68|Lâm Đồng|24703|Nâm Nung
+68|Lâm Đồng|24712|Quảng Phú
+68|Lâm Đồng|24717|Đức An
+68|Lâm Đồng|24718|Đắk Song
+68|Lâm Đồng|24722|Thuận Hạnh
+68|Lâm Đồng|24730|Trường Xuân
+68|Lâm Đồng|24733|Kiến Đức
+68|Lâm Đồng|24736|Quảng Trực
+68|Lâm Đồng|24739|Tuy Đức
+68|Lâm Đồng|24748|Quảng Tân
+68|Lâm Đồng|24751|Nhân Cơ
+68|Lâm Đồng|24760|Quảng Tín
+68|Lâm Đồng|24848|Lạc Dương
+68|Lâm Đồng|24853|Đam Rông 4
+68|Lâm Đồng|24868|Nam Ban Lâm Hà
+68|Lâm Đồng|24871|Đinh Văn Lâm Hà
+68|Lâm Đồng|24875|Đam Rông 3
+68|Lâm Đồng|24877|Đam Rông 2
+68|Lâm Đồng|24883|Nam Hà Lâm Hà
+68|Lâm Đồng|24886|Đam Rông 1
+68|Lâm Đồng|24895|Phú Sơn Lâm Hà
+68|Lâm Đồng|24907|Phúc Thọ Lâm Hà
+68|Lâm Đồng|24916|Tân Hà Lâm Hà
+68|Lâm Đồng|24931|Đơn Dương
+68|Lâm Đồng|24934|D'Ran
+68|Lâm Đồng|24943|Ka Đô
+68|Lâm Đồng|24955|Quảng Lập
+68|Lâm Đồng|24958|Đức Trọng
+68|Lâm Đồng|24967|Hiệp Thạnh
+68|Lâm Đồng|24976|Tân Hội
+68|Lâm Đồng|24985|Ninh Gia
+68|Lâm Đồng|24988|Tà Năng
+68|Lâm Đồng|24991|Tà Hine
+68|Lâm Đồng|25000|Di Linh
+68|Lâm Đồng|25007|Đinh Trang Thượng
+68|Lâm Đồng|25015|Gia Hiệp
+68|Lâm Đồng|25018|Bảo Thuận
+68|Lâm Đồng|25036|Hòa Ninh
+68|Lâm Đồng|25042|Hòa Bắc
+68|Lâm Đồng|25051|Sơn Điền
+68|Lâm Đồng|25054|Bảo Lâm 1
+68|Lâm Đồng|25057|Bảo Lâm 5
+68|Lâm Đồng|25063|Bảo Lâm 4
+68|Lâm Đồng|25084|Bảo Lâm 2
+68|Lâm Đồng|25093|Bảo Lâm 3
+68|Lâm Đồng|25099|Đạ Huoai
+68|Lâm Đồng|25105|Đạ Huoai 2
+68|Lâm Đồng|25114|Đạ Huoai 3
+68|Lâm Đồng|25126|Đạ Tẻh
+68|Lâm Đồng|25135|Đạ Tẻh 3
+68|Lâm Đồng|25138|Đạ Tẻh 2
+68|Lâm Đồng|25159|Cát Tiên
+68|Lâm Đồng|25162|Cát Tiên 3
+68|Lâm Đồng|25180|Cát Tiên 2
+68|Lâm Đồng|23272|Phú Quý
+75|Đồng Nai|25195|Bình Phước
+75|Đồng Nai|25210|Đồng Xoài
+75|Đồng Nai|25217|Phước Long
+75|Đồng Nai|25220|Phước Bình
+75|Đồng Nai|25326|Bình Long
+75|Đồng Nai|25333|An Lộc
+75|Đồng Nai|25432|Chơn Thành
+75|Đồng Nai|25441|Minh Hưng
+75|Đồng Nai|25993|Trảng Dài
+75|Đồng Nai|26005|Hố Nai
+75|Đồng Nai|26017|Tam Hiệp
+75|Đồng Nai|26020|Long Bình
+75|Đồng Nai|26041|Trấn Biên
+75|Đồng Nai|26068|Biên Hòa
+75|Đồng Nai|26080|Long Khánh
+75|Đồng Nai|26089|Bình Lộc
+75|Đồng Nai|26098|Bảo Vinh
+75|Đồng Nai|26104|Xuân Lập
+75|Đồng Nai|26113|Hàng Gòn
+75|Đồng Nai|26188|Tân Triều
+75|Đồng Nai|26374|Tam Phước
+75|Đồng Nai|26377|Phước Tân
+75|Đồng Nai|26380|Long Hưng
+75|Đồng Nai|25222|Bù Gia Mập
+75|Đồng Nai|25225|Đăk Ơ
+75|Đồng Nai|25231|Đa Kia
+75|Đồng Nai|25246|Bình Tân
+75|Đồng Nai|25252|Phú Riềng
+75|Đồng Nai|25255|Long Hà
+75|Đồng Nai|25261|Phú Trung
+75|Đồng Nai|25267|Phú Nghĩa
+75|Đồng Nai|25270|Lộc Ninh
+75|Đồng Nai|25279|Lộc Tấn
+75|Đồng Nai|25280|Lộc Thạnh
+75|Đồng Nai|25292|Lộc Quang
+75|Đồng Nai|25294|Lộc Thành
+75|Đồng Nai|25303|Lộc Hưng
+75|Đồng Nai|25308|Thiện Hưng
+75|Đồng Nai|25309|Hưng Phước
+75|Đồng Nai|25318|Tân Tiến
+75|Đồng Nai|25345|Tân Hưng
+75|Đồng Nai|25349|Minh Đức
+75|Đồng Nai|25351|Tân Quan
+75|Đồng Nai|25357|Tân Khai
+75|Đồng Nai|25363|Đồng Phú
+75|Đồng Nai|25378|Tân Lợi
+75|Đồng Nai|25387|Thuận Lợi
+75|Đồng Nai|25390|Đồng Tâm
+75|Đồng Nai|25396|Bù Đăng
+75|Đồng Nai|25399|Đak Nhau
+75|Đồng Nai|25402|Thọ Sơn
+75|Đồng Nai|25405|Bom Bo
+75|Đồng Nai|25417|Nghĩa Trung
+75|Đồng Nai|25420|Phước Sơn
+75|Đồng Nai|25450|Nha Bích
+75|Đồng Nai|26116|Tân Phú
+75|Đồng Nai|26119|Đak Lua
+75|Đồng Nai|26122|Nam Cát Tiên
+75|Đồng Nai|26134|Tà Lài
+75|Đồng Nai|26158|Phú Lâm
+75|Đồng Nai|26170|Trị An
+75|Đồng Nai|26173|Phú Lý
+75|Đồng Nai|26179|Tân An
+75|Đồng Nai|26206|Định Quán
+75|Đồng Nai|26209|Thanh Sơn
+75|Đồng Nai|26215|Phú Vinh
+75|Đồng Nai|26221|Phú Hòa
+75|Đồng Nai|26227|La Ngà
+75|Đồng Nai|26248|Trảng Bom
+75|Đồng Nai|26254|Bàu Hàm
+75|Đồng Nai|26278|Bình Minh
+75|Đồng Nai|26281|Hưng Thịnh
+75|Đồng Nai|26296|An Viễn
+75|Đồng Nai|26299|Thống Nhất
+75|Đồng Nai|26311|Gia Kiệm
+75|Đồng Nai|26326|Dầu Giây
+75|Đồng Nai|26332|Xuân Quế
+75|Đồng Nai|26341|Cẩm Mỹ
+75|Đồng Nai|26347|Xuân Đường
+75|Đồng Nai|26359|Xuân Đông
+75|Đồng Nai|26362|Sông Ray
+75|Đồng Nai|26368|Long Thành
+75|Đồng Nai|26383|An Phước
+75|Đồng Nai|26389|Bình An
+75|Đồng Nai|26413|Long Phước
+75|Đồng Nai|26422|Phước Thái
+75|Đồng Nai|26425|Xuân Lộc
+75|Đồng Nai|26428|Xuân Bắc
+75|Đồng Nai|26434|Xuân Thành
+75|Đồng Nai|26446|Xuân Hòa
+75|Đồng Nai|26458|Xuân Phú
+75|Đồng Nai|26461|Xuân Định
+75|Đồng Nai|26485|Nhơn Trạch
+75|Đồng Nai|26491|Đại Phước
+75|Đồng Nai|26503|Phước An
+79|Hồ Chí Minh|25747|Thủ Dầu Một
+79|Hồ Chí Minh|25750|Phú Lợi
+79|Hồ Chí Minh|25760|Bình Dương
+79|Hồ Chí Minh|25768|Phú An
+79|Hồ Chí Minh|25771|Chánh Hiệp
+79|Hồ Chí Minh|25813|Bến Cát
+79|Hồ Chí Minh|25837|Chánh Phú Hòa
+79|Hồ Chí Minh|25840|Long Nguyên
+79|Hồ Chí Minh|25843|Tây Nam
+79|Hồ Chí Minh|25846|Thới Hòa
+79|Hồ Chí Minh|25849|Hòa Lợi
+79|Hồ Chí Minh|25888|Tân Uyên
+79|Hồ Chí Minh|25891|Tân Khánh
+79|Hồ Chí Minh|25912|Vĩnh Tân
+79|Hồ Chí Minh|25915|Bình Cơ
+79|Hồ Chí Minh|25920|Tân Hiệp
+79|Hồ Chí Minh|25942|Dĩ An
+79|Hồ Chí Minh|25945|Tân Đông Hiệp
+79|Hồ Chí Minh|25951|Đông Hòa
+79|Hồ Chí Minh|25966|Lái Thiêu
+79|Hồ Chí Minh|25969|Thuận Giao
+79|Hồ Chí Minh|25975|An Phú
+79|Hồ Chí Minh|25978|Thuận An
+79|Hồ Chí Minh|25987|Bình Hòa
+79|Hồ Chí Minh|26506|Vũng Tàu
+79|Hồ Chí Minh|26526|Tam Thắng
+79|Hồ Chí Minh|26536|Rạch Dừa
+79|Hồ Chí Minh|26542|Phước Thắng
+79|Hồ Chí Minh|26560|Bà Rịa
+79|Hồ Chí Minh|26566|Long Hương
+79|Hồ Chí Minh|26572|Tam Long
+79|Hồ Chí Minh|26704|Phú Mỹ
+79|Hồ Chí Minh|26710|Tân Hải
+79|Hồ Chí Minh|26713|Tân Phước
+79|Hồ Chí Minh|26725|Tân Thành
+79|Hồ Chí Minh|26737|Tân Định
+79|Hồ Chí Minh|26740|Sài Gòn
+79|Hồ Chí Minh|26743|Bến Thành
+79|Hồ Chí Minh|26758|Cầu Ông Lãnh
+79|Hồ Chí Minh|26767|An Phú Đông
+79|Hồ Chí Minh|26773|Thới An
+79|Hồ Chí Minh|26782|Tân Thới Hiệp
+79|Hồ Chí Minh|26785|Trung Mỹ Tây
+79|Hồ Chí Minh|26791|Đông Hưng Thuận
+79|Hồ Chí Minh|26800|Linh Xuân
+79|Hồ Chí Minh|26803|Tam Bình
+79|Hồ Chí Minh|26809|Hiệp Bình
+79|Hồ Chí Minh|26824|Thủ Đức
+79|Hồ Chí Minh|26833|Long Bình
+79|Hồ Chí Minh|26842|Tăng Nhơn Phú
+79|Hồ Chí Minh|26848|Phước Long
+79|Hồ Chí Minh|26857|Long Phước
+79|Hồ Chí Minh|26860|Long Trường
+79|Hồ Chí Minh|26876|An Nhơn
+79|Hồ Chí Minh|26878|An Hội Đông
+79|Hồ Chí Minh|26882|An Hội Tây
+79|Hồ Chí Minh|26884|Gò Vấp
+79|Hồ Chí Minh|26890|Hạnh Thông
+79|Hồ Chí Minh|26898|Thông Tây Hội
+79|Hồ Chí Minh|26905|Bình Lợi Trung
+79|Hồ Chí Minh|26911|Bình Quới
+79|Hồ Chí Minh|26929|Bình Thạnh
+79|Hồ Chí Minh|26944|Gia Định
+79|Hồ Chí Minh|26956|Thạnh Mỹ Tây
+79|Hồ Chí Minh|26968|Tân Sơn Nhất
+79|Hồ Chí Minh|26977|Tân Sơn Hòa
+79|Hồ Chí Minh|26983|Bảy Hiền
+79|Hồ Chí Minh|26995|Tân Hòa
+79|Hồ Chí Minh|27004|Tân Bình
+79|Hồ Chí Minh|27007|Tân Sơn
+79|Hồ Chí Minh|27013|Tây Thạnh
+79|Hồ Chí Minh|27019|Tân Sơn Nhì
+79|Hồ Chí Minh|27022|Phú Thọ Hòa
+79|Hồ Chí Minh|27028|Phú Thạnh
+79|Hồ Chí Minh|27031|Tân Phú
+79|Hồ Chí Minh|27043|Đức Nhuận
+79|Hồ Chí Minh|27058|Cầu Kiệu
+79|Hồ Chí Minh|27073|Phú Nhuận
+79|Hồ Chí Minh|27094|An Khánh
+79|Hồ Chí Minh|27097|Bình Trưng
+79|Hồ Chí Minh|27112|Cát Lái
+79|Hồ Chí Minh|27139|Xuân Hòa
+79|Hồ Chí Minh|27142|Nhiêu Lộc
+79|Hồ Chí Minh|27154|Bàn Cờ
+79|Hồ Chí Minh|27163|Hòa Hưng
+79|Hồ Chí Minh|27169|Diên Hồng
+79|Hồ Chí Minh|27190|Vườn Lài
+79|Hồ Chí Minh|27211|Hòa Bình
+79|Hồ Chí Minh|27226|Phú Thọ
+79|Hồ Chí Minh|27232|Bình Thới
+79|Hồ Chí Minh|27238|Minh Phụng
+79|Hồ Chí Minh|27259|Xóm Chiếu
+79|Hồ Chí Minh|27265|Khánh Hội
+79|Hồ Chí Minh|27286|Vĩnh Hội
+79|Hồ Chí Minh|27301|Chợ Quán
+79|Hồ Chí Minh|27316|An Đông
+79|Hồ Chí Minh|27343|Chợ Lớn
+79|Hồ Chí Minh|27349|Phú Lâm
+79|Hồ Chí Minh|27364|Bình Phú
+79|Hồ Chí Minh|27367|Bình Tây
+79|Hồ Chí Minh|27373|Bình Tiên
+79|Hồ Chí Minh|27418|Chánh Hưng
+79|Hồ Chí Minh|27424|Bình Đông
+79|Hồ Chí Minh|27427|Phú Định
+79|Hồ Chí Minh|27439|Bình Hưng Hòa
+79|Hồ Chí Minh|27442|Bình Tân
+79|Hồ Chí Minh|27448|Bình Trị Đông
+79|Hồ Chí Minh|27457|Tân Tạo
+79|Hồ Chí Minh|27460|An Lạc
+79|Hồ Chí Minh|27475|Tân Hưng
+79|Hồ Chí Minh|27478|Tân Thuận
+79|Hồ Chí Minh|27484|Phú Thuận
+79|Hồ Chí Minh|27487|Tân Mỹ
+79|Hồ Chí Minh|25777|Dầu Tiếng
+79|Hồ Chí Minh|25780|Minh Thạnh
+79|Hồ Chí Minh|25792|Long Hòa
+79|Hồ Chí Minh|25807|Thanh An
+79|Hồ Chí Minh|25819|Trừ Văn Thố
+79|Hồ Chí Minh|25822|Bàu Bàng
+79|Hồ Chí Minh|25858|Phú Giáo
+79|Hồ Chí Minh|25864|Phước Thành
+79|Hồ Chí Minh|25867|An Long
+79|Hồ Chí Minh|25882|Phước Hòa
+79|Hồ Chí Minh|25906|Bắc Tân Uyên
+79|Hồ Chí Minh|25909|Thường Tân
+79|Hồ Chí Minh|26545|Long Sơn
+79|Hồ Chí Minh|26575|Ngãi Giao
+79|Hồ Chí Minh|26584|Xuân Sơn
+79|Hồ Chí Minh|26590|Bình Giã
+79|Hồ Chí Minh|26596|Châu Đức
+79|Hồ Chí Minh|26608|Kim Long
+79|Hồ Chí Minh|26617|Nghĩa Thành
+79|Hồ Chí Minh|26620|Hồ Tràm
+79|Hồ Chí Minh|26632|Xuyên Mộc
+79|Hồ Chí Minh|26638|Bàu Lâm
+79|Hồ Chí Minh|26641|Hòa Hội
+79|Hồ Chí Minh|26647|Hòa Hiệp
+79|Hồ Chí Minh|26656|Bình Châu
+79|Hồ Chí Minh|26659|Long Điền
+79|Hồ Chí Minh|26662|Long Hải
+79|Hồ Chí Minh|26680|Đất Đỏ
+79|Hồ Chí Minh|26686|Phước Hải
+79|Hồ Chí Minh|26728|Châu Pha
+79|Hồ Chí Minh|27496|Tân An Hội
+79|Hồ Chí Minh|27508|An Nhơn Tây
+79|Hồ Chí Minh|27511|Nhuận Đức
+79|Hồ Chí Minh|27526|Thái Mỹ
+79|Hồ Chí Minh|27541|Phú Hòa Đông
+79|Hồ Chí Minh|27544|Bình Mỹ
+79|Hồ Chí Minh|27553|Củ Chi
+79|Hồ Chí Minh|27559|Hóc Môn
+79|Hồ Chí Minh|27568|Đông Thạnh
+79|Hồ Chí Minh|27577|Xuân Thới Sơn
+79|Hồ Chí Minh|27592|Bà Điểm
+79|Hồ Chí Minh|27595|Tân Nhựt
+79|Hồ Chí Minh|27601|Vĩnh Lộc
+79|Hồ Chí Minh|27604|Tân Vĩnh Lộc
+79|Hồ Chí Minh|27610|Bình Lợi
+79|Hồ Chí Minh|27619|Bình Hưng
+79|Hồ Chí Minh|27628|Hưng Long
+79|Hồ Chí Minh|27637|Bình Chánh
+79|Hồ Chí Minh|27655|Nhà Bè
+79|Hồ Chí Minh|27658|Hiệp Phước
+79|Hồ Chí Minh|27664|Cần Giờ
+79|Hồ Chí Minh|27667|Bình Khánh
+79|Hồ Chí Minh|27673|An Thới Đông
+79|Hồ Chí Minh|27676|Thạnh An
+79|Hồ Chí Minh|26732|Côn Đảo
+80|Tây Ninh|25459|Tân Ninh
+80|Tây Ninh|25480|Bình Minh
+80|Tây Ninh|25567|Ninh Thạnh
+80|Tây Ninh|25630|Long Hoa
+80|Tây Ninh|25633|Thanh Điền
+80|Tây Ninh|25645|Hòa Thành
+80|Tây Ninh|25654|Gò Dầu
+80|Tây Ninh|25672|Gia Lộc
+80|Tây Ninh|25708|Trảng Bàng
+80|Tây Ninh|25732|An Tịnh
+80|Tây Ninh|27694|Long An
+80|Tây Ninh|27712|Tân An
+80|Tây Ninh|27715|Khánh Hậu
+80|Tây Ninh|27787|Kiến Tường
+80|Tây Ninh|25486|Tân Biên
+80|Tây Ninh|25489|Tân Lập
+80|Tây Ninh|25498|Thạnh Bình
+80|Tây Ninh|25510|Trà Vong
+80|Tây Ninh|25516|Tân Châu
+80|Tây Ninh|25522|Tân Đông
+80|Tây Ninh|25525|Tân Hội
+80|Tây Ninh|25531|Tân Hòa
+80|Tây Ninh|25534|Tân Thành
+80|Tây Ninh|25549|Tân Phú
+80|Tây Ninh|25552|Dương Minh Châu
+80|Tây Ninh|25573|Cầu Khởi
+80|Tây Ninh|25579|Lộc Ninh
+80|Tây Ninh|25585|Châu Thành
+80|Tây Ninh|25588|Hảo Đước
+80|Tây Ninh|25591|Phước Vinh
+80|Tây Ninh|25606|Hòa Hội
+80|Tây Ninh|25621|Ninh Điền
+80|Tây Ninh|25657|Thạnh Đức
+80|Tây Ninh|25663|Phước Thạnh
+80|Tây Ninh|25666|Truông Mít
+80|Tây Ninh|25681|Bến Cầu
+80|Tây Ninh|25684|Long Chữ
+80|Tây Ninh|25702|Long Thuận
+80|Tây Ninh|25711|Hưng Thuận
+80|Tây Ninh|25729|Phước Chỉ
+80|Tây Ninh|27721|Tân Hưng
+80|Tây Ninh|27727|Hưng Điền
+80|Tây Ninh|27736|Vĩnh Thạnh
+80|Tây Ninh|27748|Vĩnh Châu
+80|Tây Ninh|27757|Vĩnh Hưng
+80|Tây Ninh|27763|Khánh Hưng
+80|Tây Ninh|27775|Tuyên Bình
+80|Tây Ninh|27793|Bình Hiệp
+80|Tây Ninh|27811|Bình Hòa
+80|Tây Ninh|27817|Tuyên Thạnh
+80|Tây Ninh|27823|Mộc Hóa
+80|Tây Ninh|27826|Tân Thạnh
+80|Tây Ninh|27838|Nhơn Hòa Lập
+80|Tây Ninh|27841|Hậu Thạnh
+80|Tây Ninh|27856|Nhơn Ninh
+80|Tây Ninh|27865|Thạnh Hóa
+80|Tây Ninh|27868|Bình Thành
+80|Tây Ninh|27877|Thạnh Phước
+80|Tây Ninh|27889|Tân Tây
+80|Tây Ninh|27898|Đông Thành
+80|Tây Ninh|27907|Mỹ Quý
+80|Tây Ninh|27925|Đức Huệ
+80|Tây Ninh|27931|Hậu Nghĩa
+80|Tây Ninh|27937|Đức Hòa
+80|Tây Ninh|27943|An Ninh
+80|Tây Ninh|27952|Hiệp Hòa
+80|Tây Ninh|27964|Đức Lập
+80|Tây Ninh|27976|Mỹ Hạnh
+80|Tây Ninh|27979|Hòa Khánh
+80|Tây Ninh|27991|Bến Lức
+80|Tây Ninh|27994|Thạnh Lợi
+80|Tây Ninh|28003|Lương Hòa
+80|Tây Ninh|28015|Bình Đức
+80|Tây Ninh|28018|Mỹ Yên
+80|Tây Ninh|28036|Thủ Thừa
+80|Tây Ninh|28051|Mỹ Thạnh
+80|Tây Ninh|28066|Mỹ An
+80|Tây Ninh|28072|Tân Long
+80|Tây Ninh|28075|Tân Trụ
+80|Tây Ninh|28087|Nhựt Tảo
+80|Tây Ninh|28093|Vàm Cỏ
+80|Tây Ninh|28108|Cần Đước
+80|Tây Ninh|28114|Rạch Kiến
+80|Tây Ninh|28126|Long Cang
+80|Tây Ninh|28132|Mỹ Lệ
+80|Tây Ninh|28138|Tân Lân
+80|Tây Ninh|28144|Long Hựu
+80|Tây Ninh|28159|Cần Giuộc
+80|Tây Ninh|28165|Phước Lý
+80|Tây Ninh|28177|Mỹ Lộc
+80|Tây Ninh|28201|Phước Vĩnh Tây
+80|Tây Ninh|28207|Tân Tập
+80|Tây Ninh|28210|Tầm Vu
+80|Tây Ninh|28222|Vĩnh Công
+80|Tây Ninh|28225|Thuận Mỹ
+80|Tây Ninh|28243|An Lục Long
+82|Đồng Tháp|29944|An Phước
+82|Đồng Tháp|28249|Đạo Thạnh
+82|Đồng Tháp|28261|Mỹ Tho
+82|Đồng Tháp|28270|Thới Sơn
+82|Đồng Tháp|28273|Mỹ Phong
+82|Đồng Tháp|28285|Trung An
+82|Đồng Tháp|28297|Long Thuận
+82|Đồng Tháp|28306|Gò Công
+82|Đồng Tháp|28315|Bình Xuân
+82|Đồng Tháp|28435|Mỹ Phước Tây
+82|Đồng Tháp|28436|Thanh Hòa
+82|Đồng Tháp|28439|Cai Lậy
+82|Đồng Tháp|28477|Nhị Quý
+82|Đồng Tháp|28729|Sơn Qui
+82|Đồng Tháp|29869|Cao Lãnh
+82|Đồng Tháp|29884|Mỹ Ngãi
+82|Đồng Tháp|29888|Mỹ Trà
+82|Đồng Tháp|29905|Sa Đéc
+82|Đồng Tháp|29954|An Bình
+82|Đồng Tháp|29955|Hồng Ngự
+82|Đồng Tháp|29978|Thường Lạc
+82|Đồng Tháp|28321|Tân Phước 1
+82|Đồng Tháp|28327|Tân Phước 2
+82|Đồng Tháp|28336|Hưng Thạnh
+82|Đồng Tháp|28345|Tân Phước 3
+82|Đồng Tháp|28360|Cái Bè
+82|Đồng Tháp|28366|Hậu Mỹ
+82|Đồng Tháp|28378|Mỹ Thiện
+82|Đồng Tháp|28393|Hội Cư
+82|Đồng Tháp|28405|Mỹ Đức Tây
+82|Đồng Tháp|28414|Mỹ Lợi
+82|Đồng Tháp|28426|Thanh Hưng
+82|Đồng Tháp|28429|An Hữu
+82|Đồng Tháp|28444|Thạnh Phú
+82|Đồng Tháp|28456|Mỹ Thành
+82|Đồng Tháp|28468|Tân Phú
+82|Đồng Tháp|28471|Bình Phú
+82|Đồng Tháp|28501|Hiệp Đức
+82|Đồng Tháp|28504|Long Tiên
+82|Đồng Tháp|28516|Ngũ Hiệp
+82|Đồng Tháp|28519|Châu Thành
+82|Đồng Tháp|28525|Tân Hương
+82|Đồng Tháp|28537|Long Hưng
+82|Đồng Tháp|28543|Long Định
+82|Đồng Tháp|28564|Bình Trưng
+82|Đồng Tháp|28576|Vĩnh Kim
+82|Đồng Tháp|28582|Kim Sơn
+82|Đồng Tháp|28594|Chợ Gạo
+82|Đồng Tháp|28603|Mỹ Tịnh An
+82|Đồng Tháp|28615|Lương Hòa Lạc
+82|Đồng Tháp|28627|Tân Thuận Bình
+82|Đồng Tháp|28633|An Thạnh Thủy
+82|Đồng Tháp|28648|Bình Ninh
+82|Đồng Tháp|28651|Vĩnh Bình
+82|Đồng Tháp|28660|Đồng Sơn
+82|Đồng Tháp|28663|Phú Thành
+82|Đồng Tháp|28678|Vĩnh Hựu
+82|Đồng Tháp|28687|Long Bình
+82|Đồng Tháp|28693|Tân Thới
+82|Đồng Tháp|28696|Tân Phú Đông
+82|Đồng Tháp|28702|Tân Hòa
+82|Đồng Tháp|28720|Gia Thuận
+82|Đồng Tháp|28723|Tân Đông
+82|Đồng Tháp|28738|Tân Điền
+82|Đồng Tháp|28747|Gò Công Đông
+82|Đồng Tháp|29926|Tân Hồng
+82|Đồng Tháp|29929|Tân Hộ Cơ
+82|Đồng Tháp|29938|Tân Thành
+82|Đồng Tháp|29971|Thường Phước
+82|Đồng Tháp|29983|Long Khánh
+82|Đồng Tháp|29992|Long Phú Thuận
+82|Đồng Tháp|30001|Tràm Chim
+82|Đồng Tháp|30010|Tam Nông
+82|Đồng Tháp|30019|An Hòa
+82|Đồng Tháp|30025|Phú Cường
+82|Đồng Tháp|30028|An Long
+82|Đồng Tháp|30034|Phú Thọ
+82|Đồng Tháp|30037|Tháp Mười
+82|Đồng Tháp|30043|Phương Thịnh
+82|Đồng Tháp|30046|Trường Xuân
+82|Đồng Tháp|30055|Mỹ Quí
+82|Đồng Tháp|30061|Đốc Binh Kiều
+82|Đồng Tháp|30073|Thanh Mỹ
+82|Đồng Tháp|30076|Mỹ Thọ
+82|Đồng Tháp|30085|Ba Sao
+82|Đồng Tháp|30088|Phong Mỹ
+82|Đồng Tháp|30112|Mỹ Hiệp
+82|Đồng Tháp|30118|Bình Hàng Trung
+82|Đồng Tháp|30130|Thanh Bình
+82|Đồng Tháp|30154|Tân Long
+82|Đồng Tháp|30157|Tân Thạnh
+82|Đồng Tháp|30163|Bình Thành
+82|Đồng Tháp|30169|Lấp Vò
+82|Đồng Tháp|30178|Mỹ An Hưng
+82|Đồng Tháp|30184|Tân Khánh Trung
+82|Đồng Tháp|30208|Hòa Long
+82|Đồng Tháp|30214|Tân Dương
+82|Đồng Tháp|30226|Lai Vung
+82|Đồng Tháp|30235|Phong Hòa
+82|Đồng Tháp|30244|Phú Hựu
+82|Đồng Tháp|30253|Tân Nhuận Đông
+82|Đồng Tháp|30259|Tân Phú Trung
+86|Vĩnh Long|28756|Phú Khương
+86|Vĩnh Long|28777|An Hội
+86|Vĩnh Long|28783|Sơn Đông
+86|Vĩnh Long|28789|Bến Tre
+86|Vĩnh Long|28858|Phú Tân
+86|Vĩnh Long|29242|Trà Vinh
+86|Vĩnh Long|29254|Nguyệt Hóa
+86|Vĩnh Long|29263|Long Đức
+86|Vĩnh Long|29398|Hòa Thuận
+86|Vĩnh Long|29512|Duyên Hải
+86|Vĩnh Long|29516|Trường Long Hòa
+86|Vĩnh Long|29551|Long Châu
+86|Vĩnh Long|29557|Phước Hậu
+86|Vĩnh Long|29566|Tân Ngãi
+86|Vĩnh Long|29590|Thanh Đức
+86|Vĩnh Long|29593|Tân Hạnh
+86|Vĩnh Long|29770|Cái Vồn
+86|Vĩnh Long|29771|Bình Minh
+86|Vĩnh Long|29812|Đông Thành
+86|Vĩnh Long|28807|Giao Long
+86|Vĩnh Long|28810|Phú Túc
+86|Vĩnh Long|28840|Tân Phú
+86|Vĩnh Long|28861|Tiên Thủy
+86|Vĩnh Long|28870|Chợ Lách
+86|Vĩnh Long|28879|Phú Phụng
+86|Vĩnh Long|28894|Vĩnh Thành
+86|Vĩnh Long|28901|Hưng Khánh Trung
+86|Vĩnh Long|28903|Mỏ Cày
+86|Vĩnh Long|28915|Phước Mỹ Trung
+86|Vĩnh Long|28921|Tân Thành Bình
+86|Vĩnh Long|28945|Đồng Khởi
+86|Vĩnh Long|28948|Nhuận Phú Tân
+86|Vĩnh Long|28957|An Định
+86|Vĩnh Long|28969|Thành Thới
+86|Vĩnh Long|28981|Hương Mỹ
+86|Vĩnh Long|28984|Giồng Trôm
+86|Vĩnh Long|28987|Lương Hòa
+86|Vĩnh Long|28993|Lương Phú
+86|Vĩnh Long|28996|Châu Hòa
+86|Vĩnh Long|29020|Phước Long
+86|Vĩnh Long|29029|Tân Hào
+86|Vĩnh Long|29044|Hưng Nhượng
+86|Vĩnh Long|29050|Bình Đại
+86|Vĩnh Long|29062|Phú Thuận
+86|Vĩnh Long|29077|Lộc Thuận
+86|Vĩnh Long|29083|Châu Hưng
+86|Vĩnh Long|29089|Thạnh Trị
+86|Vĩnh Long|29104|Thạnh Phước
+86|Vĩnh Long|29107|Thới Thuận
+86|Vĩnh Long|29110|Ba Tri
+86|Vĩnh Long|29122|Mỹ Chánh Hòa
+86|Vĩnh Long|29125|Bảo Thạnh
+86|Vĩnh Long|29137|Tân Xuân
+86|Vĩnh Long|29143|An Ngãi Trung
+86|Vĩnh Long|29158|An Hiệp
+86|Vĩnh Long|29167|Tân Thủy
+86|Vĩnh Long|29182|Thạnh Phú
+86|Vĩnh Long|29191|Quới Điền
+86|Vĩnh Long|29194|Đại Điền
+86|Vĩnh Long|29221|Thạnh Hải
+86|Vĩnh Long|29224|An Qui
+86|Vĩnh Long|29227|Thạnh Phong
+86|Vĩnh Long|29266|Càng Long
+86|Vĩnh Long|29275|An Trường
+86|Vĩnh Long|29278|Tân An
+86|Vĩnh Long|29287|Bình Phú
+86|Vĩnh Long|29302|Nhị Long
+86|Vĩnh Long|29308|Cầu Kè
+86|Vĩnh Long|29317|An Phú Tân
+86|Vĩnh Long|29329|Phong Thạnh
+86|Vĩnh Long|29335|Tam Ngãi
+86|Vĩnh Long|29341|Tiểu Cần
+86|Vĩnh Long|29362|Hùng Hòa
+86|Vĩnh Long|29365|Tập Ngãi
+86|Vĩnh Long|29371|Tân Hòa
+86|Vĩnh Long|29374|Châu Thành
+86|Vĩnh Long|29386|Song Lộc
+86|Vĩnh Long|29407|Hưng Mỹ
+86|Vĩnh Long|29410|Hòa Minh
+86|Vĩnh Long|29413|Long Hòa
+86|Vĩnh Long|29416|Cầu Ngang
+86|Vĩnh Long|29419|Mỹ Long
+86|Vĩnh Long|29431|Vinh Kim
+86|Vĩnh Long|29446|Nhị Trường
+86|Vĩnh Long|29455|Hiệp Mỹ
+86|Vĩnh Long|29461|Trà Cú
+86|Vĩnh Long|29467|Tập Sơn
+86|Vĩnh Long|29476|Lưu Nghiệp Anh
+86|Vĩnh Long|29489|Hàm Giang
+86|Vĩnh Long|29491|Đại An
+86|Vĩnh Long|29497|Đôn Châu
+86|Vĩnh Long|29506|Long Hiệp
+86|Vĩnh Long|29513|Long Thành
+86|Vĩnh Long|29518|Long Hữu
+86|Vĩnh Long|29530|Ngũ Lạc
+86|Vĩnh Long|29533|Long Vĩnh
+86|Vĩnh Long|29536|Đông Hải
+86|Vĩnh Long|29584|An Bình
+86|Vĩnh Long|29602|Long Hồ
+86|Vĩnh Long|29611|Phú Quới
+86|Vĩnh Long|29623|Nhơn Phú
+86|Vĩnh Long|29638|Bình Phước
+86|Vĩnh Long|29641|Cái Nhum
+86|Vĩnh Long|29653|Tân Long Hội
+86|Vĩnh Long|29659|Trung Thành
+86|Vĩnh Long|29668|Quới An
+86|Vĩnh Long|29677|Quới Thiện
+86|Vĩnh Long|29683|Trung Hiệp
+86|Vĩnh Long|29698|Trung Ngãi
+86|Vĩnh Long|29701|Hiếu Phụng
+86|Vĩnh Long|29713|Hiếu Thành
+86|Vĩnh Long|29719|Tam Bình
+86|Vĩnh Long|29728|Cái Ngang
+86|Vĩnh Long|29734|Hòa Hiệp
+86|Vĩnh Long|29740|Song Phú
+86|Vĩnh Long|29767|Ngãi Tứ
+86|Vĩnh Long|29785|Tân Lược
+86|Vĩnh Long|29788|Mỹ Thuận
+86|Vĩnh Long|29800|Tân Quới
+86|Vĩnh Long|29821|Trà Ôn
+86|Vĩnh Long|29830|Hòa Bình
+86|Vĩnh Long|29836|Trà Côn
+86|Vĩnh Long|29845|Vĩnh Xuân
+86|Vĩnh Long|29857|Lục Sĩ Thành
+91|An Giang|30292|Bình Đức
+91|An Giang|30301|Mỹ Thới
+91|An Giang|30307|Long Xuyên
+91|An Giang|30316|Châu Đốc
+91|An Giang|30325|Vĩnh Tế
+91|An Giang|30376|Tân Châu
+91|An Giang|30377|Long Phú
+91|An Giang|30502|Thới Sơn
+91|An Giang|30505|Chi Lăng
+91|An Giang|30520|Tịnh Biên
+91|An Giang|30742|Rạch Giá
+91|An Giang|30760|Vĩnh Thông
+91|An Giang|30766|Tô Châu
+91|An Giang|30769|Hà Tiên
+91|An Giang|30313|Mỹ Hòa Hưng
+91|An Giang|30337|An Phú
+91|An Giang|30341|Khánh Bình
+91|An Giang|30346|Nhơn Hội
+91|An Giang|30352|Phú Hữu
+91|An Giang|30367|Vĩnh Hậu
+91|An Giang|30385|Vĩnh Xương
+91|An Giang|30388|Tân An
+91|An Giang|30403|Châu Phong
+91|An Giang|30406|Phú Tân
+91|An Giang|30409|Chợ Vàm
+91|An Giang|30421|Phú Lâm
+91|An Giang|30430|Hòa Lạc
+91|An Giang|30436|Phú An
+91|An Giang|30445|Bình Thạnh Đông
+91|An Giang|30463|Châu Phú
+91|An Giang|30469|Mỹ Đức
+91|An Giang|30478|Vĩnh Thạnh Trung
+91|An Giang|30481|Thạnh Mỹ Tây
+91|An Giang|30487|Bình Mỹ
+91|An Giang|30526|An Cư
+91|An Giang|30538|Núi Cấm
+91|An Giang|30544|Tri Tôn
+91|An Giang|30547|Ba Chúc
+91|An Giang|30568|Vĩnh Gia
+91|An Giang|30577|Ô Lâm
+91|An Giang|30580|Cô Tô
+91|An Giang|30589|An Châu
+91|An Giang|30595|Cần Đăng
+91|An Giang|30604|Vĩnh An
+91|An Giang|30607|Bình Hòa
+91|An Giang|30619|Vĩnh Hanh
+91|An Giang|30628|Chợ Mới
+91|An Giang|30631|Long Điền
+91|An Giang|30643|Cù Lao Giêng
+91|An Giang|30658|Nhơn Mỹ
+91|An Giang|30664|Long Kiến
+91|An Giang|30673|Hội An
+91|An Giang|30682|Thoại Sơn
+91|An Giang|30685|Phú Hòa
+91|An Giang|30688|Óc Eo
+91|An Giang|30691|Tây Phú
+91|An Giang|30697|Vĩnh Trạch
+91|An Giang|30709|Định Mỹ
+91|An Giang|30781|Tiên Hải
+91|An Giang|30787|Kiên Lương
+91|An Giang|30790|Hòa Điền
+91|An Giang|30793|Vĩnh Điều
+91|An Giang|30796|Giang Thành
+91|An Giang|30811|Sơn Hải
+91|An Giang|30814|Hòn Nghệ
+91|An Giang|30817|Hòn Đất
+91|An Giang|30823|Bình Sơn
+91|An Giang|30826|Bình Giang
+91|An Giang|30835|Sơn Kiên
+91|An Giang|30838|Mỹ Thuận
+91|An Giang|30850|Tân Hiệp
+91|An Giang|30856|Tân Hội
+91|An Giang|30874|Thạnh Đông
+91|An Giang|30880|Châu Thành
+91|An Giang|30886|Thạnh Lộc
+91|An Giang|30898|Bình An
+91|An Giang|30904|Giồng Riềng
+91|An Giang|30910|Thạnh Hưng
+91|An Giang|30928|Ngọc Chúc
+91|An Giang|30934|Hòa Hưng
+91|An Giang|30943|Long Thạnh
+91|An Giang|30949|Hòa Thuận
+91|An Giang|30952|Gò Quao
+91|An Giang|30958|Định Hòa
+91|An Giang|30970|Vĩnh Hòa Hưng
+91|An Giang|30982|Vĩnh Tuy
+91|An Giang|30985|An Biên
+91|An Giang|30988|Tây Yên
+91|An Giang|31006|Đông Thái
+91|An Giang|31012|Vĩnh Hòa
+91|An Giang|31018|An Minh
+91|An Giang|31024|Đông Hòa
+91|An Giang|31027|U Minh Thượng
+91|An Giang|31031|Tân Thạnh
+91|An Giang|31036|Đông Hưng
+91|An Giang|31042|Vân Khánh
+91|An Giang|31051|Vĩnh Phong
+91|An Giang|31064|Vĩnh Bình
+91|An Giang|31069|Vĩnh Thuận
+91|An Giang|31078|Phú Quốc
+91|An Giang|31105|Thổ Châu
+91|An Giang|31108|Kiên Hải
+92|Cần Thơ|31120|Cái Khế
+92|Cần Thơ|31135|Ninh Kiều
+92|Cần Thơ|31147|Tân An
+92|Cần Thơ|31150|An Bình
+92|Cần Thơ|31153|Ô Môn
+92|Cần Thơ|31157|Thới Long
+92|Cần Thơ|31162|Phước Thới
+92|Cần Thơ|31168|Bình Thủy
+92|Cần Thơ|31174|Thới An Đông
+92|Cần Thơ|31183|Long Tuyền
+92|Cần Thơ|31186|Cái Răng
+92|Cần Thơ|31201|Hưng Phú
+92|Cần Thơ|31207|Thốt Nốt
+92|Cần Thơ|31213|Tân Lộc
+92|Cần Thơ|31217|Trung Nhứt
+92|Cần Thơ|31228|Thuận Hưng
+92|Cần Thơ|31321|Vị Thanh
+92|Cần Thơ|31333|Vị Tân
+92|Cần Thơ|31340|Ngã Bảy
+92|Cần Thơ|31411|Đại Thành
+92|Cần Thơ|31471|Long Mỹ
+92|Cần Thơ|31473|Long Bình
+92|Cần Thơ|31480|Long Phú 1
+92|Cần Thơ|31507|Sóc Trăng
+92|Cần Thơ|31510|Phú Lợi
+92|Cần Thơ|31684|Mỹ Xuyên
+92|Cần Thơ|31732|Ngã Năm
+92|Cần Thơ|31753|Mỹ Quới
+92|Cần Thơ|31783|Vĩnh Châu
+92|Cần Thơ|31789|Khánh Hòa
+92|Cần Thơ|31804|Vĩnh Phước
+92|Cần Thơ|31231|Thạnh An
+92|Cần Thơ|31232|Vĩnh Thạnh
+92|Cần Thơ|31237|Vĩnh Trinh
+92|Cần Thơ|31246|Thạnh Quới
+92|Cần Thơ|31249|Thạnh Phú
+92|Cần Thơ|31255|Trung Hưng
+92|Cần Thơ|31258|Thới Lai
+92|Cần Thơ|31261|Cờ Đỏ
+92|Cần Thơ|31264|Thới Hưng
+92|Cần Thơ|31273|Đông Hiệp
+92|Cần Thơ|31282|Đông Thuận
+92|Cần Thơ|31288|Trường Thành
+92|Cần Thơ|31294|Trường Xuân
+92|Cần Thơ|31299|Phong Điền
+92|Cần Thơ|31309|Trường Long
+92|Cần Thơ|31315|Nhơn Ái
+92|Cần Thơ|31338|Hỏa Lựu
+92|Cần Thơ|31342|Tân Hòa
+92|Cần Thơ|31348|Trường Long Tây
+92|Cần Thơ|31360|Thạnh Xuân
+92|Cần Thơ|31366|Châu Thành
+92|Cần Thơ|31369|Đông Phước
+92|Cần Thơ|31378|Phú Hữu
+92|Cần Thơ|31393|Hòa An
+92|Cần Thơ|31396|Hiệp Hưng
+92|Cần Thơ|31399|Tân Bình
+92|Cần Thơ|31408|Thạnh Hòa
+92|Cần Thơ|31420|Phụng Hiệp
+92|Cần Thơ|31426|Phương Bình
+92|Cần Thơ|31432|Tân Phước Hưng
+92|Cần Thơ|31441|Vị Thủy
+92|Cần Thơ|31453|Vĩnh Thuận Đông
+92|Cần Thơ|31459|Vĩnh Tường
+92|Cần Thơ|31465|Vị Thanh 1
+92|Cần Thơ|31489|Vĩnh Viễn
+92|Cần Thơ|31492|Lương Tâm
+92|Cần Thơ|31495|Xà Phiên
+92|Cần Thơ|31528|Kế Sách
+92|Cần Thơ|31531|An Lạc Thôn
+92|Cần Thơ|31537|Phong Nẫm
+92|Cần Thơ|31540|Thới An Hội
+92|Cần Thơ|31552|Nhơn Mỹ
+92|Cần Thơ|31561|Đại Hải
+92|Cần Thơ|31567|Mỹ Tú
+92|Cần Thơ|31569|Phú Tâm
+92|Cần Thơ|31570|Hồ Đắc Kiện
+92|Cần Thơ|31579|Long Hưng
+92|Cần Thơ|31582|Thuận Hòa
+92|Cần Thơ|31591|Mỹ Hương
+92|Cần Thơ|31594|An Ninh
+92|Cần Thơ|31603|Mỹ Phước
+92|Cần Thơ|31615|An Thạnh
+92|Cần Thơ|31633|Cù Lao Dung
+92|Cần Thơ|31639|Long Phú
+92|Cần Thơ|31645|Đại Ngãi
+92|Cần Thơ|31654|Trường Khánh
+92|Cần Thơ|31666|Tân Thạnh
+92|Cần Thơ|31673|Trần Đề
+92|Cần Thơ|31675|Liêu Tú
+92|Cần Thơ|31679|Lịch Hội Thượng
+92|Cần Thơ|31687|Tài Văn
+92|Cần Thơ|31699|Thạnh Thới An
+92|Cần Thơ|31708|Nhu Gia
+92|Cần Thơ|31717|Hòa Tú
+92|Cần Thơ|31723|Ngọc Tố
+92|Cần Thơ|31726|Gia Hòa
+92|Cần Thơ|31741|Tân Long
+92|Cần Thơ|31756|Phú Lộc
+92|Cần Thơ|31759|Lâm Tân
+92|Cần Thơ|31777|Vĩnh Lợi
+92|Cần Thơ|31795|Vĩnh Hải
+92|Cần Thơ|31810|Lai Hòa
+96|Cà Mau|31825|Bạc Liêu
+96|Cà Mau|31834|Vĩnh Trạch
+96|Cà Mau|31840|Hiệp Thành
+96|Cà Mau|31942|Giá Rai
+96|Cà Mau|31951|Láng Tròn
+96|Cà Mau|32002|An Xuyên
+96|Cà Mau|32014|Lý Văn Lâm
+96|Cà Mau|32025|Tân Thành
+96|Cà Mau|32041|Hòa Thành
+96|Cà Mau|31843|Hồng Dân
+96|Cà Mau|31849|Ninh Quới
+96|Cà Mau|31858|Vĩnh Lộc
+96|Cà Mau|31864|Ninh Thạnh Lợi
+96|Cà Mau|31867|Phước Long
+96|Cà Mau|31876|Vĩnh Phước
+96|Cà Mau|31882|Vĩnh Thanh
+96|Cà Mau|31885|Phong Hiệp
+96|Cà Mau|31891|Hòa Bình
+96|Cà Mau|31894|Châu Thới
+96|Cà Mau|31900|Vĩnh Lợi
+96|Cà Mau|31906|Hưng Hội
+96|Cà Mau|31918|Vĩnh Mỹ
+96|Cà Mau|31927|Vĩnh Hậu
+96|Cà Mau|31957|Phong Thạnh
+96|Cà Mau|31972|Gành Hào
+96|Cà Mau|31975|Đông Hải
+96|Cà Mau|31985|Long Điền
+96|Cà Mau|31988|An Trạch
+96|Cà Mau|31993|Định Thành
+96|Cà Mau|32044|Nguyễn Phích
+96|Cà Mau|32047|U Minh
+96|Cà Mau|32059|Khánh An
+96|Cà Mau|32062|Khánh Lâm
+96|Cà Mau|32065|Thới Bình
+96|Cà Mau|32069|Biển Bạch
+96|Cà Mau|32071|Trí Phải
+96|Cà Mau|32083|Tân Lộc
+96|Cà Mau|32092|Hồ Thị Kỷ
+96|Cà Mau|32095|Trần Văn Thời
+96|Cà Mau|32098|Sông Đốc
+96|Cà Mau|32104|Đá Bạc
+96|Cà Mau|32110|Khánh Bình
+96|Cà Mau|32119|Khánh Hưng
+96|Cà Mau|32128|Cái Nước
+96|Cà Mau|32134|Lương Thế Trân
+96|Cà Mau|32137|Tân Hưng
+96|Cà Mau|32140|Hưng Mỹ
+96|Cà Mau|32152|Đầm Dơi
+96|Cà Mau|32155|Tạ An Khương
+96|Cà Mau|32161|Trần Phán
+96|Cà Mau|32167|Tân Thuận
+96|Cà Mau|32182|Quách Phẩm
+96|Cà Mau|32185|Thanh Tùng
+96|Cà Mau|32188|Tân Tiến
+96|Cà Mau|32191|Năm Căn
+96|Cà Mau|32201|Đất Mới
+96|Cà Mau|32206|Tam Giang
+96|Cà Mau|32212|Cái Đôi Vàm
+96|Cà Mau|32214|Phú Mỹ
+96|Cà Mau|32218|Phú Tân
+96|Cà Mau|32227|Nguyễn Việt Khái
+96|Cà Mau|32236|Tân Ân
+96|Cà Mau|32244|Phan Ngọc Hiển
+96|Cà Mau|32248|Đất Mũi

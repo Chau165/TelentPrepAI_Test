@@ -20,10 +20,11 @@ interface NavigationItem {
 const navSections: Array<{ title: string; items: NavigationItem[] }> = [
   {
     title: 'TỔNG QUAN',
-    items: [{ label: 'Tổng quan', to: '/academic', icon: LayoutDashboard, end: true }]
+    items: [{ label: 'Biên soạn học thuật', to: '/academic', icon: BookOpen, end: true },
+      { label: 'Tổng quan', to: '/academic/overview', icon: LayoutDashboard }]
   },
   {
-    title: 'CẤU HÌNH HỌC THUẬT',
+    title: 'QUẢN LÝ NÂNG CAO',
     items: [
       { label: 'Trường học', to: '/academic/schools', icon: Building2 },
       { label: 'Kỳ thi & cấu hình', to: '/academic/exams', icon: GraduationCap },

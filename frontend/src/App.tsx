@@ -7,6 +7,7 @@ import { ToastProvider } from './components/ui/Toast';
 import { Button, FormField, InlineAlert, TextInput } from './components/ui/primitives';
 import { toUserMessage } from './lib/format';
 import { WorkspaceShell } from './app/WorkspaceShell';
+import { BlueprintPage } from './features/blueprint/BlueprintPage';
 import { OverviewPage } from './features/overview/OverviewPage';
 import { SchoolsPage } from './features/schools/SchoolsPage';
 import { ExamsPage } from './features/exams/ExamsPage';
@@ -164,7 +165,8 @@ const RoutedApp: React.FC = () => (
     <Route path="/" element={<Navigate to="/academic" replace />} />
     <Route path="/academic" element={<RequireAuth />}>
       <Route element={<WorkspaceShellRoute />}>
-        <Route index element={<OverviewPage />} />
+        <Route index element={<BlueprintPage />} />
+        <Route path="overview" element={<OverviewPage />} />
         <Route path="schools" element={<SchoolsPage />} />
         <Route path="exams" element={<ExamsPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />

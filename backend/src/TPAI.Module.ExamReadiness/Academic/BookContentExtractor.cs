@@ -13,7 +13,7 @@ public sealed record ExtractedLesson(string PageId, string Title, string BodyTex
 /// </summary>
 public static class BookContentExtractor
 {
-    private static readonly string[] BodyKeys = ["text", "content", "body", "markdown", "latex", "html", "value", "intro", "caption"];
+    private static readonly string[] BodyKeys = ["text", "content", "body", "markdown", "latex", "html", "value", "intro", "caption", "key_takeaway", "question", "explanation", "front", "back", "bridge_text"];
     private static readonly string[] TitleKeys = ["title", "name", "heading"];
     private static readonly string[] CitationKeys = ["citation", "citations", "source", "sources", "reference", "references", "source_refs", "sourceRefs", "anchors", "source_anchors"];
     private static readonly string[] IdKeys = ["page_id", "pageId", "id"];

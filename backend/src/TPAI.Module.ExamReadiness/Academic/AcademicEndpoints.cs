@@ -19,6 +19,7 @@ public static class AcademicEndpoints
     {
         var group = endpoints.MapGroup("/api/academic").WithTags("Academic Manager (Main Flow 1)");
 
+        BlueprintFlow.Map(group);
         group.MapPost("/auth/login", async (LoginRequest body, AcademicAuthService auth, SignedTokenService tokens, AcademicAuthOptions options, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Password))
@@ -87,6 +88,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             if (!await db.Schools.AnyAsync(s => s.Id == id, ct)) return NotFound("Trường");
             if (!await db.ExamTracks.AnyAsync(t => t.Id == body.ExamTrackId, ct)) return Validation("examTrackId không tồn tại.");
+            if (await BlueprintFlow.Managed(db, body.ExamTrackId, ct)) return Conflict("Cấu hình thuộc quy trình biên soạn.");
             if (await db.SchoolExamOfferings.AnyAsync(o => o.SchoolId == id && o.ExamTrackId == body.ExamTrackId, ct)) return Conflict("Trường đã có offering cho track này (UQ_school_exam_offerings_school_track).");
             var offering = new SchoolExamOffering { Id = Guid.NewGuid(), SchoolId = id, ExamTrackId = body.ExamTrackId, IsActive = body.IsActive ?? true, CreatedAt = DateTime.UtcNow };
             db.SchoolExamOfferings.Add(offering);
@@ -125,6 +127,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var ruleSet = await db.AdmissionRuleSets.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (ruleSet is null) return NotFound("RuleSet");
+            if (ruleSet.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (ruleSet.Status != "DRAFT") return Conflict("Chỉ sửa RuleSet ở trạng thái DRAFT; bản đã xuất bản là bất biến (hãy tạo version mới).");
             var validation = ValidateRuleSet(body); if (validation is not null) return validation;
             ruleSet.Name = body.Name.Trim(); ruleSet.AcademicYear = body.AcademicYear; ruleSet.ScopeType = body.ScopeType;
@@ -141,6 +144,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var ruleSet = await db.AdmissionRuleSets.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (ruleSet is null) return NotFound("RuleSet");
+            if (ruleSet.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (ruleSet.Status != "DRAFT") return Conflict($"Không thể xuất bản RuleSet đang ở trạng thái {ruleSet.Status}.");
             ruleSet.Status = "PUBLISHED"; ruleSet.PublishedAt = DateTime.UtcNow; ruleSet.PublishedBy = principal!.UserId;
             await SaveOrConflictAsync(db, ct);
@@ -161,6 +165,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             if (!ValidCode(body.Code) || !NonEmpty(body.Name, 400)) return Validation("Mã và tên track là bắt buộc.");
             if (!await db.AdmissionRuleSets.AnyAsync(r => r.Id == body.RuleSetId, ct)) return Validation("ruleSetId không tồn tại.");
+            if (await BlueprintFlow.Managed(db, body.RuleSetId, ct)) return Conflict("Cấu hình thuộc quy trình biên soạn.");
             if (body.CurriculumVersionId is not null && !await db.CurriculumVersions.AnyAsync(c => c.Id == body.CurriculumVersionId, ct)) return Validation("curriculumVersionId không tồn tại.");
             if (await db.ExamTracks.AnyAsync(t => t.RuleSetId == body.RuleSetId && t.Code == body.Code.Trim(), ct)) return Conflict("Mã track đã tồn tại trong RuleSet này (UQ_exam_track_ruleset_code).");
             var track = new ExamTrack { Id = Guid.NewGuid(), RuleSetId = body.RuleSetId, Code = body.Code.Trim(), Name = body.Name.Trim(), TargetSchoolGroup = body.TargetSchoolGroup, CurriculumVersionId = body.CurriculumVersionId, IsActive = body.IsActive ?? true, CreatedAt = DateTime.UtcNow };
@@ -182,6 +187,7 @@ public static class AcademicEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             if (!await db.ExamTracks.AnyAsync(t => t.Id == id, ct)) return NotFound("Exam track");
+            if (await BlueprintFlow.Managed(db, id, ct)) return Conflict("Cấu hình thuộc quy trình biên soạn.");
             if (!ValidCode(body.Code) || !NonEmpty(body.Name, 400) || body.Weight <= 0 || body.MaxScore <= 0) return Validation("Mã/tên component bắt buộc; weight và maxScore phải > 0.");
             if (!await learning.Subjects.AnyAsync(s => s.Id == body.SubjectId, ct)) return Validation("subjectId không tồn tại.");
             if (body.ExamFormatJson is not null && !IsValidJson(body.ExamFormatJson)) return Validation("examFormatJson phải là JSON hợp lệ.");
@@ -215,6 +221,7 @@ public static class AcademicEndpoints
             var component = await db.ExamComponents.FirstOrDefaultAsync(c => c.Id == componentId && c.ExamTrackId == trackId, ct);
             if (component is null) return NotFound("Exam component");
             if (!await learning.Skills.AnyAsync(s => s.Id == body.SkillId, ct)) return Validation("skillId không tồn tại.");
+            if (await BlueprintFlow.Managed(db, trackId, ct)) return Conflict("Cấu hình thuộc quy trình biên soạn.");
             if (body.PriorityWeight <= 0) return Validation("priorityWeight phải > 0 (CK_component_skill_weight).");
             if (await db.ExamComponentSkills.AnyAsync(x => x.ExamComponentId == componentId && x.SkillId == body.SkillId, ct)) return Conflict("Skill đã được gán cho component này (UQ_component_skill).");
             var link = new ExamComponentSkill { Id = Guid.NewGuid(), ExamComponentId = componentId, SkillId = body.SkillId, PriorityWeight = body.PriorityWeight, IsRequired = body.IsRequired ?? false };

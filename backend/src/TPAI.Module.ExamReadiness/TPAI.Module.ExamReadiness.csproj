@@ -12,4 +12,7 @@
     <ProjectReference Include="..\TPAI.Module.Learning\TPAI.Module.Learning.csproj" />
     <ProjectReference Include="..\TPAI.Module.PlatformWorkspaces\TPAI.Module.PlatformWorkspaces.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Academic/DirectoryData/*.txt;Academic/DirectoryData/*.json" />
+  </ItemGroup>
 </Project>

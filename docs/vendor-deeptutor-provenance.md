@@ -12,9 +12,12 @@
 - Public release allowlist carries source-checkout runtime, CLI/WebSocket/SDK,
   full web source, tests, module manifests, dependency manifests and upstream
   docs/licenses/notices needed to build, test and verify the pinned snapshot.
-  Runtime data, generated web bundles, dependencies, upstream GitHub workflows,
-  maintainer automation and agent instructions are excluded. Test fixtures were
-  reviewed for placeholder-only credentials and binary fixtures were excluded.
+  Runtime data, generated web bundles, dependencies, upstream `.github` workflows
+  and maintainer files, and agent instructions are excluded. Build/test scripts and
+  small documented public parser fixtures remain. The generated PDF contains only
+  synthetic DeepTutor test material, and the legacy MinerU fixture records its
+  official public-schema provenance. User documents, model files and runtime data
+  are excluded.
 - Application source remains unchanged. Release dependency lockfiles are
   refreshed to patched versions within declared ranges. DeepTutor web pins
   `unzipper` 0.12.5 via npm override: ExcelJS 4.4.0 otherwise resolves the

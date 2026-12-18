@@ -236,7 +236,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(generation ? options.GenerationTimeoutSeconds : options.TimeoutSeconds));
-        var request = new HttpRequestMessage(method, Base + path) { Content = makeContent() };
+        using var request = new HttpRequestMessage(method, Base + path) { Content = makeContent() };
         var cookie = SharedCookie;
         if (!string.IsNullOrEmpty(cookie)) request.Headers.TryAddWithoutValidation("Cookie", cookie);
         return await http.SendAsync(request, timeout.Token);

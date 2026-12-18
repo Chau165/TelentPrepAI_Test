@@ -11,6 +11,7 @@ namespace TPAI.Module.ExamReadiness.Academic;
 public sealed class StagedSourceManifest
 {
     public Guid Id { get; set; }
+    public Guid? FlowId { get; set; }
     public string OriginalFileName { get; set; } = "";
     public string StoredFileName { get; set; } = "";
     public string Sha256 { get; set; } = "";

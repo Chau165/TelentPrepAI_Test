@@ -22,7 +22,7 @@ public static class DatabaseMigrator
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandTimeout = 5;
-            command.CommandText = "SELECT DB_NAME(), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name NOT IN (N'sysdiagrams',N'SchemaVersions',N'TPAI_SqlServerSchemaVersions',N'schools',N'school_exam_offerings')), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name IN (N'schools',N'school_exam_offerings')), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name=N'TPAI_SqlServerSchemaVersions');";
+            command.CommandText = "SELECT DB_NAME(), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name NOT IN (N'academic_flows',N'school_directory_profiles',N'sysdiagrams',N'SchemaVersions',N'TPAI_SqlServerSchemaVersions',N'schools',N'school_exam_offerings')), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name IN (N'schools',N'school_exam_offerings')), (SELECT COUNT(*) FROM sys.tables WHERE schema_id=SCHEMA_ID(N'dbo') AND name=N'TPAI_SqlServerSchemaVersions');";
             using var reader = command.ExecuteReader();
             if (!reader.Read() || !string.Equals(reader.GetString(0), builder.InitialCatalog, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Connected database does not match the configured disposable test target.");
