@@ -11,6 +11,12 @@ public sealed class AdmissionRuleSet
     public string? ProvinceCode { get; set; }
     public string? TargetSchoolName { get; set; }
     public string? SourceReference { get; set; }
+    public string BlueprintSourceType { get; set; } = "UNSPECIFIED";
+    public string? BlueprintSourceEvidence { get; set; }
+    public string BlueprintSourceDecision { get; set; } = "UNVERIFIED";
+    public Guid? BlueprintSourceReviewedBy { get; set; }
+    public DateTime? BlueprintSourceReviewedAt { get; set; }
+    public string? BlueprintSourceReviewNote { get; set; }
     public string? ReadinessLevelsJson { get; set; }
     public string Status { get; set; } = null!;
     public DateOnly? EffectiveFrom { get; set; }

@@ -1,0 +1,181 @@
+using TPAI.Module.ExamReadiness.Academic;
+using Xunit;
+
+namespace TPAI.Tests;
+
+public sealed class BlueprintPublicationPolicyTests
+{
+    private static readonly Guid Manager = Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122");
+    private static readonly DateTime ReviewedAt = new(2026, 12, 18, 8, 0, 0, DateTimeKind.Utc);
+
+    private static BlueprintRuleSourceEvidence RuleSource() => new(
+        "OFFICIAL_DOCUMENT", "SCHOOL", 2027, "Trường A", "01", "Quyết định 123/QĐ-SGDĐT",
+        "https://example.gov.vn/quyet-dinh-123", "VERIFIED", Manager, ReviewedAt, "Đã đối chiếu văn bản của Sở.");
+
+    private static BlueprintLesson Lesson() => new(
+        Guid.NewGuid(), "Đại số", "Phương trình", "Giải phương trình", "Giải phương trình bậc nhất", [],
+        "Chương 1", "Bài 1", new string('a', 200), false, Guid.NewGuid(), "toan.pdf", new string('a', 64),
+        "book-1", "page-1", "trang 12 • trang 13");
+
+    [Fact]
+    public void Legacy_citations_start_unverified_until_a_manager_reviews_them()
+    {
+        var citations = BlueprintBook.CitationsForReview(Lesson());
+
+        Assert.Equal(["trang 12", "trang 13"], citations.Select(x => x.Text));
+        Assert.All(citations, citation => Assert.Equal("UNVERIFIED", citation.Status));
+        Assert.All(citations, citation => Assert.Null(citation.ReviewedBy));
+    }
+
+    [Fact]
+    public void Editing_lesson_content_clears_previous_citation_decisions()
+    {
+        var reviewed = Lesson() with
+        {
+            CitationReviews =
+            [new BlueprintCitationEvidence("trang 12", "VERIFIED", "https://example.edu.vn/book", Manager, ReviewedAt, "Đã đối chiếu.")]
+        };
+
+        var edited = BlueprintBook.Merge([reviewed], [reviewed with { Body = new string('b', 200) }]);
+
+        Assert.Equal("UNVERIFIED", Assert.Single(edited[0].CitationReviews!).Status);
+        Assert.Null(edited[0].CitationReviews![0].ReviewedBy);
+        Assert.Null(edited[0].CitationReviews![0].Evidence);
+    }
+
+    [Fact]
+    public void Rule_source_must_match_scope_school_province_and_year_and_have_evidence()
+    {
+        var source = RuleSource();
+        BlueprintPublicationPolicy.ValidateRuleSource(source, "Trường A", "01", 2027);
+
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { SourceType = "WIKIDATA" }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { ScopeType = "NATIONAL" }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { TargetSchoolName = "Trường B" }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { ProvinceCode = "79" }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { AcademicYear = 2026 }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { Evidence = " " }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.ValidateRuleSource(source with { ReviewedBy = null }, "Trường A", "01", 2027));
+    }
+
+    [Fact]
+    public void Unresolved_rule_source_requires_a_manager_decision_and_documented_reason()
+    {
+        var unresolved = RuleSource() with
+        {
+            SourceType = "UNSPECIFIED",
+            Evidence = null,
+            Decision = "ACCEPTED_UNRESOLVED",
+            Note = "Đã ghi nhận đây là nguồn chưa được xác minh độc lập."
+        };
+        BlueprintPublicationPolicy.ValidateRuleSource(unresolved, "Trường A", "01", 2027);
+
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateRuleSource(
+            unresolved with { Note = " " }, "Trường A", "01", 2027));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateRuleSource(
+            unresolved with { ReviewedAt = null }, "Trường A", "01", 2027));
+    }
+
+    [Fact]
+    public void Citation_requires_an_explicit_audited_decision_and_verified_evidence()
+    {
+        var citation = new BlueprintCitationEvidence(
+            "Tài liệu gốc, trang 12", "VERIFIED", "https://example.edu.vn/book#page=12", Manager, ReviewedAt,
+            "Đã đối chiếu nội dung với trang 12.");
+        BlueprintPublicationPolicy.ValidateCitation(citation);
+
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
+            citation with { Status = "UNVERIFIED" }));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
+            citation with { Evidence = null }));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
+            citation with { ReviewedBy = null }));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
+            citation with { Note = " " }));
+
+        BlueprintPublicationPolicy.ValidateCitation(citation with
+        {
+            Status = "ACCEPTED_UNRESOLVED",
+            Evidence = null,
+            Note = "Không truy xuất được bản in, người duyệt chấp nhận có ghi nhận."
+        });
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
+            citation with { Status = "ACCEPTED_UNRESOLVED", Evidence = null, Note = null }));
+    }
+
+    [Fact]
+    public void Publication_rejects_partial_subject_approval_and_any_unreviewed_citation()
+    {
+        BlueprintCitationEvidence[] citations =
+        [
+            new("Trang 12", "VERIFIED", "https://example.edu.vn/book#page=12", Manager, ReviewedAt, "Đã đối chiếu."),
+            new("Trang 20", "ACCEPTED_UNRESOLVED", null, Manager, ReviewedAt, "Đã ghi nhận thiếu bản in.")
+        ];
+
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidatePublication(
+            RuleSource(), "Trường A", "01", 2027, citations, flowCount: 3, approvedFlowCount: 2));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidatePublication(
+            RuleSource(), "Trường A", "01", 2027,
+            [.. citations, new BlueprintCitationEvidence("Trang chưa rà", "UNVERIFIED", null, null, null, null)],
+            flowCount: 3, approvedFlowCount: 3));
+
+        BlueprintPublicationPolicy.ValidatePublication(
+            RuleSource(), "Trường A", "01", 2027, citations, flowCount: 3, approvedFlowCount: 3);
+    }
+
+    [Fact]
+    public void Targeted_edit_matches_the_requested_lesson_and_fails_when_missing_or_ambiguous()
+    {
+        var target = Lesson() with { Title = "Bài cần sửa", Chapter = "Chương Hai" };
+        var unrelated = target with { Id = Guid.NewGuid(), Title = "Bài khác", Chapter = "Chương Một" };
+        var replacement = target with { Id = Guid.NewGuid() };
+
+        Assert.Equal(replacement.Id, BlueprintBook.SelectTargetProposal(target, [unrelated, replacement]).Id);
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.SelectTargetProposal(target, [unrelated]));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.SelectTargetProposal(target, [replacement, replacement with { Id = Guid.NewGuid() }]));
+    }
+
+    [Fact]
+    public void Lesson_taxonomy_keeps_multiple_skills_and_reuses_duplicate_skills_across_lessons()
+    {
+        var first = Lesson() with
+        {
+            SkillProposals = [new("Giải phương trình", ["Tìm nghiệm"]), new("Kiểm tra nghiệm", ["Thế nghiệm vào phương trình"])]
+        };
+        var second = first with { Id = Guid.NewGuid(), Title = "Bài tiếp theo", SkillProposals = [new("Giải phương trình", ["Tìm nghiệm nâng cao"])] };
+
+        BlueprintBook.Validate([first, second]);
+        Assert.Equal(2, BlueprintBook.SkillsForLesson(first).Length);
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.Validate([first with
+        {
+            SkillProposals = [new("Trùng", ["Mục tiêu"]), new(" trùng ", ["Mục tiêu khác"])]
+        }]));
+    }
+
+    [Fact]
+    public void Taxonomy_metadata_must_be_explicit_and_page_identity_must_match_the_requested_source()
+    {
+        using var valid = System.Text.Json.JsonDocument.Parse("""
+        {"id":"page-1","book_id":"book-1","chapter_id":"chapter-1","taxonomy":{"domain":"Hình học","topic":"Tam giác","skills":[{"name":"Tính góc","objectives":["Tính tổng ba góc"]}]},"learning_objectives":["Giải bài tập"]}
+        """);
+        using var missing = System.Text.Json.JsonDocument.Parse("""{"title":"Bài học"}""");
+        using var chapter = System.Text.Json.JsonDocument.Parse("{}");
+
+        var proposal = BlueprintBook.ParseTaxonomy(valid.RootElement, chapter.RootElement);
+        Assert.Equal("Hình học", proposal.Domain);
+        Assert.Equal("Tam giác", proposal.Topic);
+        Assert.Equal("Tính góc", proposal.Skills.Single().Name);
+        BlueprintBook.ValidatePageIdentity(valid.RootElement, "page-1", "book-1", "chapter-1");
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ParseTaxonomy(missing.RootElement, chapter.RootElement));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ValidatePageIdentity(valid.RootElement, "different-page", "book-1", "chapter-1"));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ValidatePageIdentity(valid.RootElement, "page-1", "different-book", "chapter-1"));
+        Assert.Throws<AcademicValidationException>(() => BlueprintBook.ValidatePageIdentity(valid.RootElement, "page-1", "book-1", "different-chapter"));
+    }
+}

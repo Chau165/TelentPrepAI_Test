@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Data.SqlClient;
+using System.Globalization;
 using TPAI.Module.PlatformWorkspaces.Features;
 using TPAI.SharedKernel.Security;
 
@@ -17,8 +18,14 @@ namespace TPAI.Module.ExamReadiness.Academic;
 public static class BlueprintFlow
 {
     public record Setup(string? SchoolId, string Name, string Address, string Province, string Ward, string Level,
-        string Exam, short Year, string Reference, string Subject, byte Grade);
+        string Exam, short Year, string Reference, string Subject, byte Grade)
+    {
+        public bool ConfirmSchoolData { get; init; }
+    }
     public record Decision(int Revision, decimal MaxScore);
+    public record RuleSourceReviewRequest(int Revision, string SourceType, string? Evidence, string Decision, string? Note);
+    public record CitationReviewDecision(Guid LessonId, string Text, string Decision, string? Evidence, string? Note);
+    public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations);
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
     {
@@ -82,9 +89,20 @@ public static class BlueprintFlow
             var track = await db.ExamTracks.SingleAsync(t => t.Id == flow.TrackId, ct);
             var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
             var school = await db.Schools.SingleAsync(s => s.Id == flow.SchoolId, ct);
-            return Results.Ok(new { flow.Id, flow.Subject, flow.Grade, flow.Revision, flow.ApprovedAt, flow.PublishedAt, school = school.Name, exam = track.Name, rule.SourceReference, rule.AcademicYear, history = JsonSerializer.Deserialize<BlueprintRevision[]>(flow.History) });
+            return Results.Ok(new
+            {
+                flow.Id, flow.Subject, flow.Grade, trackId = track.Id, ruleSetId = rule.Id,
+                academicYear = flow.AcademicYear, flow.Revision, flow.ApprovedAt, flow.PublishedAt,
+                school = school.Name, schoolProvince = school.ProvinceCode, exam = track.Name,
+                rule.SourceReference, ruleAcademicYear = rule.AcademicYear, rule.ScopeType, rule.ProvinceCode, rule.TargetSchoolName,
+                rule.BlueprintSourceType, rule.BlueprintSourceEvidence, rule.BlueprintSourceDecision,
+                rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt, rule.BlueprintSourceReviewNote,
+                history = JsonSerializer.Deserialize<BlueprintRevision[]>(flow.History)
+            });
         });
         routes.MapPost("/{id:guid}/revisions", Revise);
+        routes.MapPost("/{id:guid}/rule-source/review", ReviewRuleSource);
+        routes.MapPost("/{id:guid}/citations/review", ReviewCitations);
         routes.MapPost("/{id:guid}/approve", async (Guid id, Decision body, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct) =>
             await Decide(id, body, false, h, db, staging, auth, ct));
         routes.MapPost("/{id:guid}/publish", async (Guid id, Decision body, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct) =>
@@ -119,6 +137,79 @@ public static class BlueprintFlow
         return count == 1 ? Results.Ok(new { id }) : Conflict("Phiên bản đã thay đổi, hãy tải lại.");
     }
 
+    private static async Task<IResult> ReviewRuleSource(Guid id, RuleSourceReviewRequest body, HttpContext h,
+        ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
+    {
+        var actor = Actor(h);
+        var flow = await Load(db, actor, id, ct);
+        if (flow == null) return NotFound("Hồ sơ");
+        if (flow.PublishedAt != null) return Conflict("Hồ sơ đã xuất bản và không thể thay đổi rà soát nguồn.");
+        if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+
+        var track = await db.ExamTracks.SingleAsync(x => x.Id == flow.TrackId, ct);
+        var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
+        var school = await db.Schools.SingleAsync(x => x.Id == flow.SchoolId, ct);
+        var now = DateTime.UtcNow;
+        var evidence = new BlueprintRuleSourceEvidence(body.SourceType, rule.ScopeType, rule.AcademicYear,
+            rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, body.Evidence, body.Decision,
+            actor, now, body.Note);
+        BlueprintPublicationPolicy.ValidateRuleSource(evidence, school.Name, school.ProvinceCode, flow.AcademicYear);
+
+        rule.BlueprintSourceType = body.SourceType;
+        rule.BlueprintSourceEvidence = body.Evidence?.Trim();
+        rule.BlueprintSourceDecision = body.Decision;
+        rule.BlueprintSourceReviewedBy = actor;
+        rule.BlueprintSourceReviewedAt = now;
+        rule.BlueprintSourceReviewNote = body.Note!.Trim();
+        await db.SaveChangesAsync(ct);
+        await AuditQuietlyAsync(auth, actor, "BLUEPRINT_RULE_SOURCE_REVIEWED", "admission_rule_sets", rule.Id,
+            new { body.SourceType, body.Decision, body.Evidence, body.Note, body.Revision }, ct);
+        return Results.Ok(new { id, rule.BlueprintSourceType, rule.BlueprintSourceEvidence, rule.BlueprintSourceDecision,
+            rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt, rule.BlueprintSourceReviewNote });
+    }
+
+    private static async Task<IResult> ReviewCitations(Guid id, CitationReviewRequest body, HttpContext h,
+        ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
+    {
+        var actor = Actor(h);
+        var flow = await Load(db, actor, id, ct);
+        if (flow == null) return NotFound("Hồ sơ");
+        if (flow.PublishedAt != null) return Conflict("Hồ sơ đã xuất bản và không thể thay đổi rà soát trích dẫn.");
+        if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+
+        var history = JsonSerializer.Deserialize<List<BlueprintRevision>>(flow.History)!;
+        if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500)
+            return Validation("Danh sách trích dẫn không hợp lệ.");
+        var index = flow.Revision - 1;
+        var rows = history[index].Lessons;
+        var required = rows.SelectMany(row => BlueprintBook.CitationsForReview(row).Select(c => (row.Id, c.Text))).ToArray();
+        var decisions = body.Citations.Select(c => (c.LessonId, c.Text)).ToArray();
+        if (decisions.Distinct().Count() != decisions.Length || decisions.Length != required.Length ||
+            required.Except(decisions).Any() || decisions.Except(required).Any())
+            return Validation("Rà soát phải bao gồm chính xác từng trích dẫn đang hiển thị.");
+
+        var byCitation = body.Citations.ToDictionary(c => (c.LessonId, c.Text));
+        var now = DateTime.UtcNow;
+        var reviewed = rows.Select(row => row with
+        {
+            CitationReviews = BlueprintBook.CitationsForReview(row).Select(citation =>
+            {
+                var decision = byCitation[(row.Id, citation.Text)];
+                var result = new BlueprintCitationEvidence(citation.Text, decision.Decision, decision.Evidence,
+                    actor, now, decision.Note);
+                BlueprintPublicationPolicy.ValidateCitation(result);
+                return result;
+            }).ToArray()
+        }).ToArray();
+        history[index] = history[index] with { Lessons = reviewed };
+        var json = JsonSerializer.Serialize(history);
+        var count = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET History={json} WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND PublishedAt IS NULL", ct);
+        if (count != 1) return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản. Hãy tải lại.");
+        await AuditQuietlyAsync(auth, actor, "BLUEPRINT_CITATIONS_REVIEWED", "academic_flows", id,
+            new { body.Revision, CitationCount = decisions.Length }, ct);
+        return Results.Ok(new { id, revision = body.Revision, citationsReviewed = decisions.Length });
+    }
+
     private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
     {
         if (!NonEmpty(body.Exam, 200) || !NonEmpty(body.Subject, 150) || !NonEmpty(body.Reference, 1000) || body.Grade is < 1 or > 12 || body.Year is < 2020 or > 2100)
@@ -134,6 +225,7 @@ public static class BlueprintFlow
         }
         else
         {
+            if (!body.ConfirmSchoolData) return Validation("Quản lý học thuật cần xác nhận độc lập tên trường và mã địa giới trước khi lưu.");
             var source = SchoolDirectory.Schools.SingleOrDefault(s => s.Id == body.SchoolId);
             if ((source != null && (body.Level != source.Level || source.Name != body.Name)) || (!string.IsNullOrEmpty(body.SchoolId) && source == null) || !NonEmpty(body.Name, 250) || !NonEmpty(body.Address, 500)
                 || body.Level is not ("THPT" or "THCS" or "TH" or "OTHER") ||
@@ -144,19 +236,63 @@ public static class BlueprintFlow
             school = new School { Id = Guid.NewGuid(), Code = $"SCH-{Guid.NewGuid():N}", Name = body.Name.Trim(), ProvinceCode = body.Province, Address = body.Address.Trim(), SchoolType = "UNKNOWN", IsActive = true, CreatedAt = now, UpdatedAt = now };
             db.Schools.Add(school);
             await db.SaveChangesAsync(ct);
-            await db.Database.ExecuteSqlAsync($"INSERT dbo.school_directory_profiles(SchoolId,SourceId,WardCode,LevelCode) VALUES({school.Id},{source?.Id},{body.Ward},{body.Level})", ct);
+            var sourceUpdatedAt = DateOnly.TryParse(source?.Updated, CultureInfo.InvariantCulture, out var parsedUpdated) ? parsedUpdated : (DateOnly?)null;
+            var sourceId = source?.ProviderId ?? source?.Id;
+            var provider = source?.Provider ?? (source?.Id.StartsWith("Q", StringComparison.OrdinalIgnoreCase) == true ? "wikidata" : null);
+            var verificationNote = "Quản lý học thuật đã đối chiếu tên trường và mã địa giới độc lập.";
+            await db.Database.ExecuteSqlAsync($"INSERT dbo.school_directory_profiles(SchoolId,SourceProvider,SourceId,SourceUrl,SourceUpdatedAt,SourceVersion,WardCode,LevelCode,Verification,VerifiedBy,VerifiedAt,VerificationNote) VALUES({school.Id},{provider},{sourceId},{source?.Url},{sourceUpdatedAt},{source?.Version},{body.Ward},{body.Level},'VERIFIED',{actor},{now},{verificationNote})", ct);
         }
+
+        var subject = body.Subject.Trim();
+        var exam = body.Exam.Trim();
+        var reference = body.Reference.Trim();
+        var existing = await (from offering in db.SchoolExamOfferings
+                              join candidateTrack in db.ExamTracks on offering.ExamTrackId equals candidateTrack.Id
+                              join candidateRule in db.AdmissionRuleSets on candidateTrack.RuleSetId equals candidateRule.Id
+                              where offering.SchoolId == school.Id && offering.IsActive && candidateTrack.IsActive &&
+                                    candidateTrack.Name == exam && candidateRule.ScopeType == "SCHOOL" &&
+                                    candidateRule.TargetSchoolName == school.Name && candidateRule.ProvinceCode == school.ProvinceCode &&
+                                    candidateRule.AcademicYear == body.Year
+                              select new { Track = candidateTrack, Rule = candidateRule }).ToListAsync(ct);
+        if (existing.Count > 1) return Conflict("Có nhiều cấu hình cùng trường, kỳ thi và năm. Cần xử lý trùng trước khi tạo môn.");
+        if (existing.Count == 1 && (existing[0].Rule.Status != "DRAFT" || existing[0].Rule.SourceReference != reference))
+            return Conflict("Kỳ thi này đã có quy chế khác hoặc đã xuất bản. Không thể gắn thêm môn vào cấu hình hiện tại.");
+
+        if (existing.Count == 1)
+        {
+            var duplicate = await db.Database.SqlQuery<ExistingFlow>($"SELECT Id,OwnerId FROM dbo.academic_flows WHERE SchoolId={school.Id} AND TrackId={existing[0].Track.Id} AND Subject={subject} AND Grade={body.Grade}")
+                .SingleOrDefaultAsync(ct);
+            if (duplicate != null)
+            {
+                if (duplicate.OwnerId != actor) return Conflict("Môn học này đã có hồ sơ trong kỳ thi.");
+                await tx.CommitAsync(ct);
+                return Results.Ok(new { id = duplicate.Id });
+            }
+        }
+
         var id = Guid.NewGuid();
-        var rule = new AdmissionRuleSet { Id = Guid.NewGuid(), Code = $"BP-{id:N}", Name = body.Exam.Trim(), VersionNo = 1, AcademicYear = body.Year, ScopeType = "SCHOOL", TargetSchoolName = school.Name, ProvinceCode = school.ProvinceCode, SourceReference = body.Reference.Trim(), Status = "DRAFT", CreatedAt = now };
-        db.AdmissionRuleSets.Add(rule);
-        var track = new ExamTrack { Id = Guid.NewGuid(), RuleSetId = rule.Id, Code = rule.Code, Name = rule.Name, IsActive = true, CreatedAt = now };
-        db.ExamTracks.Add(track);
-        await db.SaveChangesAsync(ct);
-        db.SchoolExamOfferings.Add(new SchoolExamOffering { Id = Guid.NewGuid(), SchoolId = school.Id, ExamTrackId = track.Id, IsActive = true, CreatedAt = now });
-        await db.SaveChangesAsync(ct);
-        await db.Database.ExecuteSqlAsync($"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade) VALUES({id},{actor},{school.Id},{track.Id},{body.Subject.Trim()},{body.Grade})", ct);
+        AdmissionRuleSet rule;
+        ExamTrack track;
+        if (existing.Count == 1)
+        {
+            rule = existing[0].Rule;
+            track = existing[0].Track;
+        }
+        else
+        {
+            rule = new AdmissionRuleSet { Id = Guid.NewGuid(), Code = $"BP-{id:N}", Name = exam, VersionNo = 1, AcademicYear = body.Year, ScopeType = "SCHOOL", TargetSchoolName = school.Name, ProvinceCode = school.ProvinceCode, SourceReference = reference, Status = "DRAFT", CreatedAt = now };
+            db.AdmissionRuleSets.Add(rule);
+            track = new ExamTrack { Id = Guid.NewGuid(), RuleSetId = rule.Id, Code = rule.Code, Name = rule.Name, IsActive = true, CreatedAt = now };
+            db.ExamTracks.Add(track);
+            await db.SaveChangesAsync(ct);
+            db.SchoolExamOfferings.Add(new SchoolExamOffering { Id = Guid.NewGuid(), SchoolId = school.Id, ExamTrackId = track.Id, IsActive = true, CreatedAt = now });
+            await db.SaveChangesAsync(ct);
+        }
+        await db.Database.ExecuteSqlAsync($"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade,AcademicYear) VALUES({id},{actor},{school.Id},{track.Id},{subject},{body.Grade},{body.Year})", ct);
         await tx.CommitAsync(ct);
         await AuditQuietlyAsync(auth, actor, "BLUEPRINT_CREATED", "academic_flows", id, new { schoolId = school.Id, trackId = track.Id }, ct);
         return Results.Ok(new { id });
     }
+
+    private sealed record ExistingFlow(Guid Id, Guid OwnerId);
 }

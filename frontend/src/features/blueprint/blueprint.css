@@ -14,6 +14,8 @@
 .bp fieldset:disabled { opacity:.7 }
 .bp label { display:block; font-size:14px; font-weight:600; margin:12px 0 }
 .bp :is(input:not([type=checkbox]),select,textarea) { display:block; background:white; font-weight:400; width:100%; min-width:0; padding:10px; margin-top:5px; border-radius:8px; border:1px solid #cad4e0; color:#192f4b }
+.bp input[type=checkbox] { width:18px; height:18px; margin:0 8px 0 0; vertical-align:middle; accent-color:#195dc4 }
+.bp .bp-taxonomy-skill { margin:12px 0; padding:12px; border:1px solid #d5deea; border-radius:8px; background:#fff }
 .bp-bar { display:flex; align-items:center; justify-content:space-between; margin:12px 0; gap:12px; flex-wrap:wrap }
 .bp-bar>select { max-width:min(340px,100%) }
 .bp-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px }

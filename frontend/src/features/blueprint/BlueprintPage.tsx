@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { academicApi, request } from '../../lib/academicApi';
 import { toUserMessage } from '../../lib/format';
@@ -26,6 +26,16 @@ type Lesson = Record<Field, string> & {
   file: string;
   page: string;
   citation: string;
+  citationReviews?: CitationReview[];
+  skillProposals?: { name: string; objectives: string[] }[];
+};
+type CitationReview = {
+  text: string;
+  status: string;
+  evidence: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  note: string | null;
 };
 type Summary = {
   id: string;
@@ -40,9 +50,22 @@ type Flow = Summary & {
   grade: number;
   academicYear: number;
   sourceReference: string;
+  schoolProvince?: string | null;
+  scopeType?: string;
+  provinceCode?: string | null;
+  targetSchoolName?: string | null;
+  blueprintSourceType?: string;
+  blueprintSourceDecision?: string;
+  blueprintSourceEvidence?: string | null;
+  blueprintSourceReviewedBy?: string | null;
+  blueprintSourceReviewedAt?: string | null;
+  blueprintSourceReviewNote?: string | null;
   history: { note: string; lessons: Lesson[] }[];
 };
 const base = '/api/academic/flow/';
+const skillsFor = (lesson: Lesson) => lesson.skillProposals?.length
+  ? lesson.skillProposals
+  : [{ name: lesson.skill, objectives: String(lesson.objective ?? '').split('\n').filter(Boolean) }];
 const post = (path: string, body: object) =>
   request<{ id: string }>(base + path, { method: 'POST', body: JSON.stringify(body) });
 const states: Record<string, string> = {
@@ -55,6 +78,18 @@ const states: Record<string, string> = {
 };
 const status = (s: Summary) =>
   s.publishedAt ? 'Đã xuất bản' : s.approvedAt ? 'Đã duyệt' : s.revision ? 'Chờ duyệt' : 'Nháp';
+const citationStatus = (value: string) => ({
+  VERIFIED: 'Đã xác minh bởi Quản lý học thuật',
+  ACCEPTED_UNRESOLVED: 'Đã chấp nhận chưa xác minh',
+  UNVERIFIED: 'Chưa xác minh'
+}[value] ?? 'Chưa xác minh');
+const citationsFor = (lesson: Lesson): CitationReview[] => lesson.citationReviews?.length
+  ? lesson.citationReviews
+  : (lesson.citation ?? '').split('•').map((text) => text.trim()).filter(Boolean)
+      .map((text) => ({ text, status: 'UNVERIFIED', evidence: null, reviewedBy: null, reviewedAt: null, note: null }));
+
+type RuleSourceDraft = { sourceType: string; decision: string; evidence: string; note: string };
+type CitationDraft = { decision: string; evidence: string; note: string };
 
 export function BlueprintPage() {
   const cache = useQueryClient();
@@ -71,6 +106,10 @@ export function BlueprintPage() {
   const [selected, pick] = useState(0);
   const [compare, setCompare] = useState(-1);
   const [score, setScore] = useState(10);
+  const [ruleSourceDraft, setRuleSourceDraft] = useState<RuleSourceDraft>({ sourceType: 'UNSPECIFIED', decision: '', evidence: '', note: '' });
+  const [citationDrafts, setCitationDrafts] = useState<Record<string, CitationDraft>>({});
+  const [ruleSourceDirty, setRuleSourceDirty] = useState(false);
+  const [citationDirty, setCitationDirty] = useState(false);
   const list = useQuery({ queryKey: ['flow-list'], queryFn: () => request<Summary[]>(base) });
   const detail = useQuery({
     queryKey: ['flow', id],
@@ -89,11 +128,48 @@ export function BlueprintPage() {
   const row = rows[selected];
   const old = flow?.history[compare < 0 ? flow.revision - 2 : compare]?.lessons.find((l) => l.id === row?.id);
   const approved = !!flow?.approvedAt;
+  const reviewDirty = ruleSourceDirty || citationDirty;
+  const sourceReviewed = !!flow?.blueprintSourceReviewedBy && !!flow.blueprintSourceReviewedAt &&
+    !!flow.blueprintSourceReviewNote?.trim() && ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(flow.blueprintSourceDecision ?? '');
+  const citationsReviewed = rows.length > 0 && rows.every((lesson) => {
+    const citations = citationsFor(lesson);
+    return citations.length > 0 && citations.every((citation) =>
+      ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) && !!citation.reviewedBy &&
+      !!citation.reviewedAt && !!citation.note?.trim() &&
+      (citation.status !== 'VERIFIED' || !!citation.evidence?.trim()));
+  });
+  const canPublish = sourceReviewed && citationsReviewed;
   const max = flow?.revision ? 4 : id ? 1 : 0;
+
+  useEffect(() => {
+    if (!flow) return;
+    setRuleSourceDraft({
+      sourceType: flow.blueprintSourceType || 'UNSPECIFIED',
+      decision: ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(flow.blueprintSourceDecision ?? '') ? flow.blueprintSourceDecision! : '',
+      evidence: flow.blueprintSourceEvidence ?? '',
+      note: flow.blueprintSourceReviewNote ?? ''
+    });
+    setCitationDrafts({});
+    setRuleSourceDirty(false);
+    setCitationDirty(false);
+  }, [flow?.id, flow?.revision]);
+
+  useEffect(() => {
+    if (!edits && !reviewDirty) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [edits, reviewDirty]);
   function open(key: string, n: number) {
     setId(key);
     go(n);
     edit(undefined);
+    setCitationDrafts({});
+    setRuleSourceDirty(false);
+    setCitationDirty(false);
     pick(0);
     say('');
     fail('');
@@ -130,6 +206,62 @@ export function BlueprintPage() {
   function change(patch: Partial<Lesson>) {
     edit(rows.map((r, i) => (i === selected ? { ...r, ...patch } : r)));
   }
+  function changeSkillProposal(index: number, patch: Partial<{ name: string; objectives: string[] }>) {
+    if (!row) return;
+    const proposals = skillsFor(row).map((proposal, i) => i === index ? { ...proposal, ...patch } : proposal);
+    change({
+      skillProposals: proposals,
+      skill: proposals[0]?.name ?? '',
+      objective: proposals.flatMap(proposal => proposal.objectives).join('\n')
+    });
+  }
+  function updateCitation(lessonId: string, citation: CitationReview, patch: Partial<CitationDraft>) {
+    const key = `${lessonId}::${citation.text}`;
+    const saved = citationDrafts[key] ?? {
+      decision: ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) ? citation.status : '',
+      evidence: citation.evidence ?? '',
+      note: citation.note ?? ''
+    };
+    setCitationDrafts({ ...citationDrafts, [key]: { ...saved, ...patch } });
+    setCitationDirty(true);
+  }
+  function citationDraftFor(lesson: Lesson, citation: CitationReview): CitationDraft {
+    const key = `${lesson.id}::${citation.text}`;
+    return citationDrafts[key] ?? {
+      decision: ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) ? citation.status : '',
+      evidence: citation.evidence ?? '',
+      note: citation.note ?? ''
+    };
+  }
+  const citationReviewPayload = rows.flatMap((lesson) => citationsFor(lesson).map((citation) => ({
+    lessonId: lesson.id,
+    text: citation.text,
+    ...citationDraftFor(lesson, citation)
+  })));
+  const canSaveRuleSource = !!ruleSourceDraft.decision && !!ruleSourceDraft.note.trim() &&
+    (ruleSourceDraft.decision !== 'VERIFIED' ||
+      ['OFFICIAL_DOCUMENT', 'OFFICIAL_URL'].includes(ruleSourceDraft.sourceType) && !!ruleSourceDraft.evidence.trim());
+  const canSaveCitations = citationReviewPayload.length > 0 && citationReviewPayload.every((citation) =>
+    !!citation.decision && !!citation.note.trim() && (citation.decision !== 'VERIFIED' || !!citation.evidence.trim()));
+
+  function saveRuleSourceReview() {
+    if (!flow) return;
+    return run('Đang lưu rà soát nguồn quy chế…', async () => {
+      await post(id + '/rule-source/review', { revision: flow.revision, ...ruleSourceDraft });
+      await cache.invalidateQueries({ queryKey: ['flow', id] });
+      setRuleSourceDirty(false);
+    });
+  }
+
+  function saveCitationReviews() {
+    if (!flow) return;
+    return run('Đang lưu rà soát trích dẫn…', async () => {
+      await post(id + '/citations/review', { revision: flow.revision, citations: citationReviewPayload });
+      await cache.invalidateQueries({ queryKey: ['flow', id] });
+      setCitationDrafts({});
+      setCitationDirty(false);
+    });
+  }
   const queryError = list.error || detail.error || (step === 1 ? sources.error : null);
   return (
     <div className="bp scroll-mt-24">
@@ -145,7 +277,7 @@ export function BlueprintPage() {
         </div>
         <select
           aria-label="Mở hồ sơ"
-          disabled={!!busy || !!edits}
+          disabled={!!busy || !!edits || reviewDirty}
           value={id}
           onChange={(e) => {
             const next = list.data?.find((s) => s.id === e.target.value);
@@ -165,7 +297,7 @@ export function BlueprintPage() {
           <button
             key={i}
             aria-current={step === i ? 'step' : undefined}
-            disabled={i > max || !!busy || !!edits || !!feedback.trim() || (approved && i === 1)}
+            disabled={i > max || !!busy || !!edits || reviewDirty || !!feedback.trim() || (approved && i === 1)}
             onClick={() => go(i)}
           >
             <span>{step > i ? '✓' : i + 1}</span>
@@ -288,7 +420,7 @@ export function BlueprintPage() {
                         }}
                       >
                         <small>
-                          {l.topic} → {l.skill}
+                          {l.topic} → {skillsFor(l).map(skill => skill.name).join(', ')}
                         </small>
                         <h3>
                           {l.chapter} / {l.title} {l.locked ? '· Đã khóa' : ''}
@@ -333,15 +465,25 @@ export function BlueprintPage() {
             </label>
             <article>
               <small>
-                {row.domain} / {row.topic} / {row.skill}
+                {row.domain} / {row.topic} / {skillsFor(row).map(skill => skill.name).join(', ')}
               </small>
               <h2>{row.title}</h2>
-              <strong>{row.objective}</strong>
+              {skillsFor(row).map((skill, i) => (
+                <p key={`${skill.name}-${i}`}><strong>{skill.name}</strong> · {skill.objectives.join(' · ')}</p>
+              ))}
               <MathPreview className="bp-body" text={row.body} />
               <small>
                 Nguồn: {row.file} · Trang DeepTutor {row.page}
               </small>
-              {row.citation && <p>Trích dẫn cần đối chiếu: {row.citation}</p>}
+              {citationsFor(row).map((citation, i) => (
+                <section key={`${citation.text}-${i}`}>
+                  <p>Trích dẫn: {citation.text}</p>
+                  <strong>{citationStatus(citation.status)}</strong>
+                  {citation.reviewedBy && citation.reviewedAt && (
+                    <small> · Người rà soát {citation.reviewedBy} · {new Date(citation.reviewedAt).toLocaleString('vi-VN')}</small>
+                  )}
+                </section>
+              ))}
             </article>
             {flow.revision > 1 && (
               <details>
@@ -388,6 +530,7 @@ export function BlueprintPage() {
                   <input
                     type="checkbox"
                     checked={row.locked}
+                    disabled={flow.history[flow.revision - 1]?.lessons[selected]?.locked}
                     onChange={(e) => change({ locked: e.target.checked })}
                   />{' '}
                   Khóa bài và cấu trúc đã chấp nhận
@@ -396,7 +539,7 @@ export function BlueprintPage() {
                   <>
                     <details>
                       <summary>Chỉnh sửa cấu trúc và bài học</summary>
-                      {(Object.keys(fields) as Field[]).map((k) => (
+                      {(Object.keys(fields) as Field[]).filter(k => !row.skillProposals?.length || !['skill', 'objective'].includes(k)).map((k) => (
                         <label key={k}>
                           {fields[k]}
                           {k === 'body' ? (
@@ -410,6 +553,35 @@ export function BlueprintPage() {
                           )}
                         </label>
                       ))}
+                      <h3>Kỹ năng và mục tiêu gắn với từng kỹ năng</h3>
+                      {skillsFor(row).map((skill, index) => (
+                        <section className="bp-taxonomy-skill" key={index}>
+                          <label>
+                            Kỹ năng {index + 1}
+                            <input value={skill.name} onChange={(e) => changeSkillProposal(index, { name: e.target.value })} />
+                          </label>
+                          <label>
+                            Mục tiêu của kỹ năng này, mỗi dòng một mục tiêu
+                            <textarea rows={3} value={skill.objectives.join('\n')} onChange={(e) =>
+                              changeSkillProposal(index, { objectives: e.target.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean) })
+                            } />
+                          </label>
+                          {skillsFor(row).length > 1 && (
+                            <Button variant="secondary" onClick={() => {
+                              const proposals = skillsFor(row).filter((_, i) => i !== index);
+                              change({ skillProposals: proposals, skill: proposals[0].name, objective: proposals.flatMap(item => item.objectives).join('\n') });
+                            }}>
+                              Xóa kỹ năng này
+                            </Button>
+                          )}
+                        </section>
+                      ))}
+                      <Button variant="secondary" onClick={() => {
+                        const proposals = [...skillsFor(row), { name: '', objectives: [''] }];
+                        change({ skillProposals: proposals, skill: proposals[0].name, objective: proposals.flatMap(item => item.objectives).join('\n') });
+                      }}>
+                        + Thêm kỹ năng
+                      </Button>
                       <h3>Kỹ năng tiên quyết</h3>
                       {rows
                         .filter((r) => r.id !== row.id)
@@ -495,6 +667,127 @@ export function BlueprintPage() {
                 {i + 1}. {r.title} ↗
               </button>
             ))}
+            <section aria-labelledby="bp-rule-review-heading">
+              <h3 id="bp-rule-review-heading">Rà soát nguồn quy chế</h3>
+              <p>
+                Phạm vi {flow.scopeType || 'chưa có'} · năm {flow.academicYear} · trạng thái đã lưu{' '}
+                {citationStatus(flow.blueprintSourceDecision || 'UNVERIFIED')}
+              </p>
+              <div className="bp-fields">
+                <label>
+                  Loại nguồn quy chế
+                  <select
+                    aria-label="Loại nguồn quy chế"
+                    value={ruleSourceDraft.sourceType}
+                    onChange={(e) => {
+                      setRuleSourceDraft({ ...ruleSourceDraft, sourceType: e.target.value });
+                      setRuleSourceDirty(true);
+                    }}
+                  >
+                    <option value="UNSPECIFIED">Chưa xác định</option>
+                    <option value="OFFICIAL_DOCUMENT">Văn bản chính thức</option>
+                    <option value="OFFICIAL_URL">Đường dẫn chính thức</option>
+                    <option value="OTHER">Khác</option>
+                  </select>
+                </label>
+                <label>
+                  Quyết định rà soát quy chế
+                  <select
+                    aria-label="Quyết định rà soát quy chế"
+                    value={ruleSourceDraft.decision}
+                    onChange={(e) => {
+                      setRuleSourceDraft({ ...ruleSourceDraft, decision: e.target.value });
+                      setRuleSourceDirty(true);
+                    }}
+                  >
+                    <option value="">Chọn quyết định</option>
+                    <option value="VERIFIED">Đã đối chiếu bằng chứng</option>
+                    <option value="ACCEPTED_UNRESOLVED">Chấp nhận chưa xác minh</option>
+                  </select>
+                </label>
+                <label className="bp-wide">
+                  Bằng chứng của nguồn quy chế
+                  <input
+                    aria-label="Bằng chứng của nguồn quy chế"
+                    value={ruleSourceDraft.evidence}
+                    onChange={(e) => {
+                      setRuleSourceDraft({ ...ruleSourceDraft, evidence: e.target.value });
+                      setRuleSourceDirty(true);
+                    }}
+                    placeholder="URL chính thức hoặc thông tin văn bản đã đối chiếu"
+                  />
+                </label>
+                <label className="bp-wide">
+                  Ghi chú rà soát quy chế
+                  <textarea
+                    aria-label="Ghi chú rà soát quy chế"
+                    value={ruleSourceDraft.note}
+                    onChange={(e) => {
+                      setRuleSourceDraft({ ...ruleSourceDraft, note: e.target.value });
+                      setRuleSourceDirty(true);
+                    }}
+                  />
+                </label>
+              </div>
+              {flow.blueprintSourceReviewedBy && flow.blueprintSourceReviewedAt && (
+                <small>Đã lưu bởi {flow.blueprintSourceReviewedBy} · {new Date(flow.blueprintSourceReviewedAt).toLocaleString('vi-VN')}</small>
+              )}
+              <Button disabled={!canSaveRuleSource} onClick={saveRuleSourceReview}>
+                Lưu rà soát nguồn quy chế
+              </Button>
+            </section>
+            <section aria-labelledby="bp-citation-review-heading">
+              <h3 id="bp-citation-review-heading">Rà soát từng trích dẫn</h3>
+              <p>DeepTutor không tự xác minh trích dẫn. Mỗi quyết định cần ghi chú của Quản lý học thuật.</p>
+              {rows.map((lesson) => (
+                <section key={lesson.id}>
+                  <h4>{lesson.title} · {lesson.file} · trang {lesson.page}</h4>
+                  {citationsFor(lesson).map((citation, index) => {
+                    const draft = citationDraftFor(lesson, citation);
+                    return (
+                      <div key={`${citation.text}-${index}`}>
+                        <p>{citation.text} · {citationStatus(citation.status)}</p>
+                        {citation.reviewedBy && citation.reviewedAt && (
+                          <small>Đã lưu bởi {citation.reviewedBy} · {new Date(citation.reviewedAt).toLocaleString('vi-VN')}</small>
+                        )}
+                        <label>
+                          {`Quyết định cho trích dẫn ${citation.text}`}
+                          <select
+                            aria-label={`Quyết định cho trích dẫn ${citation.text}`}
+                            value={draft.decision}
+                            onChange={(e) => updateCitation(lesson.id, citation, { decision: e.target.value })}
+                          >
+                            <option value="">Chọn quyết định</option>
+                            <option value="VERIFIED">Đã xác minh</option>
+                            <option value="ACCEPTED_UNRESOLVED">Chấp nhận chưa xác minh</option>
+                          </select>
+                        </label>
+                        <label>
+                          {`Bằng chứng cho trích dẫn ${citation.text}`}
+                          <input
+                            aria-label={`Bằng chứng cho trích dẫn ${citation.text}`}
+                            value={draft.evidence}
+                            onChange={(e) => updateCitation(lesson.id, citation, { evidence: e.target.value })}
+                            placeholder="URL, trang hoặc thông tin đối chiếu"
+                          />
+                        </label>
+                        <label>
+                          {`Ghi chú cho trích dẫn ${citation.text}`}
+                          <textarea
+                            aria-label={`Ghi chú cho trích dẫn ${citation.text}`}
+                            value={draft.note}
+                            onChange={(e) => updateCitation(lesson.id, citation, { note: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                    );
+                  })}
+                </section>
+              ))}
+              <Button disabled={!canSaveCitations} onClick={saveCitationReviews}>
+                Lưu rà soát trích dẫn
+              </Button>
+            </section>
             {!approved ? (
               <>
                 <label>
@@ -519,7 +812,9 @@ export function BlueprintPage() {
               !flow.publishedAt && (
                 <>
                   <p>Xuất bản sẽ công bố quy chế, chương trình và các bài học đã duyệt.</p>
+                  {!canPublish && <p role="alert">Cần lưu rà soát nguồn quy chế và từng trích dẫn trước khi xuất bản.</p>}
                   <Button
+                    disabled={!canPublish || reviewDirty}
                     onClick={() => {
                       if (window.confirm('Xác nhận xuất bản quy chế và chương trình này?'))
                         void mutate(id + '/publish', {}, 4, 'Đang xuất bản…');
