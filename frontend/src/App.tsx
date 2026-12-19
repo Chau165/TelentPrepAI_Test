@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { academicApi, getToken, setToken } from './lib/academicApi';
 import type { MeInfo } from './lib/types';
@@ -7,20 +7,23 @@ import { ToastProvider } from './components/ui/Toast';
 import { Button, FormField, InlineAlert, TextInput } from './components/ui/primitives';
 import { toUserMessage } from './lib/format';
 import { WorkspaceShell } from './app/WorkspaceShell';
-import { BlueprintPage } from './features/blueprint/BlueprintPage';
 import { OverviewPage } from './features/overview/OverviewPage';
 import { SchoolsPage } from './features/schools/SchoolsPage';
 import { ExamsPage } from './features/exams/ExamsPage';
 import { KnowledgePage } from './features/knowledge/KnowledgePage';
-import { CurriculaPage, CurriculumDetailPage } from './features/curricula/CurriculaPage';
 import { SourcesPage } from './features/sources/SourcesPage';
-import { AiStudioPage, GenerationJobPage } from './features/ai-studio/AiStudioPage';
-import { QuestionsPage } from './features/questions/QuestionsPage';
-import { ReviewPage } from './features/review/ReviewPage';
 import { IntegrationsPage } from './features/settings/IntegrationsPage';
 import './index.css';
 
-const queryClient = new QueryClient({
+const BlueprintPage = React.lazy(() => import('./features/blueprint/BlueprintPage').then(m => ({ default: m.BlueprintPage })));
+const CurriculaPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculaPage })));
+const CurriculumDetailPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculumDetailPage })));
+const AiStudioPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.AiStudioPage })));
+const GenerationJobPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.GenerationJobPage })));
+const ReviewPage = React.lazy(() => import('./features/review/ReviewPage').then(m => ({ default: m.ReviewPage })));
+const QuestionsPage = React.lazy(() => import('./features/questions/QuestionsPage').then(m => ({ default: m.QuestionsPage })));
+
+const createClient = () => new QueryClient({
   defaultOptions: {
     queries: { staleTime: 20_000, refetchOnWindowFocus: false, retry: 1 },
     mutations: { retry: 0 }
@@ -42,6 +45,7 @@ export function useAuth(): AuthContextValue {
 }
 
 const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient();
   const [token, setTokenState] = useState<string | null>(() => getToken());
 
   useEffect(() => {
@@ -52,7 +56,7 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => 
     };
     window.addEventListener('tpai:unauthorized', clear);
     return () => window.removeEventListener('tpai:unauthorized', clear);
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(() => ({
     token,
@@ -66,7 +70,7 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       setTokenState(null);
       queryClient.clear();
     }
-  }), [token]);
+  }), [queryClient, token]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
@@ -186,10 +190,25 @@ const RoutedApp: React.FC = () => (
 );
 
 // Outlet wrapper lets RequireAuth authenticate before rendering the shell around nested pages.
-const WorkspaceShellRoute: React.FC = () => <Outlet />;
+class RouteBoundary extends React.Component<React.PropsWithChildren> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <div role="alert">
+      Không tải được trang. <Button onClick={() => window.location.reload()}>Tải lại trang</Button>
+    </div> : this.props.children;
+  }
+}
 
-const App: React.FC = () => (
-  <QueryClientProvider client={queryClient}>
+const WorkspaceShellRoute: React.FC = () => (
+  <RouteBoundary key={useLocation().pathname}>
+    <React.Suspense fallback={<p role="status">Đang tải trang…</p>}><Outlet /></React.Suspense>
+  </RouteBoundary>
+);
+
+const App: React.FC = () => {
+  const [client] = useState(createClient);
+  return <QueryClientProvider client={client}>
     <ToastProvider>
       <AuthProvider>
         <BrowserRouter>
@@ -197,7 +216,7 @@ const App: React.FC = () => (
         </BrowserRouter>
       </AuthProvider>
     </ToastProvider>
-  </QueryClientProvider>
-);
+  </QueryClientProvider>;
+};
 
 export default App;
