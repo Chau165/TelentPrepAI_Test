@@ -273,7 +273,26 @@
       "unchanged": true
     }
   },
-  "ci_runs": [],
+  "pull_request": {
+    "number": 7,
+    "draft": true,
+    "base": "main",
+    "url": "https://github.com/Chau165/TelentPrepAI_Test/pull/7"
+  },
+  "ci_runs": [
+    {
+      "workflow_run_id": 50501512070,
+      "commit_sha": "35c053ebd05f8d22713adfecc065860f178074aa",
+      "status": "completed",
+      "conclusion": "success",
+      "url": "https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50501512070",
+      "jobs": [
+        { "name": "Backend Build & Test (.NET 8)", "conclusion": "success" },
+        { "name": "Frontend Build (React + TypeScript + Vite)", "conclusion": "success" }
+      ],
+      "notes": "Verified on commit 35c053e; the subsequent docs-only commit records this PR/CI link without changing code beyond tested_sha 4ca0fcb."
+    }
+  ],
   "blocked_gates": [
     {
       "gate": "LIVE_E2E",

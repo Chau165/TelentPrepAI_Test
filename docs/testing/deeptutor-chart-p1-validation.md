@@ -27,6 +27,7 @@
 | UNIT (FE) | Full Suite | `npm test` (in `frontend`) | **PASS** | **114** / 0 / 0 | 63.19s | 10 test files including Blueprint, AI Studio, Curriculum, Sources, App, LessonPreview, Chart P1. |
 | BUILD (FE) | Production | `npm run build` (`tsc -b && vite build`, in `frontend`) | **PASS** | — / 0 / 0 | 10.67s | Entry JS `351.81 kB` (gzip `104.16 kB`), `LessonPreview` chunk `237.79 kB` (gzip `70.59 kB`). |
 | BROWSER | Chromium QA | `node verify-browser-after.cjs` against `frontend/dist` (synthetic API responses) | **PASS** | **8 checks** / 0 / 0 | <10s | Verified geometry (`y(1)=1.0000`, `ratio=0.2500`), Blueprint/AI Studio/Curriculum parity, keyboard Enter, 375px mobile width, 0 console/page errors, 0 external requests. |
+| CI (GitHub Actions) | PR #7 (`35c053e`) | GitHub Actions Run `50501512070` (`https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50501512070`) | **PASS** | **2 jobs** / 0 / 0 | — | Both `Backend Build & Test (.NET 8)` and `Frontend Build (React + TypeScript + Vite)` completed `success` on Ubuntu Linux (.NET 8 + Node 22). |
 | LIVE_E2E | Live DeepTutor | Not executed (unauthorized live KB/Book/LLM writes) | **BLOCKED** | — / 0 / 0 | — | Mocked provider tests do NOT establish live DeepTutor/LLM acceptance. |
 
 ---
