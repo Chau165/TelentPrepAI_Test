@@ -15,7 +15,8 @@ it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', asy
     skill: 'Tìm nghiệm',
     title: 'Bài một',
     chapter: 'Chương I',
-    body: 'Nội dung có ví dụ.',
+    body: '{"type":"line","data":{"datasets":[]}}',
+    blocks: [{ id: 'b', type: 'section', status: 'ready', payload: { intro: '**Nội dung có ví dụ.**' } }],
     requires: [],
     page: 'p1',
     file: 'Toán.pdf',
@@ -77,7 +78,8 @@ it('hiển thị trích dẫn chưa xác minh và chặn xuất bản cho đến
     publishedAt: null,
     history: [{ lessons: [{
       id: 'lesson-1', domain: 'Đại số', topic: 'Hàm số', skill: 'Tìm nghiệm', title: 'Bài một',
-      chapter: 'Chương I', body: 'Nội dung có ví dụ.', requires: [], page: 'p1', file: 'Toán.pdf',
+      chapter: 'Chương I', body: '{"type":"line","data":{"datasets":[]}}',
+    blocks: [{ id: 'b', type: 'section', status: 'ready', payload: { intro: '**Nội dung có ví dụ.**' } }], requires: [], page: 'p1', file: 'Toán.pdf',
       sourceId: 'source-1', citation: 'Trang 12', citationReviews: [{
         text: 'Trang 12', status: 'UNVERIFIED', evidence: null, reviewedBy: null, reviewedAt: null, note: null
       }], locked: false
@@ -101,7 +103,8 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
   const user = userEvent.setup();
   const lesson: any = {
     id: 'lesson-1', domain: 'Đại số', topic: 'Hàm số', skill: 'Tìm nghiệm', title: 'Bài một',
-    chapter: 'Chương I', body: 'Nội dung có ví dụ.', requires: [], page: 'p1', file: 'Toán.pdf',
+    chapter: 'Chương I', body: '{"type":"line","data":{"datasets":[]}}',
+    blocks: [{ id: 'b', type: 'section', status: 'ready', payload: { intro: '**Nội dung có ví dụ.**' } }], requires: [], page: 'p1', file: 'Toán.pdf',
     sourceId: 'source-1', citation: 'Trang 12', locked: false,
     citationReviews: [{ text: 'Trang 12', status: 'UNVERIFIED', evidence: null, reviewedBy: null, reviewedAt: null, note: null }]
   };
