@@ -636,10 +636,16 @@ public sealed class BlueprintCitationSyncTests
             Assert.NotEqual(classic.Id, wrong.Id);
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{jobs}/{wrong.Id}")).StatusCode);
             await a.CommitAsync(flow, false);
+            var shared = await a.CreateSubjectFlowAsync($"Văn_{a.Suffix}", [("II","Foreign lesson","ref")], b.UserId);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync($"{root}/flow/{shared.Id}/approve",
+                new BlueprintFlow.Decision(1,10))).StatusCode);
             var collision = await a.Staging.CreateJobAsync(flow.Id, b.UserId, "retry", default);
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{jobs}/{collision.Id}/lesson-drafts")).StatusCode);
 
             client.DefaultRequestHeaders.Authorization = a.AsManager(a.UserId);
+            var visible = Assert.Single((await client.GetFromJsonAsync<LessonDraftItem[]>($"{root}/curricula/{flow.Id}/lesson-drafts"))!);
+            Assert.Equal(flow.Lessons[0].Id,visible.UnitId);
+            Assert.DoesNotContain("Foreign lesson",await client.GetStringAsync($"{root}/curricula/{flow.Id}/units"));
             Assert.Equal(3, (await client.GetFromJsonAsync<JsonElement[]>(jobs))!.Length);
             var replay = await client.PostAsJsonAsync($"{curricula}/generate-draft", retry);
             Assert.Equal(classic.Id, (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
@@ -685,6 +691,96 @@ public sealed class BlueprintCitationSyncTests
         Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/citations/review",
             new BlueprintFlow.CitationReviewRequest(2,[decision]))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/revisions", edit with { Revision=2 })).StatusCode);
+    }
+
+    // Original one-page ASCII fixture, generated in memory without a binary or private PDF.
+    private static byte[] MathSample()
+    {
+        const string text = "BT /F1 14 Tf 40 700 Td (Toan 9 - Parabol y = x^2: x = -2, 0, 2; y = 4, 0, 4.) Tj ET";
+        string[] objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Length {text.Length} >>\nstream\n{text}\nendstream"
+        ];
+        var pdf = new StringBuilder("%PDF-1.4\n");
+        var offsets = new StringBuilder("xref\n0 6\n0000000000 65535 f \n");
+        for (var i = 0; i < objects.Length; i++)
+        {
+            offsets.Append($"{pdf.Length:D10} 00000 n \n");
+            pdf.Append($"{i+1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+        var start = pdf.Length;
+        pdf.Append(offsets).Append($"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n");
+        return Encoding.ASCII.GetBytes(pdf.ToString());
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task SqlHttpMockBookFromStageToPublishedAndOriginalJob()
+    {
+        var books = new NativeDeepTutorTests.Books("");
+        await using var qa = new SqlBlueprintHarness(GetRequiredLocalDbCrudConnectionString());
+        await qa.InitializeAsync(books);
+        var id = await qa.CreateMathFlowAsync();
+        var http = qa.Client;
+        var path = $"/api/academic/flow/{id}";
+        async Task<BlueprintLesson> Current()
+        {
+            var data = await http.GetFromJsonAsync<JsonElement>(path);
+            var rev = data.GetProperty("revision").GetInt32();
+            return data.GetProperty("history")[rev-1].GetProperty("lessons")[0]
+                .Deserialize<BlueprintLesson>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        }
+        var pdf = MathSample();
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pdf)).ToLowerInvariant();
+        Assert.Equal("e51a42bba0a222527e0398bffaf9d3d67855a7dbed32466a4bf4d9870a015cc2",hash);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(id.ToString()), "flowId");
+        form.Add(new ByteArrayContent(pdf) { Headers = { ContentType = new("application/pdf") } }, "file", "math.pdf");
+        var upload = await http.PostAsync("/api/academic/sources/stage",form);
+        upload.EnsureSuccessStatusCode();
+        var source = (await upload.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        books.KnowledgeBase = $"tpai-{source:N}";
+        for (var i=0;i<2;i++)
+            Assert.Equal(HttpStatusCode.OK,(await http.PostAsync($"/api/academic/sources/{source}/index",null)).StatusCode);
+        Assert.Equal(1,books.Uploads);
+        var generate = new BlueprintEdit(0,source,null,null,null);
+        Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync(path+"/revisions",generate)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await http.PostAsJsonAsync(path+"/revisions",generate)).StatusCode);
+        Assert.Equal(1,books.Created);
+        var original = await Current();
+        var job = Assert.Single(await qa.Staging.ListJobsAsync(default));
+        Assert.Equal((job.Id,hash,"pg_a","bk_a"),(original.GenerationJobId!.Value,original.Hash,original.Page,original.Book));
+        Assert.DoesNotContain(original.Quality!.Issues,i => i.Code=="CHART");
+        var reviews = BlueprintBook.CitationsForReview(original).Select(c =>
+            new BlueprintFlow.CitationReviewDecision(original.Id,c.Text,"ACCEPTED_UNRESOLVED",null,"QA synthetic example")).ToArray();
+        await qa.PostReviewCitationsAsync(id,1,reviews);
+        var edited = original with { Blocks = [original.Blocks[0] with { EditedText=original.Body+" QA edit" }, original.Blocks[1]] };
+        Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync(path+"/revisions",new BlueprintEdit(1,source,null,null,[edited]))).StatusCode);
+        var changed = await Current();
+        Assert.All(changed.CitationReviews!, c => Assert.Equal("UNVERIFIED",c.Status));
+        Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync(path+"/revisions",new BlueprintEdit(2,source,null,null,
+            [changed with { ReviewNote="QA checked points and math" }]))).StatusCode);
+        await qa.PostReviewCitationsAsync(id,3,reviews);
+        await qa.PostReviewRuleSourceAsync(id,3);
+        Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync(path+"/approve",new BlueprintFlow.Decision(3,10))).StatusCode);
+        await qa.PostPublishAsync(id,3);
+        var saved = Assert.Single((await http.GetFromJsonAsync<LessonDraftItem[]>($"/api/academic/curricula/{id}/lesson-drafts"))!);
+        var snapshot = Assert.Single((await http.GetFromJsonAsync<LessonDraftItem[]>($"/api/academic/generation-jobs/{job.Id}/lesson-drafts"))!);
+        Assert.Equal("APPROVED",saved.ApprovalStatus);
+        Assert.Equal("DRAFT",snapshot.ApprovalStatus);
+        Assert.Contains("QA edit",saved.ContentJson);
+        Assert.DoesNotContain("QA edit",snapshot.ContentJson);
+        foreach (var item in new[] {saved,snapshot})
+        {
+            using var doc = JsonDocument.Parse(item.ContentJson!);
+            var provenance = doc.RootElement.GetProperty("provenance");
+            Assert.Equal(job.Id,provenance.GetProperty("generationJobId").GetGuid());
+            Assert.Equal(hash,provenance.GetProperty("sha256").GetString());
+            Assert.Equal(2,doc.RootElement.GetProperty("blocks").GetArrayLength());
+        }
     }
 
     private static string GetRequiredLocalDbCrudConnectionString()
@@ -737,7 +833,20 @@ public sealed class BlueprintCitationSyncTests
         public Guid UserId { get; private set; }
         public IReadOnlyCollection<Guid> AllLessonIds => _lessonIds;
 
-        public async Task InitializeAsync()
+        public async Task<Guid> CreateMathFlowAsync()
+        {
+            var subject = $"Toán_{Suffix}";
+            var response = await Client.PostAsJsonAsync("/api/academic/flow/",
+                new BlueprintFlow.Setup(_schoolId.ToString(),"","","","","",$"Kỳ thi Test {Suffix}",
+                    2027,"Quyết định 123/QĐ-SGDĐT",subject,9));
+            response.EnsureSuccessStatusCode();
+            var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            _flowIds.Add(id);
+            _subjectNames.Add(subject);
+            return id;
+        }
+
+        public async Task InitializeAsync(NativeDeepTutorTests.Books? mock = null)
         {
             var config = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
@@ -756,6 +865,13 @@ public sealed class BlueprintCitationSyncTests
             builder.Services.AddCommerceSchedulingModule(connectionString);
             builder.Services.AddPlatformWorkspacesModule(connectionString);
 
+            if (mock != null)
+            {
+                var adapter = new DeepTutorClient(new HttpClient(mock), new DeepTutorOptions
+                    { BaseUrl="http://deeptutor.test", UsernameEnv="TPAI_TEST_UNUSED", PasswordEnv="TPAI_TEST_UNUSED" });
+                builder.Services.AddSingleton<IAcademicSourceIngestionPort>(adapter);
+                builder.Services.AddSingleton<IAcademicContentGenerationPort>(adapter);
+            }
             _app = builder.Build();
             _app.MapAcademicEndpoints();
             _app.MapAcademicCurriculumEndpoints();
@@ -856,8 +972,9 @@ public sealed class BlueprintCitationSyncTests
 
         public async Task<SubjectFlowSetup> CreateSubjectFlowAsync(
             string subject,
-            (string Chapter, string Title, string Citation)[] specs)
+            (string Chapter, string Title, string Citation)[] specs, Guid? owner = null)
         {
+            var actor = owner ?? UserId;
             var flowId = Guid.NewGuid();
             var staging = _app!.Services.GetRequiredService<SourceStagingService>();
             var bytes = Encoding.UTF8.GetBytes($"Nội dung tài liệu {subject} {Suffix} " + new string('x', 120));
@@ -867,7 +984,7 @@ public sealed class BlueprintCitationSyncTests
                 "text/plain",
                 subject,
                 "Tài liệu mẫu",
-                UserId,
+                actor,
                 CancellationToken.None);
             manifest.FlowId = flowId;
             manifest.Status = "INDEXED";
@@ -906,7 +1023,7 @@ public sealed class BlueprintCitationSyncTests
             var historyJson = JsonSerializer.Serialize(new[] { new BlueprintRevision("Khởi tạo kiểm thử", lessons) });
             await using var exam = new ExamReadinessDbContext(_examOptions);
             await exam.Database.ExecuteSqlAsync(
-                $"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade,AcademicYear,Revision,History) VALUES({flowId},{UserId},{_schoolId},{_trackId},{subject},{(byte)9},{(short)2027},{1},{historyJson})");
+                $"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade,AcademicYear,Revision,History) VALUES({flowId},{actor},{_schoolId},{_trackId},{subject},{(byte)9},{(short)2027},{1},{historyJson})");
 
             _flowIds.Add(flowId);
             _lessonIds.AddRange(lessons.Select(l => l.Id));

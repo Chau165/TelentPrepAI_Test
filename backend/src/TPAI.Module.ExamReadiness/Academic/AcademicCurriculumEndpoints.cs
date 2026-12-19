@@ -46,7 +46,8 @@ public static class AcademicCurriculumEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             if (!await db.CurriculumVersions.AnyAsync(c => c.Id == id && c.CreatedBy == principal!.UserId, ct)) return NotFound("Chương trình");
-            var rows = await db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == id).OrderBy(u => u.SortOrder).ToListAsync(ct);
+            var units = await VisibleUnitsAsync(db, id, principal!.UserId, ct);
+            var rows = await units.OrderBy(u => u.SortOrder).ToListAsync(ct);
             return Results.Ok(rows.Select(u => new { u.Id, u.CurriculumVersionId, u.ParentUnitId, u.SkillId, u.UnitType, u.Title, u.SortOrder, u.EstimatedMinutes, u.IsActive }));
         });
 
@@ -98,7 +99,8 @@ public static class AcademicCurriculumEndpoints
             if (await db.CurriculumVersions.AnyAsync(c => c.Code == body.NewCode.Trim() && c.VersionNo == versionNo, ct)) return Conflict("Mã+phiên bản đích đã tồn tại.");
             var clone = new CurriculumVersion { Id = Guid.NewGuid(), Code = body.NewCode.Trim(), Name = body.NewName.Trim(), VersionNo = versionNo, Status = "DRAFT", CreatedBy = principal!.UserId, CreatedAt = DateTime.UtcNow };
             db.CurriculumVersions.Add(clone);
-            var sourceUnits = await db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == id).OrderBy(u => u.SortOrder).ToListAsync(ct);
+            var units = await VisibleUnitsAsync(db, id, principal!.UserId, ct);
+            var sourceUnits = await units.OrderBy(u => u.SortOrder).ToListAsync(ct);
             var idMap = new Dictionary<Guid, Guid>();
             foreach (var u in sourceUnits) idMap[u.Id] = Guid.NewGuid();
             foreach (var u in sourceUnits)
@@ -190,8 +192,12 @@ public static class AcademicCurriculumEndpoints
             if (manifest.FlowId.HasValue) return Conflict("Nguồn thuộc bản thiết kế, chỉ liên kết khi duyệt.");
             if (body.SkillId is null && body.CurriculumUnitId is null) return Validation("Phải chọn ít nhất một trong skillId/curriculumUnitId (CK_material_scope cấm cả hai đều null).");
             if (body.SkillId is not null && !await learning.Skills.AnyAsync(s => s.Id == body.SkillId.Value, ct)) return Validation("skillId không tồn tại.");
-            if (body.CurriculumUnitId is not null && !await db.CurriculumUnits.AnyAsync(u => u.Id == body.CurriculumUnitId.Value &&
-                db.CurriculumVersions.Any(c => c.Id == u.CurriculumVersionId && c.CreatedBy == principal!.UserId), ct)) return Validation("curriculumUnitId không tồn tại.");
+            if (body.CurriculumUnitId is Guid unitId)
+            {
+                var unit = await db.CurriculumUnits.AsNoTracking().SingleOrDefaultAsync(u => u.Id == unitId &&
+                    db.CurriculumVersions.Any(c => c.Id == u.CurriculumVersionId && c.CreatedBy == principal!.UserId), ct);
+                if (unit == null || await BlueprintFlow.Managed(db, unit.CurriculumVersionId, ct)) return NotFound("Đơn vị chương trình");
+            }
             if (manifest.LearningMaterialId is not null) return Conflict("Nguồn này đã được liên kết vào learning_materials.");
             var materialType = (body.MaterialType ?? MaterialTypeFromExtension(Path.GetExtension(manifest.OriginalFileName))).ToUpperInvariant();
             if (materialType is not ("PDF" or "DOCX" or "SLIDES" or "IMAGE" or "WEB_LINK" or "OTHER")) return Validation("materialType không hợp lệ (CK_material_type).");
@@ -216,7 +222,6 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var manifest = await staging.GetAsync(id, ct);
             if (manifest is null || manifest.UploadedBy != principal!.UserId) return NotFound("Nguồn đã stage");
-            if (manifest.UploadedBy != principal!.UserId && manifest.LearningMaterialId is null) return Error(403, "Nguồn thuộc quản lý khác.");
             if (manifest.Status == "INDEXED") return Results.Ok(PublicManifest(manifest)); // idempotent: never re-upload a verified source
             var kbName = manifest.KnowledgeBaseName ?? $"tpai-{manifest.LearningMaterialId ?? manifest.Id:N}";
             manifest.KnowledgeBaseName = kbName;
@@ -606,7 +611,8 @@ public static class AcademicCurriculumEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             if (!await db.CurriculumVersions.AnyAsync(c => c.Id == id && c.CreatedBy == principal!.UserId, ct)) return NotFound("Chương trình");
-            var rows = await (from u in db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == id)
+            var units = await VisibleUnitsAsync(db, id, principal!.UserId, ct);
+            var rows = await (from u in units
                               join l in db.LessonContents.AsNoTracking() on u.Id equals l.CurriculumUnitId
                               orderby u.SortOrder
                               select new { Unit = u, Lesson = l }).ToListAsync(ct);
@@ -634,6 +640,8 @@ public static class AcademicCurriculumEndpoints
             if (unit is null) return NotFound("Bài học");
             var curriculum = await db.CurriculumVersions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == unit.CurriculumVersionId && c.CreatedBy == principal!.UserId, ct);
             if (curriculum is null) return NotFound("Bài học");
+            if (lesson.SourceMaterialId is Guid sourceId && !await db.LearningMaterials.AnyAsync(
+                m => m.Id == sourceId && m.UploadedBy == principal!.UserId, ct)) return NotFound("Bài học");
             if (curriculum.Status != "DRAFT") return Conflict("Chỉ sửa bài nháp khi chương trình còn DRAFT; bản đã xuất bản là bất biến.");
             if (await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (lesson.ApprovalStatus != "DRAFT") return Conflict("Chỉ sửa bài học ở trạng thái DRAFT.");
@@ -876,6 +884,21 @@ public static class AcademicCurriculumEndpoints
 
     private static object PublicCurriculum(CurriculumVersion c) => new { c.Id, c.Code, c.Name, c.VersionNo, c.Status, c.CreatedBy, c.PublishedBy, c.PublishedAt, c.CreatedAt };
     internal static object PublicManifest(StagedSourceManifest m) => new { m.Id, m.OriginalFileName, m.Sha256, m.SizeBytes, m.ContentType, m.Title, m.SourceCitation, m.Status, m.LearningMaterialId, m.SkillId, m.CurriculumUnitId, m.KnowledgeBaseName, m.LastError, m.UpstreamUploadConfirmed, m.UploadAttempts, m.IndexTaskId, m.IndexStartedAt, m.IndexUpdatedAt, m.IndexEvidence, m.CreatedAt };
+    // The first approver owns the shared curriculum, not every contributor's draft.
+    // BlueprintApply creates one chapter parent per subject chapter, and one material per source.
+    private static async Task<IQueryable<CurriculumUnit>> VisibleUnitsAsync(ExamReadinessDbContext db,
+        Guid id, Guid actor, CancellationToken ct)
+    {
+        var units = db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == id);
+        if (!await BlueprintFlow.Managed(db, id, ct)) return units;
+        var owned = from u in units
+                    join l in db.LessonContents on u.Id equals l.CurriculumUnitId
+                    join m in db.LearningMaterials on l.SourceMaterialId equals m.Id
+                    where m.UploadedBy == actor
+                    select u;
+        return units.Where(u => owned.Any(child => child.Id == u.Id || child.ParentUnitId == u.Id));
+    }
+
     private static async Task<LessonDraftItem[]> ClassicDraftsAsync(ExamReadinessDbContext db,
         GenerationJobManifest job, CancellationToken ct)
     {
