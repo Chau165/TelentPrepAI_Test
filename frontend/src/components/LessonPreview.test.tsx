@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { it, expect } from 'vitest';
-import { LessonPreview } from './LessonPreview';
+import { LessonPreview, ReviewPanel } from './LessonPreview';
 
 function preview(type: string, payload: object, status = 'ready') {
   return render(<LessonPreview body="raw fallback" blocks={[{ id: 'a', type, payload, status }]} />).container;
@@ -36,4 +36,55 @@ it('ẩn mã cũ và giữ lời giảng', () => {
   const view = render(<LessonPreview body={'Bài học\n\n<script>attack()</script>\n\ntype: "line", data: {datasets: []}'} />).container;
   expect(view).toHaveTextContent('Bài học');
   expect(view).not.toHaveTextContent(/attack|datasets/);
+});
+
+it('dựng SVG tĩnh và sơ đồ có nhãn', () => {
+  const svg = preview('figure', { render_type: 'svg', code: {
+    content: '<svg viewBox="0 0 80 40"><g><circle r="3" stroke-width="2"/><text x="2">Điểm A</text></g></svg>'
+  } });
+  expect(svg.querySelector('svg circle')).toHaveAttribute('r','3');
+  expect(svg).toHaveTextContent('Điểm A');
+  expect(preview('figure', { render_type: 'mermaid', code: { content: 'graph LR;A[Đề bài] --> B[Lời giải]' } }))
+    .toHaveTextContent('Đề bài → Lời giải');
+  expect(preview('figure', { render_type: 'mermaid', code: { content: 'graph LR;click A attack' } }))
+    .toHaveTextContent('Không thể');
+});
+
+it('vẽ cột và bỏ cấu hình không có dữ liệu số', () => {
+  const chart = (data: unknown[]) => preview('figure', { render_type: 'chartjs', code: {
+    content: JSON.stringify({ type:'bar',data:{ labels:['x'], datasets:[{ label:'y',data }] } })
+  } });
+  expect(chart([-3]).querySelector('rect')).toBeTruthy();
+  expect(chart(['x'])).toHaveTextContent('Không thể');
+});
+
+it('đọc các khối học tập và dùng bản sửa của quản lý', () => {
+  expect(preview('callout',{label:'Ghi nhớ',body:'Có hai nghiệm'})).toHaveTextContent('Có hai nghiệm');
+  expect(preview('section',{subsections:[{heading:'Ví dụ',body:'Giải phương trình'}],key_takeaway:'Kết luận'}))
+    .toHaveTextContent('Kết luận');
+  expect(preview('quiz',{ questions:[{question:'Chọn số',options:{A:'2'},correct_answer:'A',explanation:'Số chẵn'}] }))
+    .toHaveTextContent('Số chẵn');
+  expect(preview('flash_cards',{cards:[{front:'Tổng',back:'5'}]})).toHaveTextContent('Tổng5');
+  const view = render(<LessonPreview blocks={[{ id:'b',type:'section',status:'ready',editedText:'Đã sửa',payload:{intro:'Cũ'} }]} />);
+  expect(view.container).toHaveTextContent('Đã sửa');
+  expect(view.container).not.toHaveTextContent('Cũ');
+});
+
+it('hiển thị bằng chứng, giải trình và mục chưa kiểm chứng', () => {
+  const view = render(<ReviewPanel row={{
+    quality:{state:'NEEDS_REVIEW',issues:[{blockId:'a',code:'LANGUAGE',severity:'REVIEW',evidence:'Kiểm tra'}],
+      claims:[{blockId:'a',origin:'SOURCE_DERIVED',evidence:[{pdfPage:3,snippet:'Parabol'}]}]},
+    resolution:{reviewer:'quản lý',reviewedAt:'2026-12-19',note:'Đã kiểm tra'},
+    coverage:[{label:'Bài A',pdfPage:null,state:'NOT_VERIFIABLE',blocks:[],excerpt:''}]
+  }} />);
+  expect(view.container).toHaveTextContent('PDF trang 3');
+  expect(view.container).toHaveTextContent('NOT_VERIFIABLE');
+  expect(view.container).toHaveTextContent('quản lý');
+});
+
+it('cô lập ảnh, liên kết và công thức lỗi', () => {
+  const view = preview('text',{body:'![hình](https://example.org) [x](https://example.org) '+String.raw`\(y=x^2\) $\badcommand{1}$`});
+  expect(view.querySelector('img,a')).toBeNull();
+  expect(view.querySelector('.katex')).toBeTruthy();
+  expect(view).toHaveTextContent('Công thức lỗi');
 });

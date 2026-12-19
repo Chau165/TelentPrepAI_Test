@@ -156,4 +156,35 @@ public class LessonQualityTests
         var b = Row().Blocks[0] with { Type = "figure", Payload = JsonSerializer.SerializeToElement(new { render_type,code=new { content } }) };
         Assert.Contains(LessonQuality.Check("",[b],true).Issues,i => i.Code == code);
     }
+
+    [Theory]
+    [InlineData("5x+3y=51; 2x+4y=30 nên x=9, y=3. Đính chính: x=57/7.", "SYSTEM")]
+    [InlineData("x² - 5x + 6 = 0 có nghiệm x₁ = 2, x₂ = 4", "ROOTS")]
+    [InlineData("x₁+x₂=b/a", "VIETE")]
+    [InlineData("Theo Vi-ét: x₁+x₂=-b/a", "VIETE_CONDITIONS")]
+    [InlineData("Tính 3 × 2 = 7", "ARITHMETIC")]
+    [InlineData("Ta được 15 nghìn đồng = 15 đồng", "UNITS")]
+    [InlineData("Đáp án sai, sửa lại kết quả", "CONTRADICTION")]
+    public void WorkedSolutions(string claim,string code) =>
+        Assert.Contains(LessonQuality.Check(claim, [], true).Issues,i => i.Code == code);
+
+    [Fact]
+    public void SnapshotSurvivesPublicationSync()
+    {
+        var row = Row() with { Resolution = new(Guid.NewGuid(),DateTime.UtcNow,"Đối chiếu trực tiếp") };
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var draft = new TPAI.Module.ExamReadiness.Domain.LessonContent {
+            Id = Guid.NewGuid(), CurriculumUnitId = row.Id, SourceMaterialId = row.SourceId,
+            Title = row.Title, ContentType = "TEXT", ApprovalStatus = "DRAFT",
+            ContentJson = JsonSerializer.Serialize(new { row.Title, row.Body, row.Blocks, row.SourceAnchors,
+                row.SchemaVersion, row.Resolution, row.Kb,
+                provenance = new { deepTutorBookId = row.Book, pageId = row.Page, sourceId = row.SourceId, sha256 = row.Hash } },web)
+        };
+        var json = BlueprintApply.SynchronizeLessonCitations(draft,row);
+        var saved = JsonDocument.Parse(json).RootElement;
+        Assert.Equal(2,saved.GetProperty("blocks").GetArrayLength());
+        Assert.Equal("VERIFIED",saved.GetProperty("citations")[0].GetProperty("status").GetString());
+        draft.ContentJson = json.Replace("\"id\":\"a\"", "\"id\":\"other\"");
+        Assert.Throws<AcademicValidationException>(() => BlueprintApply.SynchronizeLessonCitations(draft,row));
+    }
 }
