@@ -31,7 +31,7 @@ public static class BlueprintApply
         foreach (var row in rows)
         {
             LessonQuality.RequireReview(row);
-            if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null))
+            if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null || b.EditedFigureContent != null))
                 ValidateLessonCitations(ExtractRequiredLessonCitations(row));
         }
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);

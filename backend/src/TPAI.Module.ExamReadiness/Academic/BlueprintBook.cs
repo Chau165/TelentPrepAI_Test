@@ -90,12 +90,29 @@ public static class BlueprintBook
                         throw new AcademicValidationException("Sai danh sách khối.");
                     blocks = blocks.Zip(next.Blocks, (b, edit) =>
                     {
-                        if (edit.EditedText == b.EditedText) return b;
-                        if (b.Type is not ("text" or "section" or "callout" or "markdown" or "user_note") ||
-                            edit.EditedText != null && !NonEmpty(edit.EditedText, 100000))
-                            throw new AcademicValidationException("Nội dung sửa không hợp lệ.");
+                        var textChanged = edit.EditedText != b.EditedText;
+                        var figureChanged = edit.EditedFigureContent != b.EditedFigureContent;
+                        if (!textChanged && !figureChanged) return b;
+                        if (textChanged && figureChanged)
+                            throw new AcademicValidationException("Không sửa đồng thời văn bản và dữ liệu hình trên cùng một khối.");
+                        if (textChanged)
+                        {
+                            if (b.Type is not ("text" or "section" or "callout" or "markdown" or "user_note") ||
+                                edit.EditedText != null && !NonEmpty(edit.EditedText, 100000))
+                                throw new AcademicValidationException("Nội dung sửa không hợp lệ.");
+                            changed.Add(b);
+                            return b with { EditedText = edit.EditedText };
+                        }
+                        if (b.Type != "figure" || LessonBlock.Field(b.Payload, "render_type") != "chartjs")
+                            throw new AcademicValidationException("Chỉ hỗ trợ chỉnh sửa phiên bản cho khối biểu đồ chartjs.");
+                        if (edit.EditedFigureContent != null)
+                        {
+                            var check = ChartNormalizer.Normalize(edit.EditedFigureContent);
+                            if (!check.IsSupported)
+                                throw new AcademicValidationException($"Dữ liệu biểu đồ không hợp lệ ({check.ErrorCode}): {check.Message}");
+                        }
                         changed.Add(b);
-                        return b with { EditedText = edit.EditedText };
+                        return b with { EditedFigureContent = edit.EditedFigureContent };
                     }).ToArray();
                 }
             }

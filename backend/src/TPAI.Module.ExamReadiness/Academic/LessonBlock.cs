@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace TPAI.Module.ExamReadiness.Academic;
 
 public record LessonBlock(string Id, string Type, string Status, string Title, JsonElement Payload,
-    JsonElement[] SourceAnchors, string Text, string? Error, string? EditedText = null)
+    JsonElement[] SourceAnchors, string Text, string? Error, string? EditedText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EditedFigureContent = null)
 {
     public static string Field(JsonElement e, string key) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String

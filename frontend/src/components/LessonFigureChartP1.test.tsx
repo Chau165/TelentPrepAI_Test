@@ -1,7 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import rawManifest from '../../../docs/testing/fixtures/deeptutor-charts/parity-fixtures.json';
 import { LessonPreview } from './LessonPreview';
 
 interface ParityFixture {
@@ -25,8 +24,7 @@ interface ParityFixture {
   rawJson: string;
 }
 
-const fixturesPath = path.resolve(__dirname, '../../../docs/testing/fixtures/deeptutor-charts/parity-fixtures.json');
-const manifest = JSON.parse(fs.readFileSync(fixturesPath, 'utf8')) as { fixtures: ParityFixture[] };
+const manifest = rawManifest as { fixtures: ParityFixture[] };
 
 function renderChartFigure(rawJson: string) {
   return render(
@@ -107,6 +105,7 @@ describe('DeepTutor Chart.js P1 contract parity & quadratic geometry', () => {
     const sxPos2 = Number(samples[2].getAttribute('cx'));
     const syPos2 = Number(samples[2].getAttribute('cy')); // y = 4
 
+    expect(sxNeg2).toBeLessThan(sxZero);
     expect(syNeg2).toBeLessThan(syZero);
     expect(syPos2).toBeCloseTo(syNeg2, 3);
 

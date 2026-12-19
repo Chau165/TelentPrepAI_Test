@@ -12,7 +12,7 @@ import './LessonPreview.css';
 type Data = Record<string,unknown>;
 export type LessonBlock = {
   id: string; type: string; status: string; payload: Data; title?: string;
-  error?: string; text?: string; editedText?: string | null; sourceAnchors?: Data[];
+  error?: string; text?: string; editedText?: string | null; editedFigureContent?: string | null; sourceAnchors?: Data[];
 };
 export type LessonReview = {
   blocks?: LessonBlock[];
@@ -67,7 +67,7 @@ function Block({ block }: { block:LessonBlock }) {
     case 'section': return <>{prose(p.intro)}{list(p.subsections).map((s,i) =>
       <section key={i}><div className="font-semibold">{prose(s.heading)}</div>{prose(s.body)}</section>)}
       {prose(p.key_takeaway)}</>;
-    case 'figure': return <><LessonFigure content={code} format={str(p.render_type)} />{prose(p.description)}</>;
+    case 'figure': return <><LessonFigure content={block.editedFigureContent ?? code} format={str(p.render_type)} />{prose(p.description)}</>;
     case 'interactive': return <p>Bản tương tác HTML đã tắt để bảo vệ phiên làm việc.</p>;
     case 'code': return <pre><code>{code}</code></pre>;
     case 'quiz': return <ol>{list(p.questions).map((q,i) => <li key={i}>{prose(q.question || q.stem)}
