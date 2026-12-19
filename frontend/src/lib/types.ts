@@ -280,6 +280,14 @@ export interface GenerationJob {
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
+  targetKind?: 'BLUEPRINT_FLOW' | 'CURRICULUM' | string;
+  flowId?: string | null;
+  targetName?: string | null;
+  linkedCurriculumVersionId?: string | null;
+  isBlueprintManaged?: boolean;
+  flowRevision?: number | null;
+  flowApproved?: boolean;
+  flowPublished?: boolean;
 }
 
 export interface QuestionSummary {

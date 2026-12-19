@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { academicApi, request } from '../../lib/academicApi';
 import { toUserMessage } from '../../lib/format';
@@ -136,7 +136,11 @@ const generationProgressFor = (job?: GenerationJobSummary) => {
 
 export function BlueprintPage() {
   const cache = useQueryClient();
-  const [id, setId] = useState('');
+  const initialFlowId = useRef(
+    typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('flowId') ?? '') : ''
+  );
+  const initialStepApplied = useRef(!initialFlowId.current);
+  const [id, setId] = useState(() => initialFlowId.current);
   const [step, setStep] = useState(0);
   function go(n: number) {
     setStep(n);
@@ -252,6 +256,12 @@ export function BlueprintPage() {
   });
   const canPublish = sourceReviewed && citationsReviewed;
   const max = flow?.revision ? 4 : id ? 1 : 0;
+
+  useEffect(() => {
+    if (!flow || initialStepApplied.current || flow.id !== initialFlowId.current) return;
+    initialStepApplied.current = true;
+    setStep(flow.approvedAt ? 4 : flow.revision ? 2 : 1);
+  }, [flow]);
 
   useEffect(() => {
     if (!flow) return;

@@ -245,6 +245,8 @@ export const academicApi = {
     request<GenerationJob>(`/api/academic/curricula/${curriculumId}/generate-draft`, jsonBody('POST', body)),
   listJobs: () => request<GenerationJob[]>('/api/academic/generation-jobs'),
   getJob: (id: string) => request<GenerationJob>(`/api/academic/generation-jobs/${id}`),
+  listJobLessonDrafts: (jobId: string) =>
+    request<LessonDraft[]>(`/api/academic/generation-jobs/${jobId}/lesson-drafts`),
 
   // Questions & review
   listQuestions: () => request<QuestionSummary[]>('/api/academic/questions'),

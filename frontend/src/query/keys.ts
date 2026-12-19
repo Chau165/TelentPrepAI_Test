@@ -20,6 +20,7 @@ export const queryKeys = {
   sourceStatus: (id: string) => ['sources', id, 'status'] as const,
   jobs: ['jobs'] as const,
   job: (id: string) => ['jobs', id] as const,
+  jobLessonDrafts: (jobId: string) => ['jobs', jobId, 'lesson-drafts'] as const,
   questions: ['questions'] as const,
   question: (id: string) => ['questions', id] as const,
   readiness: (deep: boolean) => ['readiness', deep ? 'deep' : 'basic'] as const,

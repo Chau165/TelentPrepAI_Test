@@ -86,6 +86,14 @@ export function useLessonDrafts(curriculumId: string | null) {
   });
 }
 
+export function useJobLessonDrafts(jobId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.jobLessonDrafts(jobId ?? ''),
+    queryFn: () => academicApi.listJobLessonDrafts(jobId!),
+    enabled: !!jobId && enabled
+  });
+}
+
 export function useSources() {
   return useQuery({
     queryKey: queryKeys.sources,
