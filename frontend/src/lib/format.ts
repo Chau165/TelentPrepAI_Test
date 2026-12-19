@@ -211,7 +211,7 @@ export function parseLessonContent(contentJson: string | null): {
     const data = parsed as LessonContentData;
     return {
       data,
-      error: typeof data.body === 'string' ? null : 'Nội dung bài học chưa có trường văn bản (body).',
+      error: typeof data.body === 'string' || (Array.isArray(data.blocks) && data.blocks.length > 0) ? null : 'Nội dung bài học chưa có trường văn bản (body).',
       body: typeof data.body === 'string' ? data.body : ''
     };
   } catch {

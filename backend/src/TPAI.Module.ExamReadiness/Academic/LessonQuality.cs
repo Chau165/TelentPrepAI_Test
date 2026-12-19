@@ -174,19 +174,43 @@ public static class LessonQuality
             throw new AcademicValidationException("Cần sửa lỗi học thuật hoặc định dạng trước khi xuất bản.");
     }
 
+    // Mirrors LessonFigure. Only data, never configuration, callbacks or provider code.
     static bool ValidChart(string content)
     {
+        static bool Only(JsonElement obj, params string[] keys) =>
+            obj.ValueKind == JsonValueKind.Object && obj.EnumerateObject().All(p => keys.Contains(p.Name));
+        static bool Number(JsonElement v) => v.ValueKind == JsonValueKind.Number &&
+            v.TryGetDouble(out var n) && double.IsFinite(n) && Math.Abs(n) <= 1e9;
+        static bool Label(JsonElement v) => v.ValueKind == JsonValueKind.String &&
+            v.GetString() is { Length: > 0 and <= 40 } text &&
+            !Regex.IsMatch(text, @"[<>{}\[\]();:\x00-\x1f]|(?i:on\w+\s*=|javascript|__proto__)");
+        static bool Point(JsonElement v) => Only(v,"x","y") &&
+            v.TryGetProperty("x", out var x) && Number(x) && v.TryGetProperty("y", out var y) && Number(y);
+
+        if (content.Length > 128000) return false;
         try
         {
             using var doc = JsonDocument.Parse(content);
             var root = doc.RootElement;
-            if (Field(root,"type") is not ("line" or "bar") || !root.TryGetProperty("data",out var data)) return false;
-            var labels = Items(data,"labels");
-            var sets = Items(data,"datasets");
-            return labels.Length is > 0 and <= 100 && sets.Length is > 0 and <= 8 &&
-                sets.All(s => Items(s,"data").Length == labels.Length && Items(s,"data").All(v =>
-                    v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n) && Math.Abs(n) <= 1e9));
+            if (!Only(root,"type","data") || !root.TryGetProperty("type",out var kind) ||
+                kind.ValueKind != JsonValueKind.String || kind.GetString() is not ("line" or "bar" or "scatter") ||
+                !root.TryGetProperty("data",out var data) || !Only(data,"labels","datasets")) return false;
+            var category = data.TryGetProperty("labels",out var labels);
+            if (category ? kind.GetString() == "scatter" || labels.ValueKind != JsonValueKind.Array ||
+                labels.GetArrayLength() is < 1 or > 100 || !labels.EnumerateArray().All(l => Number(l) || Label(l))
+                : kind.GetString() == "bar") return false;
+            if (!data.TryGetProperty("datasets",out var sets) || sets.ValueKind != JsonValueKind.Array ||
+                sets.GetArrayLength() is < 1 or > 8) return false;
+            foreach (var set in sets.EnumerateArray())
+            {
+                if (!Only(set,"label","data") || set.TryGetProperty("label",out var label) && !Label(label) ||
+                    !set.TryGetProperty("data",out var points) || points.ValueKind != JsonValueKind.Array ||
+                    points.GetArrayLength() is < 1 or > 100) return false;
+                if (category ? points.GetArrayLength() != labels.GetArrayLength() || !points.EnumerateArray().All(Number)
+                    : !points.EnumerateArray().All(Point)) return false;
+            }
+            return true;
         }
-        catch (JsonException) { return false; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
     }
 }

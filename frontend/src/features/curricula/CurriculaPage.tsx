@@ -10,8 +10,7 @@ import { queryKeys } from '../../query/keys';
 import { useToast } from '../../components/ui/Toast';
 import { Button, EmptyState, ErrorState, FormField, InlineAlert, LoadingState, PageHeader, SectionCard, Select, StatusBadge, TableWrapper, Td, TextInput, Textarea, Th } from '../../components/ui/primitives';
 import { Modal } from '../../components/ui/Modal';
-import { JsonDisclosure } from '../../components/ui/JsonDisclosure';
-import { LessonPreview } from '../../components/LessonPreview';
+import { LessonPreview, LessonAudit } from '../../components/LessonPreview';
 
 export const CurriculaPage: React.FC = () => {
   const curricula = useCurricula();
@@ -141,7 +140,7 @@ export const CurriculumDetailPage: React.FC = () => {
           {units.isPending ? <LoadingState label="Đang tải cấu trúc…" rows={3} /> : units.isError ? <ErrorState message={toUserMessage(units.error)} onRetry={() => void units.refetch()} /> : !units.data?.length ? <EmptyState title="Chưa có cấu trúc" description="Thêm chương đầu tiên để tạo chương trình học." action={curriculum.status === 'DRAFT' ? <Button onClick={() => setUnitOpen(true)}>Thêm đơn vị đầu tiên</Button> : undefined} /> : <UnitTree units={units.data} lessons={lessons.data ?? []} />}
         </SectionCard>
         <SectionCard title="Bài học nháp & nội dung" description="Nội dung sinh bởi AI là DRAFT và cần người biên tập. Chỉ chỉnh sửa được khi chương trình còn DRAFT.">
-          {lessons.isPending ? <LoadingState label="Đang tải bài học…" rows={3} /> : lessons.isError ? <ErrorState message={toUserMessage(lessons.error)} onRetry={() => void lessons.refetch()} /> : !lessons.data?.length ? <EmptyState title="Chưa có bài học nội dung" description="Thêm đơn vị LESSON hoặc dùng AI Studio để tạo bản nháp từ tài liệu đã lập chỉ mục." action={<Link to="/academic/ai-studio" className="button-link-primary inline-flex items-center gap-2"><WandSparkles aria-hidden className="h-4 w-4" />Mở AI Studio</Link>} /> : <div className="space-y-3">{lessons.data.map((lesson) => <LessonCard key={lesson.lessonId} lesson={lesson} editable={curriculum.status === 'DRAFT'} onEdit={() => openLessonEdit(lesson)} />)}</div>}
+          {lessons.isPending ? <LoadingState label="Đang tải bài học…" rows={3} /> : lessons.isError ? <ErrorState message={toUserMessage(lessons.error)} onRetry={() => void lessons.refetch()} /> : !lessons.data?.length ? <EmptyState title="Chưa có bài học nội dung" description="Thêm đơn vị LESSON hoặc dùng AI Studio để tạo bản nháp từ tài liệu đã lập chỉ mục." action={<Link to="/academic/ai-studio" className="button-link-primary inline-flex items-center gap-2"><WandSparkles aria-hidden className="h-4 w-4" />Mở AI Studio</Link>} /> : <div className="space-y-3">{lessons.data.map((lesson) => <LessonCard key={lesson.lessonId} lesson={lesson} editable={curriculum.status === 'DRAFT' && !curriculum.code.startsWith('BP-')} onEdit={() => openLessonEdit(lesson)} />)}</div>}
         </SectionCard>
       </div>
 
@@ -189,7 +188,6 @@ const LessonCard: React.FC<{ lesson: LessonDraft; editable: boolean; onEdit: () 
   return <article className="rounded-xl border border-slate-200 p-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{unitTypeLabel(lesson.unitType)} · {lesson.unitTitle}</p><h3 className="mt-1 text-sm font-semibold text-slate-900">{lesson.lessonTitle}</h3></div><div className="flex items-center gap-2"><StatusBadge tone={lesson.approvalStatus === 'DRAFT' ? 'warning' : 'neutral'}>{lesson.approvalStatus === 'DRAFT' ? 'Bản nháp' : lesson.approvalStatus}</StatusBadge>{editable && lesson.approvalStatus === 'DRAFT' && <Button size="sm" variant="secondary" onClick={onEdit}>Biên tập</Button>}</div></div>
     {content && (content.body || Array.isArray(content.blocks)) ? <div className="mt-3 max-h-64 overflow-auto rounded-lg bg-slate-50 p-3"><LessonPreview body={content.body} blocks={content.blocks} /></div> : <p className="mt-3 text-sm text-slate-500">{parsed.error ?? 'Bài học chưa có nội dung văn bản.'}</p>}
-    {content?.citations?.length ? <div className="mt-3"><p className="text-xs font-semibold text-slate-600">Trích dẫn nguồn</p><ul className="mt-1 list-disc pl-5 text-xs leading-relaxed text-slate-600">{content.citations.map((citation, index) => <li key={index}>{citation.value} <span className={citation.status === 'VERIFIED_SOURCE_MATCH' ? 'font-medium text-emerald-700' : 'font-medium text-amber-700'}>({citation.status === 'VERIFIED_SOURCE_MATCH' ? 'đã đối chiếu nguồn' : 'chưa xác minh'})</span></li>)}</ul></div> : null}
-    {lesson.contentJson && <div className="mt-3"><JsonDisclosure value={content?.provenance ?? parsed.data ?? lesson.contentJson} label="Thông tin nguồn và cấu trúc nội dung" /></div>}
+    {content && <LessonAudit content={content} />}
   </article>;
 };

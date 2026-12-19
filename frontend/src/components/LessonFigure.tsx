@@ -2,37 +2,66 @@ import { createElement, type ReactNode } from 'react';
 
 const colors = ['#0369a1','#b45309','#15803d','#7e22ce','#be123c','#0f766e','#4338ca','#713f12'];
 
+type Point = { x: number; y: number };
+type Series = { label: string; points: Point[] };
+
+// Same allowlist as LessonQuality.ValidChart. Keep the provider's point order.
 function chart(content: string) {
-  const { type, data } = JSON.parse(content);
-  const { labels, datasets } = data;
-  if (!['line','bar'].includes(type) || !Array.isArray(labels) || !labels.length || labels.length > 100 ||
-    !labels.every(v => ['number','string'].includes(typeof v) && String(v).length <= 40) ||
-    !Array.isArray(datasets) || !datasets.length || datasets.length > colors.length ||
-    !datasets.every(d => Array.isArray(d.data) && d.data.length === labels.length &&
-      d.data.every((n: unknown) => typeof n === 'number' && Math.abs(n) <= 1e9))) return null;
-  const values = datasets.flatMap(d => d.data);
-  const low = Math.min(0,...values);
-  const high = Math.max(0,...values);
-  const x = (i: number) => 60 + 520 * (i + .5) / labels.length;
-  const y = (v: number) => 238 - 210 * ((v - low) / (high - low || 1));
-  const width = 400 / labels.length / datasets.length;
+  const only = (v: unknown, ...keys: string[]): v is Record<string, unknown> =>
+    !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every(k => keys.includes(k));
+  const number = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9;
+  const label = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 40 &&
+    !/[<>{}\[\]();:\x00-\x1f]|on\w+\s*=|javascript|__proto__/i.test(s);
+  const root: unknown = JSON.parse(content);
+  if (!only(root,'type','data') || !only(root.data,'labels','datasets')) return null;
+  const { type, data: { labels, datasets } } = root;
+  const xy = labels === undefined;
+  if (type !== 'line' && type !== 'bar' && type !== 'scatter') return null;
+  if (xy ? type === 'bar' : type === 'scatter' || !Array.isArray(labels) || !labels.length ||
+    labels.length > 100 || !labels.every(l => number(l) || label(l))) return null;
+  if (!Array.isArray(datasets) || !datasets.length || datasets.length > colors.length) return null;
+  const categories = Array.isArray(labels) ? labels : [];
+  const series: Series[] = [];
+  for (const set of datasets) {
+    if (!only(set,'label','data') || (set.label !== undefined && !label(set.label)) ||
+      !Array.isArray(set.data) || !set.data.length || set.data.length > 100 ||
+      (!xy && set.data.length !== categories.length)) return null;
+    const points: Point[] = [];
+    for (const v of set.data) {
+      if (xy && only(v,'x','y') && number(v.x) && number(v.y)) points.push({x:v.x,y:v.y});
+      else if (!xy && number(v)) points.push({x:points.length,y:v});
+      else return null;
+    }
+    series.push({label:set.label ?? 'Dãy '+(series.length+1), points});
+  }
+  const all = series.flatMap(d => d.points);
+  const xs = all.map(p => p.x), ys = all.map(p => p.y);
+  const left = Math.min(0,...xs), right = Math.max(0,...xs);
+  const low = Math.min(0,...ys), high = Math.max(0,...ys);
+  const x = (v: number) => 60 + 520 * (xy ? (v-left)/(right-left || 1) : (v+.5)/categories.length);
+  const y = (v: number) => 238 - 210 * ((v-low)/(high-low || 1));
+  const width = 400 / (categories.length || 1) / series.length;
+  const ticks = xy ? [...new Set([left,0,right])] : categories;
+  const value = (p:Point) => (xy ? p.x : categories[p.x])+' → '+p.y;
   return <>
     <svg viewBox="0 0 600 280" role="img" aria-label="Biểu đồ dữ liệu" className="w-full">
-      <path d={'M60 28V238 M60 '+y(0)+'H580'} stroke="currentColor" fill="none" />
+      <path d={'M'+(xy ? x(0) : 60)+' 28V238 M60 '+y(0)+'H580'} stroke="currentColor" fill="none" />
       {[...new Set([low,0,high])].map(n => <text key={n} x="55" y={y(n)} textAnchor="end" fontSize="12">{n}</text>)}
-      {labels.map((s,i) => i % Math.ceil(labels.length/10) === 0 &&
-        <text key={i} x={x(i)} y="262" textAnchor="middle" fontSize="12">{s}</text>)}
-      {datasets.map((d,k) => <g key={k} fill={colors[k]}>
-        {type === 'line' && <polyline points={d.data.map((v:number,i:number) => x(i)+','+y(v)).join(' ')}
+      {ticks.map((s,i) => i % Math.ceil(ticks.length/10) === 0 &&
+        <text key={i} x={x(xy ? s : i)} y="262" textAnchor="middle" fontSize="12">{s}</text>)}
+      {series.map(({points,label},k) => <g key={k} fill={colors[k]}>
+        {type === 'line' && <polyline points={points.map(p => x(p.x)+','+y(p.y)).join(' ')}
           stroke={colors[k]} strokeWidth="2" fill="none" />}
-        {d.data.map((v:number,i:number) => type === 'line' ?
-          <circle key={i} cx={x(i)} cy={y(v)} r="4"><title>{labels[i]} · {v}</title></circle> :
-          <rect key={i} x={x(i)+(k-datasets.length/2)*width} width={width} y={Math.min(y(v),y(0))} height={Math.abs(y(v)-y(0))} />)}
+        {points.map((p,i) => type !== 'bar' ?
+          <circle key={i} cx={x(p.x)} cy={y(p.y)} r="4"><title>{label} · {value(p)}</title></circle> :
+          <rect key={i} x={x(i)+(k-series.length/2)*width} width={width} y={Math.min(y(p.y),y(0))} height={Math.abs(y(p.y)-y(0))} />)}
       </g>)}
     </svg>
-    <details><summary>Bảng dữ liệu</summary><table><tbody>{datasets.map((d,k) =>
-      <tr key={k}><th style={{color:colors[k]}}>{typeof d.label === 'string' ? d.label : 'Dãy '+(k+1)}</th>
-        {labels.map((s,i) => <td key={i}>{s} → {d.data[i]}</td>)}</tr>)}</tbody></table></details>
+    {xy && type === 'line' && <figcaption>Các đoạn thẳng nối điểm mẫu theo thứ tự dữ liệu.</figcaption>}
+    <details><summary>Bảng dữ liệu</summary><table>
+      <caption>{xy ? 'Tọa độ x → y' : 'Nhãn → giá trị'}</caption>
+      <tbody>{series.map((d,k) => <tr key={k}><th scope="row" style={{color:colors[k]}}>{d.label}</th>
+        {d.points.map((p,i) => <td key={i}>{value(p)}</td>)}</tr>)}</tbody></table></details>
   </>;
 }
 
