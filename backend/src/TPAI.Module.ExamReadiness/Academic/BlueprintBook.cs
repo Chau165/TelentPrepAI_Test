@@ -132,11 +132,11 @@ public static class BlueprintBook
             Field(skill, "name"), Strings(skill, "objectives").Length > 0 ? Strings(skill, "objectives") :
                 Field(skill, "objective") is { Length: > 0 } objective ? [objective] : [])).ToArray();
     }
+    private static IEnumerable<JsonElement> ArrayItems(JsonElement element, string key) =>
+        element.TryGetProperty(key, out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray() : [];
+
     private static BlueprintTaxonomyProposal PageTaxonomy(JsonElement page, JsonElement chapter, string subject, string kb)
     {
-        static IEnumerable<JsonElement> ArrayItems(JsonElement element, string key) =>
-            element.TryGetProperty(key, out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray() : [];
-
         var anchors = ArrayItems(chapter, "source_anchors")
             .Concat(ArrayItems(page, "source_anchors"))
             .Concat(ArrayItems(page, "blocks").SelectMany(block => ArrayItems(block, "source_anchors")))
@@ -190,6 +190,101 @@ public static class BlueprintBook
             throw new AcademicValidationException("Trang không khớp sách hoặc chương DeepTutor.");
     }
 
+    private static bool AuthenticationError(string error) =>
+        error.Contains("401") || error.Contains("403") || error.Contains("unauthorized", StringComparison.OrdinalIgnoreCase);
+
+    private static (string Message, bool Retry) PageFailure(JsonElement page)
+    {
+        var blocks = ArrayItems(page, "blocks").ToArray();
+        var pageError = Field(page, "error");
+        if (AuthenticationError(pageError)) return ("lỗi xác thực nhà cung cấp", false);
+        var messages = new HashSet<string>();
+        var retry = true;
+        foreach (var block in blocks)
+        {
+            var failure = block.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+                meta.TryGetProperty("failure", out var f) && f.ValueKind == JsonValueKind.Object ? f : default;
+            if (Field(block, "status") == "ready" && Field(block, "error") == "" && failure.ValueKind == JsonValueKind.Undefined)
+                continue;
+            var kind = Field(failure, "kind");
+            var error = Field(block, "error") + " " + Field(failure, "message");
+            var auth = AuthenticationError(error);
+            var transient = kind is "rate_limit" or "timeout" or "provider_error";
+            retry &= !auth && transient && (!failure.TryGetProperty("retryable", out var flag) || flag.ValueKind == JsonValueKind.True);
+            messages.Add(auth ? "lỗi xác thực nhà cung cấp" : kind switch
+            {
+                "rate_limit" => "nhà cung cấp giới hạn yêu cầu",
+                "timeout" => "nhà cung cấp quá thời gian phản hồi",
+                "provider_error" => "lỗi nhà cung cấp",
+                _ => "khối nội dung lỗi hoặc chưa hoàn tất"
+            });
+        }
+        if (messages.Count == 0 && (Field(page, "status") != "ready" || blocks.Length == 0 || Field(page, "error") != ""))
+        {
+            if (pageError.Contains("429")) return ("nhà cung cấp giới hạn yêu cầu", true);
+            if (pageError.Contains("timeout", StringComparison.OrdinalIgnoreCase)) return ("nhà cung cấp quá thời gian phản hồi", true);
+            return ("nội dung trang thiếu hoặc lỗi", false);
+        }
+        return (string.Join(", ", messages), retry);
+    }
+
+    private static async Task<JsonElement> ReadyPage(IAcademicContentGenerationPort ai, string book, string page,
+        string chapter, bool retry, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(ai.PageTimeout);
+        var token = deadline.Token;
+        try
+        {
+            var requested = false;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var json = await ai.GetPageAsync(book, page, token)
+                    ?? throw new AcademicValidationException($"Không tìm thấy trang DeepTutor {page}.");
+                var payload = json.TryGetProperty("page", out var inner) ? inner : json;
+                ValidatePageIdentity(payload, page, book, chapter);
+                var status = Field(payload, "status");
+                var failed = status is "partial" or "error";
+                if (status == "ready" || failed)
+                {
+                    var issue = PageFailure(payload);
+                    if (issue.Message == "") return json;
+                    if (!failed || !retry || requested || !issue.Retry)
+                        throw new AcademicValidationException($"Trang {page}: {issue.Message}. " +
+                            (failed && issue.Retry ? "Thử lại sau khi dịch vụ phục hồi." : "Kiểm tra trang trong DeepTutor."));
+                }
+                else if (status is not ("planning" or "generating" or "pending"))
+                    throw new AcademicValidationException($"Trạng thái trang {page} không hợp lệ.");
+
+                // confirm-spine schedules every page. Never race the book worker or override a pause.
+                var snapshot = await ai.GetBookAsync(book, token)
+                    ?? throw new AcademicValidationException("Không đọc được trạng thái sách DeepTutor.");
+                var info = snapshot.TryGetProperty("book", out var nested) ? nested : snapshot;
+                var state = Field(info, "status");
+                snapshot.TryGetProperty("generation", out var progress);
+                if (state is "paused" or "error" or "archived" || Field(progress, "pause_reason") != "")
+                    throw new AcademicValidationException("Sách đã dừng. Kiểm tra lý do và tiếp tục trong DeepTutor trước khi thử lại.");
+                var idle = state is "ready" or "spine_ready" ||
+                    (state == "compiling" && progress.ValueKind == JsonValueKind.Object &&
+                    progress.TryGetProperty("working", out var working) && working.ValueKind == JsonValueKind.False);
+                var interrupted = progress.ValueKind == JsonValueKind.Object &&
+                    progress.TryGetProperty("interrupted", out var stopped) && stopped.ValueKind == JsonValueKind.True;
+                if (!requested && idle && (status == "pending" || failed || (retry && interrupted)))
+                {
+                    requested = true;
+                    await ai.CompilePageAsync(book, page, token);
+                    continue; // Re-read persisted state, including block errors.
+                }
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new AcademicValidationException($"Quá thời gian chờ trang {page}. Thử lại để tiếp tục sách hiện tại.");
+        }
+    }
+
     public static async Task<BlueprintLesson[]> Generate(FlowRow flow, BlueprintLesson[] previous, BlueprintEdit change,
         SourceStagingService staging, IAcademicSourceIngestionPort ingestion, IAcademicContentGenerationPort ai, CancellationToken ct)
     {
@@ -208,6 +303,7 @@ public static class BlueprintBook
             throw new AcademicValidationException("Tác vụ không khớp người tạo hoặc nguồn tài liệu.");
         try
         {
+            var retry = job.Status == "FAILED" && job.Stage == "COMPILING_PAGES";
             job.Status = "RUNNING"; job.LastError = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
             await staging.SaveJobAsync(job, ct);
             if (!(await ingestion.GetKnowledgeHealthAsync(ct)).Healthy || !(await ai.GetBooksHealthAsync(ct)).Healthy)
@@ -262,14 +358,9 @@ public static class BlueprintBook
             var rows = new List<BlueprintLesson>();
             foreach (var (ch, page) in pages)
             {
-                var json = await ai.GetPageAsync(book, page, ct);
-                if (json == null || Field(json.Value.TryGetProperty("page", out var raw) ? raw : json.Value, "status") is "pending" or "partial" or "error")
-                    json = await ai.CompilePageAsync(book, page, ct);
-                var lesson = BookContentExtractor.ExtractLessons(json.Value).First();
-                var payload = json.Value.TryGetProperty("page", out var inner) ? inner : json.Value;
-                if (Field(payload, "status") != "ready")
-                    throw new AcademicValidationException("Trang DeepTutor chưa hoàn tất hoặc chỉ sinh được một phần. Thử lại để tiếp tục.");
-                ValidatePageIdentity(payload, page, book, Field(ch, "id"));
+                var json = await ReadyPage(ai, book, page, Field(ch, "id"), retry, ct);
+                var payload = json.TryGetProperty("page", out var inner) ? inner : json;
+                var lesson = BookContentExtractor.ExtractLessons(json).First();
                 var chapter = Field(ch, "title");
                 var taxonomy = PageTaxonomy(payload, ch, flow.Subject, m.KnowledgeBaseName!);
                 var objective = string.Join("\n", taxonomy.Objectives);
@@ -325,7 +416,17 @@ public static class BlueprintBook
         catch (Exception ex)
         {
             job.Status = ex is DeepTutorConfigurationException ? "BLOCKED" : "FAILED";
-            job.LastError = ex is AcademicValidationException ? ex.Message : "DeepTutor chưa cung cấp đủ nội dung hợp lệ.";
+            job.LastError = ex switch
+            {
+                AcademicValidationException => ex.Message,
+                OperationCanceledException when ct.IsCancellationRequested => "Đã hủy chờ DeepTutor. Có thể thử lại để tiếp tục.",
+                OperationCanceledException => "Quá thời gian chờ DeepTutor. Thử lại để tiếp tục.",
+                DeepTutorUpstreamException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden }
+                    => "Lỗi xác thực DeepTutor. Kiểm tra tài khoản dịch vụ.",
+                DeepTutorUpstreamException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
+                    => "DeepTutor giới hạn yêu cầu. Thử lại sau.",
+                _ => "DeepTutor chưa cung cấp đủ nội dung hợp lệ."
+            };
             await staging.SaveJobAsync(job, CancellationToken.None);
             throw;
         }

@@ -30,6 +30,7 @@ public interface IAcademicSourceIngestionPort
 /// <summary>Port: ask DeepTutor for a candidate book proposal/spine (suggestion material only, never official content).</summary>
 public interface IAcademicContentGenerationPort
 {
+    TimeSpan PageTimeout => TimeSpan.FromMinutes(10);
     Task<DeepTutorHealth> GetBooksHealthAsync(CancellationToken ct);
     Task<JsonElement> CreateBookAsync(IReadOnlyList<string> knowledgeBases, string userIntent, string language, CancellationToken ct);
     Task<JsonElement> ConfirmProposalAsync(string bookId, JsonElement proposal, CancellationToken ct);
@@ -49,6 +50,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
 {
     private readonly HttpClient http;
     private readonly DeepTutorOptions options;
+    public TimeSpan PageTimeout => TimeSpan.FromSeconds(Math.Clamp(options.GenerationTimeoutSeconds, 1, 3600));
 
     public DeepTutorClient(HttpClient http, DeepTutorOptions options)
     {
@@ -192,13 +194,15 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     public async Task<JsonElement?> GetBookAsync(string bookId, CancellationToken ct)
     {
         using var response = await SendAsync(() => null, HttpMethod.Get, $"/api/books/{Uri.EscapeDataString(bookId)}", ct);
-        return response.IsSuccessStatusCode ? JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.Clone() : null;
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        return await ReadJsonOrThrowAsync(response, ct);
     }
 
     public async Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct)
     {
         using var response = await SendAsync(() => null, HttpMethod.Get, $"/api/books/{Uri.EscapeDataString(bookId)}/spine", ct);
-        return response.IsSuccessStatusCode ? JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement.Clone() : null;
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        return await ReadJsonOrThrowAsync(response, ct);
     }
 
     public async Task<JsonElement> CompilePageAsync(string bookId, string pageId, CancellationToken ct)
@@ -285,7 +289,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     {
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new DeepTutorUpstreamException($"DeepTutor {(int)response.StatusCode}: {Redact(Truncate(body, 300))}");
+            throw new DeepTutorUpstreamException($"DeepTutor HTTP {(int)response.StatusCode}") { StatusCode = response.StatusCode };
         return JsonDocument.Parse(body).RootElement.Clone();
     }
 
@@ -313,7 +317,10 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     }
 }
 
-public sealed class DeepTutorUpstreamException(string message) : Exception(message);
+public sealed class DeepTutorUpstreamException(string message) : Exception(message)
+{
+    public HttpStatusCode? StatusCode { get; init; }
+}
 
 public sealed class DeepTutorConfigurationException(string message) : HttpRequestException(message);
 
