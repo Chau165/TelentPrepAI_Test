@@ -55,7 +55,7 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (curriculum is null) return NotFound("Chương trình");
-            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (curriculum.Status != "DRAFT") return Conflict("Chỉ thêm unit vào chương trình DRAFT; bản PUBLISHED là bất biến (hãy clone sang phiên bản mới).");
             if (body.UnitType is not ("LESSON" or "TOPIC" or "CHAPTER")) return Validation("unitType phải thuộc LESSON/TOPIC/CHAPTER (CK_unit_type).");
             if (!NonEmpty(body.Title, 500)) return Validation("Tiêu đề unit là bắt buộc.");
@@ -74,9 +74,14 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (curriculum is null) return NotFound("Chương trình");
-            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (curriculum.Status != "DRAFT") return Conflict($"Không thể xuất bản chương trình đang ở trạng thái {curriculum.Status}.");
             if (!await db.CurriculumUnits.AnyAsync(u => u.CurriculumVersionId == id, ct)) return Validation("Chương trình cần ít nhất một unit trước khi xuất bản.");
+            var drafts = await (from lesson in db.LessonContents
+                                join unit in db.CurriculumUnits on lesson.CurriculumUnitId equals unit.Id
+                                where unit.CurriculumVersionId == id && lesson.ContentJson != null
+                                select lesson.ContentJson).ToListAsync(ct);
+            foreach (var draft in drafts) LessonQuality.ValidateLegacy(draft!);
             curriculum.Status = "PUBLISHED"; curriculum.PublishedAt = DateTime.UtcNow; curriculum.PublishedBy = principal!.UserId;
             await db.SaveChangesAsync(ct);
             await AuditQuietlyAsync(auth, principal.UserId, "CURRICULUM_PUBLISHED", "curriculum_versions", id, new { curriculum.Code }, ct);
@@ -297,7 +302,7 @@ public static class AcademicCurriculumEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (curriculum is null) return NotFound("Chương trình");
-            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (curriculum.Status != "DRAFT") return Conflict("Chỉ sinh bản nháp AI vào chương trình DRAFT.");
             var job = await staging.CreateJobAsync(id, principal!.UserId, body.IdempotencyKey, ct);
             if (job.Status == "COMPLETED") return Results.Ok(PublicJob(job));
@@ -361,7 +366,7 @@ public static class AcademicCurriculumEndpoints
                 JsonElement? created = null;
                 if (string.IsNullOrWhiteSpace(job.ExternalBookId) || job.Stage == "BOOK_CREATION_REQUESTED")
                 {
-                    created = await generation.CreateBookAsync(kbNames, body.UserIntent ?? $"Đề xuất cấu trúc và bài học chi tiết từ tài liệu nguồn cho chương trình {curriculum.Code} v{curriculum.VersionNo}, gồm giải thích và ví dụ có lời giải.", body.Language ?? "vi", ct);
+                    created = await generation.CreateBookAsync(kbNames, body.UserIntent ?? $"Đề xuất cấu trúc và bài học chi tiết từ tài liệu nguồn cho chương trình {curriculum.Code} v{curriculum.VersionNo}, gồm mục tiêu đo được, giải thích, ví dụ và bài tập gốc kèm đáp án đã kiểm tra. Trích nguyên văn theo khối, không suy đoán số trang PDF. Tách hình khỏi lời giảng. Đánh dấu AI_ENRICHMENT cho phần bổ sung.", body.Language ?? "vi", ct);
                     var createdBookId = ExtractString(created.Value, "id") ?? ExtractString(created.Value, "book_id") ?? ExtractString(created.Value, "bookId")
                         ?? (created.Value.ValueKind == JsonValueKind.Object && created.Value.TryGetProperty("book", out var bookObj) ? ExtractString(bookObj, "id") : null);
                     if (string.IsNullOrWhiteSpace(createdBookId)) { job.Status = "FAILED"; job.LastError = "DeepTutor không trả về book_id."; await staging.SaveJobAsync(job, ct); return Error(502, job.LastError, "GENERATION_FAILED"); }
@@ -513,6 +518,11 @@ public static class AcademicCurriculumEndpoints
                     {
                         title = unitTitle,
                         body = lesson.BodyText,
+                        schemaVersion = 1,
+                        blocks = JsonSerializer.SerializeToElement(lesson.Blocks, LessonQuality.Web),
+                        sourceAnchors = lesson.SourceAnchors,
+                        quality = JsonSerializer.SerializeToElement(LessonQuality.Check(lesson.BodyText, lesson.Blocks,
+                            true, kbNames.Count == 1 ? kbNames.First() : null), LessonQuality.Web),
                         citations,
                         sourceCitation = originalCitation,
                         provenance = new { deepTutorBookId = bookId, pageId = pageRef.PageId, generationJobId = job.Id, knowledgeBases = kbNames, sourceMaterialIds = requestedMaterialIds },
@@ -550,18 +560,75 @@ public static class AcademicCurriculumEndpoints
             }
         });
 
-        group.MapGet("/generation-jobs", async (HttpContext http, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
+        group.MapGet("/generation-jobs", async (HttpContext http, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
         {
-            var (_, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
+            var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var jobs = await staging.ListJobsAsync(ct);
-            return Results.Ok(jobs.Select(PublicJob));
+            var flowsById = await GenerationJobDrafts.LoadFlowContextsAsync(db, principal!.UserId, ct);
+            var targetIds = jobs
+                .Select(j => flowsById.TryGetValue(j.CurriculumVersionId, out var f) && f.CurriculumId is Guid cid ? cid : j.CurriculumVersionId)
+                .Distinct()
+                .ToArray();
+            var curriculaById = targetIds.Length == 0
+                ? new Dictionary<Guid, CurriculumVersion>()
+                : await db.CurriculumVersions.AsNoTracking().Where(c => targetIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+            return Results.Ok(jobs.Select(j =>
+            {
+                flowsById.TryGetValue(j.CurriculumVersionId, out var flow);
+                curriculaById.TryGetValue(flow?.CurriculumId ?? j.CurriculumVersionId, out var curriculum);
+                return PublicJob(j, flow, curriculum);
+            }));
         });
 
-        group.MapGet("/generation-jobs/{id:guid}", async (Guid id, HttpContext http, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
+        group.MapGet("/generation-jobs/{id:guid}", async (Guid id, HttpContext http, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
         {
-            var (_, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
+            var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var job = await staging.GetJobAsync(id, ct);
-            return job is null ? NotFound("Tác vụ sinh bản nháp") : Results.Ok(PublicJob(job));
+            if (job is null) return NotFound("Tác vụ sinh bản nháp");
+            var flow = await GenerationJobDrafts.LoadFlowContextAsync(db, principal!.UserId, job.CurriculumVersionId, ct);
+            var curriculumId = flow?.CurriculumId ?? job.CurriculumVersionId;
+            var curriculum = await db.CurriculumVersions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == curriculumId, ct);
+            return Results.Ok(PublicJob(job, flow, curriculum));
+        });
+
+        group.MapGet("/generation-jobs/{id:guid}/lesson-drafts", async (Guid id, HttpContext http, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
+        {
+            var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
+            var job = await staging.GetJobAsync(id, ct);
+            if (job is null) return NotFound("Tác vụ sinh bản nháp");
+
+            if (await GenerationJobDrafts.HasFlowsTableAsync(db, ct))
+            {
+                var flow = await BlueprintFlow.Load(db, principal!.UserId, job.CurriculumVersionId, ct);
+                if (flow is not null)
+                {
+                    var selected = GenerationJobDrafts.SelectBlueprintLessons(flow, job);
+                    if (flow.CurriculumId is Guid committedId && selected.Length > 0)
+                    {
+                        var unitIds = selected.Select(l => l.Id).ToArray();
+                        var committedRows = await (from u in db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == committedId && unitIds.Contains(u.Id))
+                                                   join l in db.LessonContents.AsNoTracking() on u.Id equals l.CurriculumUnitId
+                                                   orderby u.SortOrder
+                                                   select new { Unit = u, Lesson = l }).ToListAsync(ct);
+                        if (committedRows.Count > 0)
+                        {
+                            return Results.Ok(committedRows.Select(r => new LessonDraftItem(
+                                r.Unit.Id, r.Unit.Title, r.Unit.UnitType, r.Unit.SortOrder, r.Unit.SkillId,
+                                r.Lesson.Id, r.Lesson.Title, r.Lesson.ApprovalStatus, r.Lesson.SourceMaterialId, r.Lesson.ContentJson)));
+                        }
+                    }
+                    return Results.Ok(GenerationJobDrafts.ProjectBlueprintDrafts(selected, flow, job));
+                }
+            }
+
+            if (!await db.CurriculumVersions.AnyAsync(c => c.Id == job.CurriculumVersionId, ct)) return NotFound("Chương trình");
+            var rows = await (from u in db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == job.CurriculumVersionId)
+                              join l in db.LessonContents.AsNoTracking() on u.Id equals l.CurriculumUnitId
+                              orderby u.SortOrder
+                              select new { Unit = u, Lesson = l }).ToListAsync(ct);
+            return Results.Ok(rows.Select(r => new LessonDraftItem(
+                r.Unit.Id, r.Unit.Title, r.Unit.UnitType, r.Unit.SortOrder, r.Unit.SkillId,
+                r.Lesson.Id, r.Lesson.Title, r.Lesson.ApprovalStatus, r.Lesson.SourceMaterialId, r.Lesson.ContentJson)));
         });
 
         // ---- Lesson DRAFT preview/edit (human review gate before any publish) ----
@@ -597,7 +664,7 @@ public static class AcademicCurriculumEndpoints
             if (unit is null) return NotFound("Đơn vị chương trình");
             var curriculum = await db.CurriculumVersions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == unit.CurriculumVersionId, ct);
             if (curriculum is null || curriculum.Status != "DRAFT") return Conflict("Chỉ sửa bài nháp khi chương trình còn DRAFT; bản đã xuất bản là bất biến.");
-            if (curriculum.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (lesson.ApprovalStatus != "DRAFT") return Conflict("Chỉ sửa bài học ở trạng thái DRAFT.");
             if (body.ContentJson is not null)
             {
@@ -836,7 +903,31 @@ public static class AcademicCurriculumEndpoints
 
     private static object PublicCurriculum(CurriculumVersion c) => new { c.Id, c.Code, c.Name, c.VersionNo, c.Status, c.CreatedBy, c.PublishedBy, c.PublishedAt, c.CreatedAt };
     internal static object PublicManifest(StagedSourceManifest m) => new { m.Id, m.OriginalFileName, m.Sha256, m.SizeBytes, m.ContentType, m.Title, m.SourceCitation, m.Status, m.LearningMaterialId, m.SkillId, m.CurriculumUnitId, m.KnowledgeBaseName, m.LastError, m.UpstreamUploadConfirmed, m.UploadAttempts, m.IndexTaskId, m.IndexStartedAt, m.IndexUpdatedAt, m.IndexEvidence, m.CreatedAt };
-    private static object PublicJob(GenerationJobManifest j) => new { j.Id, j.CurriculumVersionId, j.IdempotencyKey, j.Status, j.Stage, j.KnowledgeBaseName, j.ExternalBookId, PageCount = j.PageIds.Count, j.CreatedDraftUnits, j.LastError, j.CreatedAt, j.UpdatedAt };
+    private static object PublicJob(GenerationJobManifest j) => PublicJob(j, null, null);
+
+    private static object PublicJob(GenerationJobManifest j, JobFlowContext? flow, CurriculumVersion? curriculum) => new
+    {
+        j.Id,
+        j.CurriculumVersionId,
+        j.IdempotencyKey,
+        j.Status,
+        j.Stage,
+        j.KnowledgeBaseName,
+        j.ExternalBookId,
+        PageCount = j.PageIds.Count,
+        j.CreatedDraftUnits,
+        j.LastError,
+        j.CreatedAt,
+        j.UpdatedAt,
+        TargetKind = flow is not null ? "BLUEPRINT_FLOW" : "CURRICULUM",
+        FlowId = flow?.Id,
+        TargetName = flow?.DisplayName ?? curriculum?.Name,
+        LinkedCurriculumVersionId = flow is not null ? flow.CurriculumId : curriculum?.Id,
+        IsBlueprintManaged = flow is not null || (curriculum?.Code.StartsWith("BP-", StringComparison.Ordinal) == true),
+        FlowRevision = flow?.Revision,
+        FlowApproved = flow?.ApprovedAt is not null,
+        FlowPublished = flow?.PublishedAt is not null
+    };
 
     public sealed record CurriculumRequest(string Code, string Name, int? VersionNo);
     public sealed record CurriculumUnitRequest(Guid? ParentUnitId, Guid? SkillId, string UnitType, string Title, int? SortOrder, int? EstimatedMinutes, bool? IsActive);

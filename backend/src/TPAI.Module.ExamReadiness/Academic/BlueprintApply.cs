@@ -23,11 +23,12 @@ public static class BlueprintApply
         if (current.Revision != revision || revision < 1) throw new AcademicValidationException("Cần xem lại phiên bản mới nhất.");
         if (publish && current.ApprovedAt == null) throw new AcademicValidationException("Phải duyệt trước khi xuất bản.");
         if (current.PublishedAt != null || (!publish && current.ApprovedAt != null)) return false;
-        var currentHistory = JsonSerializer.Deserialize<BlueprintRevision[]>(current.History) ?? [];
+        var currentHistory = BlueprintHistory.Read(current.History);
         if (currentHistory.Length < current.Revision || currentHistory[current.Revision - 1]?.Lessons is null)
             throw new AcademicValidationException("Thiếu lịch sử bản thiết kế.");
         var rows = currentHistory[current.Revision - 1].Lessons;
         BlueprintBook.Validate(rows);
+        foreach (var row in rows) LessonQuality.RequireReview(row);
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
         var school = await db.Schools.SingleAsync(x => x.Id == current.SchoolId, ct);
@@ -49,11 +50,12 @@ public static class BlueprintApply
             foreach (var member in cohort)
             {
                 if (member.Revision < 1) throw new AcademicValidationException("Mọi môn của kỳ thi phải có bản thiết kế trước khi xuất bản.");
-                var history = JsonSerializer.Deserialize<BlueprintRevision[]>(member.History) ?? [];
+                var history = BlueprintHistory.Read(member.History);
                 if (history.Length < member.Revision || history[member.Revision - 1]?.Lessons is null)
                     throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
                 var memberLessons = history[member.Revision - 1].Lessons;
                 BlueprintBook.Validate(memberLessons);
+                foreach (var row in memberLessons) LessonQuality.RequireReview(row);
                 cohortRows.Add((member, memberLessons));
             }
 
@@ -87,7 +89,7 @@ public static class BlueprintApply
                 {
                     var m = await staging.GetAsync(source.Key, ct);
                     if (m == null || m.FlowId != member.Id || m.UploadedBy != member.OwnerId || m.Status != "INDEXED" ||
-                        source.Any(row => row.Hash != m.Sha256 || row.File != m.OriginalFileName))
+                        source.Any(row => row.Hash != m.Sha256 || row.File != m.OriginalFileName || row.Kb != null && row.Kb != m.KnowledgeBaseName))
                         throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
                     await BlueprintBook.VerifyFile(staging, m, m.Sha256, ct);
                     foreach (var row in source)
@@ -123,7 +125,7 @@ public static class BlueprintApply
         foreach (var group in rows.GroupBy(r => r.SourceId))
         {
             var m = await BlueprintBook.Source(staging, group.Key, actor, ct);
-            if (m.FlowId != flow.Id || group.Any(x => x.Hash != m.Sha256 || x.File != m.OriginalFileName) ||
+            if (m.FlowId != flow.Id || group.Any(x => x.Hash != m.Sha256 || x.File != m.OriginalFileName || x.Kb != null && x.Kb != m.KnowledgeBaseName) ||
                 await db.LearningMaterials.AnyAsync(x => x.StorageUri == $"local-staging://{m.Id:N}/{m.StoredFileName}", ct))
                 throw new AcademicValidationException("Nguồn đã thay đổi hoặc đã được liên kết.");
             sources.Add(m);
@@ -249,6 +251,14 @@ public static class BlueprintApply
                 {
                     title = row.Title,
                     body = row.Body,
+                    schemaVersion = row.SchemaVersion,
+                    blocks = JsonSerializer.SerializeToElement(row.Blocks, LessonQuality.Web),
+                    sourceAnchors = row.SourceAnchors,
+                    quality = JsonSerializer.SerializeToElement(row.Quality, LessonQuality.Web),
+                    coverage = JsonSerializer.SerializeToElement(row.Coverage, LessonQuality.Web),
+                    resolution = JsonSerializer.SerializeToElement(row.Resolution, LessonQuality.Web),
+                    kb = row.Kb,
+                    originalTaxonomy = JsonSerializer.SerializeToElement(row.OriginalTaxonomy, LessonQuality.Web),
                     objective = row.Objective,
                     domain = row.Domain,
                     topic = row.Topic,
@@ -258,7 +268,7 @@ public static class BlueprintApply
                         name = proposal.Name,
                         objectives = proposal.Objectives
                     }),
-                    citations = new[] { new { value = row.Citation, status = "UNVERIFIED" } },
+                    citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = "UNVERIFIED" }),
                     provenance = new { deepTutorBookId = row.Book, pageId = row.Page, sourceId = row.SourceId, sha256 = row.Hash }
                 })
             });
@@ -332,6 +342,15 @@ public static class BlueprintApply
         {
             throw new AcademicValidationException("Nội dung bài học không hợp lệ để đồng bộ trích dẫn.");
         }
+
+        if (lesson.SchemaVersion > 0 && (root["provenance"] == null ||
+            !JsonNode.DeepEquals(root["schemaVersion"], JsonValue.Create(lesson.SchemaVersion)) ||
+            !JsonNode.DeepEquals(root["kb"], JsonValue.Create(lesson.Kb)) ||
+            !JsonNode.DeepEquals(root["resolution"], JsonSerializer.SerializeToNode(lesson.Resolution, LessonQuality.Web)) ||
+            !JsonNode.DeepEquals(root["body"], JsonValue.Create(lesson.Body)) ||
+            !JsonNode.DeepEquals(root["blocks"], JsonSerializer.SerializeToNode(lesson.Blocks, LessonQuality.Web)) ||
+            !JsonNode.DeepEquals(root["sourceAnchors"], JsonSerializer.SerializeToNode(lesson.SourceAnchors))))
+            throw new AcademicValidationException("Nội dung khối không khớp bản đã duyệt.");
 
         if (root.TryGetPropertyValue("title", out var titleNode) && titleNode is not null &&
             (titleNode.GetValueKind() != JsonValueKind.String || titleNode.GetValue<string>() != lesson.Title))

@@ -98,7 +98,7 @@ public static class BlueprintFlow
                 rule.SourceReference, ruleAcademicYear = rule.AcademicYear, rule.ScopeType, rule.ProvinceCode, rule.TargetSchoolName,
                 rule.BlueprintSourceType, rule.BlueprintSourceEvidence, rule.BlueprintSourceDecision,
                 rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt, rule.BlueprintSourceReviewNote,
-                history = JsonSerializer.Deserialize<BlueprintRevision[]>(flow.History)
+                history = BlueprintHistory.Read(flow.History)
             });
         });
         routes.MapPost("/{id:guid}/revisions", Revise);
@@ -128,7 +128,7 @@ public static class BlueprintFlow
             await db.LearningMaterials.AnyAsync(m => m.Id == manifest.Id || m.StorageUri == $"local-staging://{manifest.Id:N}/{manifest.StoredFileName}", ct))
             return Conflict("Tài liệu đã được liên kết vào kho học liệu, không thể xóa.");
 
-        var history = JsonSerializer.Deserialize<BlueprintRevision[]>(flow.History) ?? [];
+        var history = BlueprintHistory.Read(flow.History);
         if (history.Any(rev => rev?.Lessons?.Any(lesson => lesson.SourceId == sourceId) == true))
             return Conflict("Tài liệu đã được sử dụng trong bản thiết kế, không thể xóa.");
 
@@ -153,13 +153,15 @@ public static class BlueprintFlow
         var flow = await Load(db, Actor(h), id, ct);
         if (flow == null) return NotFound("Hồ sơ");
         if (flow.ApprovedAt != null || flow.Revision != body.Revision) return Conflict("Đã duyệt hoặc có phiên bản mới. Hãy tải lại.");
-        var history = JsonSerializer.Deserialize<List<BlueprintRevision>>(flow.History)!;
+        var history = BlueprintHistory.Read(flow.History).ToList();
         var previous = history.LastOrDefault()?.Lessons ?? [];
         if (body.Lessons != null) BlueprintBook.Validate(body.Lessons);
         if (body.Feedback?.Length > 2000) return Validation("Yêu cầu chỉnh sửa tối đa 2.000 ký tự.");
-        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons);
+        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h));
+        if (lessons.Sum(x => BlueprintBook.CitationsForReview(x).Length) > 500)
+            return Validation("Vượt giới hạn 500 trích dẫn. Hãy chia nhỏ tài liệu.");
         history.Add(new BlueprintRevision(body.Lessons != null ? "Chỉnh sửa thủ công" : body.Target == null ? "Sinh từ tài liệu" : body.Feedback!, lessons));
-        var json = JsonSerializer.Serialize(history);
+        var json = BlueprintHistory.Write(history);
         var count = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND Revision={body.Revision} AND ApprovedAt IS NULL", ct);
         return count == 1 ? Results.Ok(new { id }) : Conflict("Phiên bản đã thay đổi, hãy tải lại.");
     }
@@ -204,7 +206,7 @@ public static class BlueprintFlow
         if (flow.PublishedAt != null) return Conflict("Hồ sơ đã xuất bản và không thể thay đổi rà soát trích dẫn.");
         if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
 
-        var history = JsonSerializer.Deserialize<List<BlueprintRevision>>(flow.History)!;
+        var history = BlueprintHistory.Read(flow.History).ToList();
         if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500)
             return Validation("Danh sách trích dẫn không hợp lệ.");
         var index = flow.Revision - 1;
@@ -229,7 +231,7 @@ public static class BlueprintFlow
             }).ToArray()
         }).ToArray();
         history[index] = history[index] with { Lessons = reviewed };
-        var json = JsonSerializer.Serialize(history);
+        var json = BlueprintHistory.Write(history);
         var count = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET History={json} WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND PublishedAt IS NULL", ct);
         if (count != 1) return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản. Hãy tải lại.");
         await AuditQuietlyAsync(auth, actor, "BLUEPRINT_CITATIONS_REVIEWED", "academic_flows", id,

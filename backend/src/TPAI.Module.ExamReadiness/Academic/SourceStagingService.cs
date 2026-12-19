@@ -43,6 +43,9 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+    public int MaxRepairAttempts => Math.Clamp(options.MaxRepairAttempts, 1, 3);
+    public int MinimumEvidenceLength => Math.Clamp(options.MinimumEvidenceLength, 16, 200);
+
     public string RootPath => string.IsNullOrWhiteSpace(options.RootPath)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TalentPrepAI", "staging")
         : options.RootPath;
@@ -249,6 +252,7 @@ public sealed class GenerationJobManifest
     public string? ExternalBookId { get; set; }
     public string Stage { get; set; } = "QUEUED"; // QUEUED|BOOK_CREATED|PROPOSAL_CONFIRMED|SPINE_CONFIRMED|CONTENT_RETRIEVED|PERSISTED|COMPLETED|FAILED|BLOCKED|PARTIAL
     public List<string> PageIds { get; set; } = [];
+    public int RepairAttempts { get; set; }
     public int CreatedDraftUnits { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

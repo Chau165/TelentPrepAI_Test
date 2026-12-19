@@ -8,6 +8,17 @@ namespace TPAI.Module.ExamReadiness.Academic;
 public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill, string Objective, Guid[] Requires,
     string Chapter, string Title, string Body, bool Locked, Guid SourceId, string File, string Hash, string Book, string Page, string Citation)
 {
+    public int SchemaVersion { get; init; }
+    public LessonBlock[] Blocks { get; init; } = [];
+    public JsonElement[] SourceAnchors { get; init; } = [];
+    public string? Kb { get; init; }
+    public bool GradeNineMath { get; init; }
+    public SourceMatch[] Matches { get; init; } = [];
+    public CoverageItem[] Coverage { get; init; } = [];
+    public BlueprintTaxonomyProposal? OriginalTaxonomy { get; init; }
+    public QualityReport? Quality { get; init; }
+    public AcademicResolution? Resolution { get; init; }
+    public string? ReviewNote { get; init; }
     public BlueprintCitationEvidence[]? CitationReviews { get; init; }
     public BlueprintSkillProposal[]? SkillProposals { get; init; }
 }
@@ -58,17 +69,40 @@ public static class BlueprintBook
             }
     }
 
-    public static BlueprintLesson[] Merge(BlueprintLesson[] before, BlueprintLesson[] edits)
+    public static BlueprintLesson[] Merge(BlueprintLesson[] before, BlueprintLesson[] edits, Guid? reviewer = null)
     {
         if (before.Length != edits.Length) throw new AcademicValidationException("Danh sách bài đã thay đổi.");
         var result = before.Zip(edits, (old, next) =>
         {
             if (next == null || old.Id != next.Id) throw new AcademicValidationException("Sai mã bài.");
-            if (old.Locked) return old;
+            if (old.Locked && string.IsNullOrWhiteSpace(next.ReviewNote)) return old;
+            if (old.Locked) next = old with { ReviewNote = next.ReviewNote };
+            var blocks = old.Blocks;
+            var changed = new List<LessonBlock>();
+            if (blocks.Length > 0)
+            {
+                if (next.Body != old.Body) throw new AcademicValidationException("Hãy chỉnh từng khối trong bài có cấu trúc.");
+                if (next.Blocks is { Length: > 0 })
+                {
+                    if (!blocks.Select(b => b.Id).SequenceEqual(next.Blocks.Select(b => b?.Id)))
+                        throw new AcademicValidationException("Sai danh sách khối.");
+                    blocks = blocks.Zip(next.Blocks, (b, edit) =>
+                    {
+                        if (edit.EditedText == b.EditedText) return b;
+                        if (b.Type is not ("text" or "section" or "callout" or "markdown" or "user_note") ||
+                            edit.EditedText != null && !NonEmpty(edit.EditedText, 100000))
+                            throw new AcademicValidationException("Nội dung sửa không hợp lệ.");
+                        changed.Add(b);
+                        return b with { EditedText = edit.EditedText };
+                    }).ToArray();
+                }
+            }
             var contentChanged = old.Domain != next.Domain || old.Topic != next.Topic || old.Skill != next.Skill ||
                 old.Objective != next.Objective || old.Chapter != next.Chapter || old.Title != next.Title || old.Body != next.Body ||
-                !SameSkills(old, next);
-            return old with
+                !SameSkills(old, next) || !old.Requires.SequenceEqual(next.Requires);
+            var affected = changed.SelectMany(b => b.SourceAnchors)
+                .SelectMany(a => new[] { LessonBlock.Field(a,"snippet"), LessonBlock.Field(a,"ref") }).ToHashSet();
+            var updated = old with
             {
                 Domain = next.Domain.Trim(),
                 Topic = next.Topic.Trim(),
@@ -77,16 +111,40 @@ public static class BlueprintBook
                 Requires = next.Requires,
                 Chapter = next.Chapter.Trim(),
                 Title = next.Title.Trim(),
-                Body = next.Body,
+                Body = blocks.Length == 0 ? next.Body : LessonBlock.Body(blocks),
+                Blocks = blocks,
+                Resolution = contentChanged || changed.Count > 0 ? null : old.Resolution,
                 Locked = next.Locked,
                 SkillProposals = next.SkillProposals,
-                CitationReviews = contentChanged
-                    ? CitationsForReview(old).Select(c => c with { Status = "UNVERIFIED", Evidence = null, ReviewedBy = null, ReviewedAt = null, Note = null }).ToArray()
+                CitationReviews = contentChanged || changed.Count > 0
+                    ? CitationsForReview(old).Select(c => !contentChanged && !affected.Contains(c.Text) ? c : c with { Status = "UNVERIFIED", Evidence = null, ReviewedBy = null, ReviewedAt = null, Note = null }).ToArray()
                     : old.CitationReviews
             };
+            if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote))
+            {
+                if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || LessonQuality.Review(updated).State == "BLOCKED")
+                    throw new AcademicValidationException("Lưu sửa đổi và xử lý lỗi chặn trước khi ghi nhận rà soát.");
+                updated = updated with { Resolution = new(reviewer.Value, DateTime.UtcNow, next.ReviewNote.Trim()) };
+            }
+            return updated;
         }).ToArray();
+        result = ReviewRows(result);
         Validate(result);
         return result;
+    }
+
+    static BlueprintLesson[] ReviewRows(BlueprintLesson[] rows)
+    {
+        var matrix = rows.GroupBy(r => r.SourceId).ToDictionary(g => g.Key,
+            g => SourceCoverage.Evaluate(g.First().Coverage, g));
+        return rows.Select(row =>
+        {
+            if (row.SchemaVersion == 0) return row;
+            var coverage = matrix[row.SourceId];
+            var changed = !coverage.Select(x => x.State).SequenceEqual(row.Coverage.Select(x => x.State));
+            var updated = row with { Coverage = coverage, Resolution = changed ? null : row.Resolution };
+            return updated with { Quality = LessonQuality.Review(updated) };
+        }).ToArray();
     }
 
     private static bool SameSkills(BlueprintLesson left, BlueprintLesson right) =>
@@ -162,7 +220,7 @@ public static class BlueprintBook
         return ParseTaxonomy(JsonSerializer.SerializeToElement(new
         {
             domain = subject, topic = Field(chapter, "title"),
-            skills = objectives.Select(name => new { name, objectives = new[] { name } })
+            skills = objectives.Distinct(StringComparer.OrdinalIgnoreCase).Select(name => new { name, objectives = new[] { name } })
         }), page);
     }
 
@@ -295,7 +353,14 @@ public static class BlueprintBook
             throw new AcademicValidationException("Nguồn này đã có trong bản thiết kế.");
         var m = await Source(staging, target?.SourceId ?? change.SourceId, flow.OwnerId, ct);
         if (m.FlowId != flow.Id) throw new AcademicValidationException("Nguồn không thuộc hồ sơ.");
-        var prompt = $"Soạn bài môn {flow.Subject} lớp {flow.Grade} dựa trên tài liệu, có mục tiêu, kiến thức, ví dụ và dẫn nguồn. Với từng trang, trả metadata có domain, topic, skills là mảng {{name, objectives}}, và learning_objectives. Chỉ nêu quan hệ được tài liệu hỗ trợ, không suy diễn quy chế tuyển sinh. Nếu không xác định được metadata thì để thiếu để người duyệt xử lý.";
+        var math = flow.Grade == 9 && flow.Subject.Contains("Toán", StringComparison.OrdinalIgnoreCase);
+        var prompt = $"Soạn bài môn {flow.Subject} lớp {flow.Grade} bằng tiếng Việt. Bám sát từng mục tiêu, ví dụ và bài tập gốc, kèm lời giải, đơn vị và kiểm tra đáp án. " +
+            "Mỗi khối cần đoạn trích nguyên văn và KB đúng. Không đoán số trang PDF hay quy chế tuyển sinh. Đánh dấu ví dụ bổ sung AI_ENRICHMENT. " +
+            "Tách mạch kiến thức, chủ đề và kỹ năng đo được của học sinh. Không đưa yêu cầu vận hành hoặc metadata vào mục tiêu. Dùng LaTeX chuẩn, hình ở khối figure riêng.";
+        if (math) prompt += " Toán 9: giữ đúng điều kiện, thay nghiệm vào từng phương trình, kiểm tra bảng giá trị, biệt thức và hệ thức Vi-ét nếu có trong tài liệu.";
+        if (target?.Resolution != null || target != null && CitationsForReview(target).Any(c => c.Status != "UNVERIFIED"))
+            throw new AcademicValidationException("Bài đã rà soát. Hãy sửa thủ công từng khối để giữ phần đã xác nhận.");
+        if (target != null) prompt += " Các lỗi cần sửa: " + string.Join(", ", LessonQuality.Review(target).Issues.Select(i => i.BlockId + "/" + i.Code).Take(12));
         if (target != null) prompt += $" Chỉ viết lại đúng bài {target.Title} trong chương {target.Chapter}, thuộc trang nguồn {target.Page}. Giữ nguyên tiêu đề và chương. Nội dung hiện tại: {target.Body[..Math.Min(4000, target.Body.Length)]}. Yêu cầu: {change.Feedback}";
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{flow.Revision}/{target?.Id}/{m.Id}/{prompt}")));
         var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct);
@@ -303,6 +368,8 @@ public static class BlueprintBook
             throw new AcademicValidationException("Tác vụ không khớp người tạo hoặc nguồn tài liệu.");
         try
         {
+            if (target != null && ++job.RepairAttempts > staging.MaxRepairAttempts)
+                throw new AcademicValidationException("Đã hết số lần thử sửa. Cần kiểm tra thủ công.");
             var retry = job.Status == "FAILED" && job.Stage == "COMPILING_PAGES";
             job.Status = "RUNNING"; job.LastError = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
             await staging.SaveJobAsync(job, ct);
@@ -347,6 +414,8 @@ public static class BlueprintBook
                 pages = BookContentExtractor.EnumeratePages(snapshot).Select(p => (chapters.First(c => Field(c, "id") == p.ChapterId), p.PageId)).ToArray();
             }
             if (pages.Length is 0 or > 100) throw new AcademicValidationException("Sách cần từ 1 đến 100 trang bài học.");
+            if (target != null && pages.Length > 3)
+                throw new AcademicValidationException("Đề xuất sửa vượt ba trang. Hãy thu hẹp yêu cầu cho một bài.");
             var pageIds = pages.Select(x => x.page).ToList();
             if (pageIds.Distinct().Count() != pageIds.Count || (job.PageIds.Count > 0 && !job.PageIds.SequenceEqual(pageIds)))
                 throw new AcademicValidationException("Danh sách trang DeepTutor bị trùng hoặc đã thay đổi. Cần rà soát trước khi tiếp tục.");
@@ -355,12 +424,16 @@ public static class BlueprintBook
             job.CreatedDraftUnits = 0;
             await staging.SaveJobAsync(job, ct);
             var ids = pages.ToDictionary(x => x.page, _ => Guid.NewGuid());
+            var pdf = SourceCoverage.Read(staging.GetStoredFilePath(m), ct);
+            var targets = pdf.Targets();
             var rows = new List<BlueprintLesson>();
             foreach (var (ch, page) in pages)
             {
                 var json = await ReadyPage(ai, book, page, Field(ch, "id"), retry, ct);
                 var payload = json.TryGetProperty("page", out var inner) ? inner : json;
                 var lesson = BookContentExtractor.ExtractLessons(json).First();
+                if (!lesson.Complete || lesson.BodyText.Split('\n').Where(x => !x.TrimStart().StartsWith('#')).Sum(x => x.Length) < 150)
+                    throw new AcademicValidationException($"Trang {page} thiếu nội dung hoặc có khối lỗi.");
                 var chapter = Field(ch, "title");
                 var taxonomy = PageTaxonomy(payload, ch, flow.Subject, m.KnowledgeBaseName!);
                 var objective = string.Join("\n", taxonomy.Objectives);
@@ -373,8 +446,8 @@ public static class BlueprintBook
                     return ids[pages.Last(x => Field(x.ch, "id") == Field(referenced[0], "id")).page];
                 }).ToArray();
                 var anchors = BookContentExtractor.ExtractLessons(ch).First().Citations;
-                var citationValues = lesson.Citations.Concat(anchors).Distinct()
-                    .Where(value => value != m.KnowledgeBaseName).Take(4);
+                var citationValues = lesson.Citations.Concat(anchors).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(value => value != m.KnowledgeBaseName);
                 var citations = citationValues.ToArray();
                 if (citations.Length == 0) citations = ["Chỉ xác định được tài liệu và trang sách AI, chưa xác minh số trang gốc."];
                 var citation = string.Join(" • ", citations);
@@ -383,7 +456,10 @@ public static class BlueprintBook
                     requires, chapter, lesson.Title, lesson.BodyText, false, m.Id, m.OriginalFileName, m.Sha256, book, page, citation)
                 {
                     CitationReviews = citations.Select(text => new BlueprintCitationEvidence(text, "UNVERIFIED", null, null, null, null)).ToArray(),
-                    SkillProposals = taxonomy.Skills
+                    SchemaVersion = 1, Blocks = lesson.Blocks, Kb = m.KnowledgeBaseName, GradeNineMath = math,
+                    SourceAnchors = [.. lesson.SourceAnchors, .. LessonBlock.Items(ch, "source_anchors")],
+                    Matches = pdf.Match(lesson.Blocks, m.KnowledgeBaseName!, staging.MinimumEvidenceLength), Coverage = targets,
+                    OriginalTaxonomy = taxonomy, SkillProposals = taxonomy.Skills
                 };
                 rows.Add(row);
                 job.CreatedDraftUnits = rows.Count;
@@ -408,6 +484,9 @@ public static class BlueprintBook
                 };
                 result = previous.Select(lesson => lesson.Id == target.Id ? replacement : lesson).ToArray();
             }
+            result = ReviewRows(result);
+            if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))
+                throw new AcademicValidationException("Vượt giới hạn trích dẫn. Hãy chia nhỏ nguồn hoặc rút ngắn đoạn dẫn.");
             Validate(result);
             job.CreatedDraftUnits = rows.Count;
             job.Stage = "CONTENT_RETRIEVED"; job.Status = "COMPLETED"; await staging.SaveJobAsync(job, ct);

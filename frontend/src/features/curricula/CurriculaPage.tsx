@@ -11,7 +11,7 @@ import { useToast } from '../../components/ui/Toast';
 import { Button, EmptyState, ErrorState, FormField, InlineAlert, LoadingState, PageHeader, SectionCard, Select, StatusBadge, TableWrapper, Td, TextInput, Textarea, Th } from '../../components/ui/primitives';
 import { Modal } from '../../components/ui/Modal';
 import { JsonDisclosure } from '../../components/ui/JsonDisclosure';
-import { MathPreview } from '../../components/ui/StructuredValue';
+import { LessonPreview } from '../../components/LessonPreview';
 
 export const CurriculaPage: React.FC = () => {
   const curricula = useCurricula();
@@ -188,7 +188,7 @@ const LessonCard: React.FC<{ lesson: LessonDraft; editable: boolean; onEdit: () 
   const content = parsed.data;
   return <article className="rounded-xl border border-slate-200 p-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{unitTypeLabel(lesson.unitType)} · {lesson.unitTitle}</p><h3 className="mt-1 text-sm font-semibold text-slate-900">{lesson.lessonTitle}</h3></div><div className="flex items-center gap-2"><StatusBadge tone={lesson.approvalStatus === 'DRAFT' ? 'warning' : 'neutral'}>{lesson.approvalStatus === 'DRAFT' ? 'Bản nháp' : lesson.approvalStatus}</StatusBadge>{editable && lesson.approvalStatus === 'DRAFT' && <Button size="sm" variant="secondary" onClick={onEdit}>Biên tập</Button>}</div></div>
-    {content?.body ? <div className="mt-3 max-h-64 overflow-auto rounded-lg bg-slate-50 p-3"><MathPreview text={content.body} /></div> : <p className="mt-3 text-sm text-slate-500">{parsed.error ?? 'Bài học chưa có nội dung văn bản.'}</p>}
+    {content && (content.body || Array.isArray(content.blocks)) ? <div className="mt-3 max-h-64 overflow-auto rounded-lg bg-slate-50 p-3"><LessonPreview body={content.body} blocks={content.blocks} /></div> : <p className="mt-3 text-sm text-slate-500">{parsed.error ?? 'Bài học chưa có nội dung văn bản.'}</p>}
     {content?.citations?.length ? <div className="mt-3"><p className="text-xs font-semibold text-slate-600">Trích dẫn nguồn</p><ul className="mt-1 list-disc pl-5 text-xs leading-relaxed text-slate-600">{content.citations.map((citation, index) => <li key={index}>{citation.value} <span className={citation.status === 'VERIFIED_SOURCE_MATCH' ? 'font-medium text-emerald-700' : 'font-medium text-amber-700'}>({citation.status === 'VERIFIED_SOURCE_MATCH' ? 'đã đối chiếu nguồn' : 'chưa xác minh'})</span></li>)}</ul></div> : null}
     {lesson.contentJson && <div className="mt-3"><JsonDisclosure value={content?.provenance ?? parsed.data ?? lesson.contentJson} label="Thông tin nguồn và cấu trúc nội dung" /></div>}
   </article>;

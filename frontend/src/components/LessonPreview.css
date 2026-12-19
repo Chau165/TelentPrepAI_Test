@@ -1,0 +1,10 @@
+.lesson-reading { min-width: 0; max-width: 100%; overflow: auto; overflow-wrap: anywhere; line-height: 1.7; }
+.lesson-reading :is(section,aside,details,p,figure,table,pre) { margin-block: .65rem; }
+.lesson-reading :is(h1,h2,h3,h4) { font-weight: 700; font-size: 1.1em; }
+.lesson-reading :is(ul,ol) { padding-inline-start: 1.5rem; list-style: revert; }
+.lesson-reading :is(td,th) { border: 1px solid #cbd5e1; padding: .4rem .6rem; text-align: left; }
+.lesson-reading summary { cursor: pointer; color: #075985; }
+.lesson-reading :is(aside,blockquote,pre) { background: #f1f5f9; padding: .7rem; border-left: 3px solid #0284c7; }
+.lesson-reading pre { white-space: pre-wrap; max-height: 18rem; overflow: auto; }
+.lesson-reading figure svg { max-width: 100%; max-height: 28rem; }
+.lesson-reading .katex-display { overflow-x: auto; overflow-y: hidden; }
