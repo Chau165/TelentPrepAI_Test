@@ -96,4 +96,64 @@ public class LessonQualityTests
         foreach (var name in new[] { "Bài A", "Bài B", "Bài C" })
             Assert.Contains(matrix, i => i.PdfPage == 6 && i.Label.StartsWith(name) && i.State == "MISSING");
     }
+
+    [Fact]
+    public void HistoryRoundtrip()
+    {
+        var original = Row();
+        var revised = original with { Title = "Đồ thị mới" };
+        var revisions = new[] { new BlueprintRevision("1",[original]), new BlueprintRevision("2",[revised]) };
+        var packed = BlueprintHistory.Write(revisions);
+        Assert.Contains("SnapshotIndex", packed);
+        var unpacked = BlueprintHistory.Read(packed);
+        Assert.Equal(JsonSerializer.Serialize(revisions),JsonSerializer.Serialize(unpacked));
+        Assert.Equal(2, BlueprintHistory.Read(JsonSerializer.Serialize(revisions)).Length);
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("error")]
+    public void RejectPartial(string state)
+    {
+        var page = JsonSerializer.SerializeToElement(new { status = state, blocks = new[] {
+            new { id="a", type="section", status="ready", payload=new { intro=new string('x',350) } } } });
+        Assert.False(BookContentExtractor.IsSubstantive(BookContentExtractor.ExtractLessons(page)));
+    }
+
+    [Fact]
+    public void ReviewRequiresActorAndSeparateCitationAudit()
+    {
+        var row = Row();
+        var actor = Guid.NewGuid();
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(row));
+        var updated = BlueprintBook.Merge([row],[row with { ReviewNote = "Đã kiểm tra bản gốc." }],actor).Single();
+        Assert.Equal(actor, updated.Resolution!.Reviewer);
+        LessonQuality.RequireReview(updated);
+        Assert.Equal(row.CitationReviews,updated.CitationReviews);
+        Assert.Null(BlueprintBook.Merge([updated],[updated with { Title = "Bài mới" }]).Single().Resolution);
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.ValidateLegacy("""{"body":"5x+3y=51; 2x+4y=30; x=9,y=3"}"""));
+    }
+
+    [Fact]
+    public void GroundingAndEnrichment()
+    {
+        var row = Row();
+        var b = row.Blocks[0] with { SourceAnchors = [JsonSerializer.SerializeToElement(new { kind = "kb",kb_name="k",snippet=row.Blocks[0].Text })] };
+        var matches = new SourceCoverage(["",b.Text]).Match([b],"k");
+        Assert.Equal(2,Assert.Single(matches).PdfPage);
+        Assert.Empty(new SourceCoverage([b.Text,b.Text]).Match([b],"k"));
+        Assert.Empty(new SourceCoverage(["khác"]).Match([b],"k"));
+        Assert.Equal("SOURCE_DERIVED",LessonQuality.Check(b.Text,[b],true,"k",[],matches).Claims.Single().Origin);
+        Assert.Equal("AI_ENRICHMENT",LessonQuality.Check("",[b with { EditedText = "AI_ENRICHMENT" }],true,"k",[],matches).Claims.Single().Origin);
+    }
+
+    [Theory]
+    [InlineData("chartjs", "{}", "CHART")]
+    [InlineData("svg", "<svg onload='alert(1)'/>", "UNSAFE_FIGURE")]
+    [InlineData("mermaid", "graph TD; A-->B", "VISUAL")]
+    public void FigurePolicy(string render_type,string content,string code)
+    {
+        var b = Row().Blocks[0] with { Type = "figure", Payload = JsonSerializer.SerializeToElement(new { render_type,code=new { content } }) };
+        Assert.Contains(LessonQuality.Check("",[b],true).Issues,i => i.Code == code);
+    }
 }
