@@ -27,6 +27,7 @@ type Lesson = Record<Field, string> & LessonReview & {
   page: string;
   citation: string;
   citationReviews?: CitationReview[];
+  citationReviewRequired?: boolean;
   skillProposals?: { name: string; objectives: string[] }[];
 };
 type CitationReview = {
@@ -247,14 +248,16 @@ export function BlueprintPage() {
   const reviewDirty = ruleSourceDirty || citationDirty;
   const sourceReviewed = !!flow?.blueprintSourceReviewedBy && !!flow.blueprintSourceReviewedAt &&
     !!flow.blueprintSourceReviewNote?.trim() && ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(flow.blueprintSourceDecision ?? '');
-  const citationsReviewed = rows.length > 0 && rows.every((lesson) => {
+  const reviewed = (lesson: Lesson) => {
     const citations = citationsFor(lesson);
     return citations.length > 0 && citations.every((citation) =>
       ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) && !!citation.reviewedBy &&
       !!citation.reviewedAt && !!citation.note?.trim() &&
       (citation.status !== 'VERIFIED' || !!citation.evidence?.trim()));
-  });
-  const canPublish = sourceReviewed && citationsReviewed;
+  };
+  const needsCitationReview = rows.some(lesson =>
+    (lesson.citationReviewRequired || lesson.blocks?.some(b => b.editedText != null)) && !reviewed(lesson));
+  const canPublish = sourceReviewed && rows.length > 0 && rows.every(reviewed);
   const max = flow?.revision ? 4 : id ? 1 : 0;
 
   useEffect(() => {
@@ -1057,9 +1060,10 @@ export function BlueprintPage() {
                 </label>
                 {rows.filter(r => r.quality?.state === 'BLOCKED' || (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))
                   .map(r => <p key={r.id}>Quay lại bước 4 để xử lý kiểm định · {r.title}</p>)}
+                {needsCitationReview && <p role="alert">Cần lưu rà soát trích dẫn cho bài đã sửa trước khi duyệt.</p>}
                 <p>Duyệt sẽ khóa bản thiết kế, liên kết tài liệu và lưu bài ở dạng nháp.</p>
                 <Button
-                  disabled={score <= 0 || score > 1000 || rows.some(r => r.quality?.state === 'BLOCKED' ||
+                  disabled={needsCitationReview || reviewDirty || score <= 0 || score > 1000 || rows.some(r => r.quality?.state === 'BLOCKED' ||
                     (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))}
                   onClick={() => mutate(id + '/approve', { maxScore: score }, 4, 'Đang áp dụng…')}
                 >

@@ -23,12 +23,17 @@ public static class BlueprintApply
         if (current.Revision != revision || revision < 1) throw new AcademicValidationException("Cần xem lại phiên bản mới nhất.");
         if (publish && current.ApprovedAt == null) throw new AcademicValidationException("Phải duyệt trước khi xuất bản.");
         if (current.PublishedAt != null || (!publish && current.ApprovedAt != null)) return false;
-        var currentHistory = BlueprintHistory.Read(current.History);
+        var currentHistory = BlueprintHistory.Read(current.History, current.Revision);
         if (currentHistory.Length < current.Revision || currentHistory[current.Revision - 1]?.Lessons is null)
             throw new AcademicValidationException("Thiếu lịch sử bản thiết kế.");
         var rows = currentHistory[current.Revision - 1].Lessons;
         BlueprintBook.Validate(rows);
-        foreach (var row in rows) LessonQuality.RequireReview(row);
+        foreach (var row in rows)
+        {
+            LessonQuality.RequireReview(row);
+            if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null))
+                ValidateLessonCitations(ExtractRequiredLessonCitations(row));
+        }
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
         var school = await db.Schools.SingleAsync(x => x.Id == current.SchoolId, ct);
@@ -50,7 +55,7 @@ public static class BlueprintApply
             foreach (var member in cohort)
             {
                 if (member.Revision < 1) throw new AcademicValidationException("Mọi môn của kỳ thi phải có bản thiết kế trước khi xuất bản.");
-                var history = BlueprintHistory.Read(member.History);
+                var history = BlueprintHistory.Read(member.History, member.Revision);
                 if (history.Length < member.Revision || history[member.Revision - 1]?.Lessons is null)
                     throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
                 var memberLessons = history[member.Revision - 1].Lessons;
@@ -269,7 +274,7 @@ public static class BlueprintApply
                         objectives = proposal.Objectives
                     }),
                     citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = "UNVERIFIED" }),
-                    provenance = new { deepTutorBookId = row.Book, pageId = row.Page, sourceId = row.SourceId, sha256 = row.Hash }
+                    provenance = new { deepTutorBookId = row.Book, pageId = row.Page, generationJobId = row.GenerationJobId, sourceId = row.SourceId, sha256 = row.Hash }
                 })
             });
         await db.SaveChangesAsync(ct);
@@ -407,6 +412,8 @@ public static class BlueprintApply
     {
         if (provenanceNode is not JsonObject provenance ||
             !TryGetString(provenance, "deepTutorBookId", out var bookId) || bookId != lesson.Book ||
+            (lesson.GenerationJobId is Guid jobId && (!TryGetString(provenance, "generationJobId", out var rawJob)
+                || !Guid.TryParse(rawJob, out var persistedJob) || persistedJob != jobId)) ||
             !TryGetString(provenance, "pageId", out var pageId) || pageId != lesson.Page ||
             !TryGetString(provenance, "sourceId", out var sourceIdText) || !Guid.TryParse(sourceIdText, out var sourceId) || sourceId != lesson.SourceId ||
             !TryGetString(provenance, "sha256", out var sha256) || !string.Equals(sha256, lesson.Hash, StringComparison.OrdinalIgnoreCase))

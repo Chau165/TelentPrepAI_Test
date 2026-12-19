@@ -95,7 +95,7 @@ public sealed class GenerationJobDraftsTests
         {
             Id = Guid.NewGuid(),
             CurriculumVersionId = flowId,
-            ExternalBookId = "bk_old",
+            Status = "COMPLETED", ExternalBookId = "bk_old",
             PageIds = ["pg_old"]
         };
 
@@ -105,28 +105,98 @@ public sealed class GenerationJobDraftsTests
     }
 
     [Fact]
-    public void Maps_published_flow_to_approved_and_verified_citation_status()
+    public void SnapshotIsNeverProofOfApproval()
     {
-        var flowId = Guid.NewGuid();
-        var lesson = MakeLesson("pg_1", "Bài đã xuất bản", "bk_pub", citationStatus: "VERIFIED");
-        var historyJson = JsonSerializer.Serialize(new[] { new BlueprintRevision("Bản cuối", [lesson]) });
-        var now = DateTime.UtcNow;
-        var flow = new FlowRow(flowId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Toán", 9, 2026, 1, historyJson, now, now, now);
-        var job = new GenerationJobManifest { Id = Guid.NewGuid(), CurriculumVersionId = flowId, ExternalBookId = "bk_pub", PageIds = ["pg_1"] };
-
-        var drafts = GenerationJobDrafts.ProjectBlueprintDrafts(GenerationJobDrafts.SelectBlueprintLessons(flow, job), flow, job);
-        var draft = Assert.Single(drafts);
-        Assert.Equal("APPROVED", draft.ApprovalStatus);
+        var (flow, job) = Snapshot();
+        var draft = Assert.Single(GenerationJobDrafts.ProjectBlueprintDrafts(GenerationJobDrafts.SelectBlueprintLessons(flow, job), flow, job));
+        Assert.Equal("DRAFT", draft.ApprovalStatus);
         using var doc = JsonDocument.Parse(draft.ContentJson!);
         Assert.Equal("VERIFIED_SOURCE_MATCH", doc.RootElement.GetProperty("citations")[0].GetProperty("status").GetString());
+        Assert.Equal("original", doc.RootElement.GetProperty("blocks")[0].GetProperty("editedText").GetString());
+        Assert.Equal("hash", doc.RootElement.GetProperty("provenance").GetProperty("sha256").GetString());
+    }
+
+    static (FlowRow, GenerationJobManifest) Snapshot()
+    {
+        var block = new LessonBlock("b","text","ready","",JsonSerializer.SerializeToElement(new { body="base" }),
+            [JsonSerializer.SerializeToElement(new { snippet="proof" })],"base",null,"original");
+        var lesson = MakeLesson("p","same","A","VERIFIED") with { Hash="hash", Blocks=[block] };
+        var other = MakeLesson("p2","same","B") with { Blocks=[block] };
+        var history = BlueprintHistory.Write([new("1",[lesson]),new("2",[lesson,other]),
+            new("3",[lesson with { Blocks=[block with { EditedText="later" }] },other])]);
+        var now = DateTime.UtcNow;
+        var flow = new FlowRow(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),"Toán",9,2026,3,history,now,now,now);
+        return (flow,new() { Id=Guid.NewGuid(), CurriculumVersionId=flow.Id, CreatedBy=flow.OwnerId,
+            ExternalBookId="A", PageIds=["p"], Status="COMPLETED" });
     }
 
     [Fact]
-    public void Handles_empty_or_invalid_history_without_throwing()
+    public void CompactHistoryRestoresOrderedBlocksAndOriginalRevision()
     {
-        var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, "Toán", 9, 2026, 0, "not-json", DateTime.UtcNow, null, null);
-        var job = new GenerationJobManifest { Id = Guid.NewGuid(), CurriculumVersionId = flow.Id, ExternalBookId = "bk_1" };
+        var (flow, job) = Snapshot();
+        var rows = BlueprintHistory.Read(flow.History);
+        Assert.Same(rows[0].Lessons[0].Blocks[0], rows[1].Lessons[1].Blocks[0]);
+        Assert.Equal("later", rows[2].Lessons[0].Blocks[0].EditedText);
+        Assert.Equal("original", Assert.Single(GenerationJobDrafts.SelectBlueprintLessons(flow,job)).Blocks[0].EditedText);
+        job.ExternalBookId="B";
+        job.PageIds=["p2"];
+        var selected = Assert.Single(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+        Assert.Equal(JsonSerializer.Serialize(rows[1].Lessons[1]), JsonSerializer.Serialize(selected));
+        Assert.Equal("proof",selected.Blocks[0].SourceAnchors[0].GetProperty("snippet").GetString());
+    }
 
-        Assert.Empty(GenerationJobDrafts.SelectBlueprintLessons(flow, job));
+    [Theory]
+    [InlineData("X","p")]
+    [InlineData("A","p2")]
+    [InlineData("A","")]
+    public void NeverSubstituteAnotherBookOrPage(string book,string page)
+    {
+        var (flow,job) = Snapshot();
+        job.ExternalBookId=book;
+        job.PageIds=page=="" ? [] : [page];
+        Assert.Empty(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+    }
+
+    [Fact]
+    public void RequireExactClassicIdentityAndPreserveProvenance()
+    {
+        var job = new GenerationJobManifest { Id=Guid.NewGuid(), ExternalBookId="A", PageIds=["p"] };
+        string Content(Guid id,string book,string page) => JsonSerializer.Serialize(new {
+            provenance=new { generationJobId=id,deepTutorBookId=book,pageId=page } });
+        var valid = Content(job.Id,"A","p");
+        Assert.True(GenerationJobDrafts.MatchesClassic(valid,job));
+        Assert.True(GenerationJobDrafts.PreservesProvenance(valid,valid));
+        foreach (var invalid in new[] { "{}", "null", "bad", Content(job.Id,"B","p"), Content(job.Id,"A","q"), Content(Guid.NewGuid(),"A","p") })
+        {
+            Assert.False(GenerationJobDrafts.MatchesClassic(invalid,job));
+            Assert.False(GenerationJobDrafts.PreservesProvenance(valid,invalid));
+        }
+    }
+
+    [Fact]
+    public void PartialAndFailedJobsRespectPersistedRevision()
+    {
+        var (flow,job) = Snapshot();
+        job.Status="PARTIAL";
+        Assert.Single(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+        job.Status="FAILED";
+        Assert.Empty(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+        job.Status="COMPLETED";
+        job.BlueprintRevision=1;
+        Assert.Empty(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+        var row = BlueprintHistory.Read(flow.History)[0].Lessons[0] with { GenerationJobId=job.Id };
+        flow=flow with { Revision=1, History=BlueprintHistory.Write([new("1",[row])]) };
+        Assert.Single(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+        job.SourceHash="different";
+        Assert.Empty(GenerationJobDrafts.SelectBlueprintLessons(flow,job));
+    }
+
+    [Fact]
+    public void ExplicitHistoryFailure()
+    {
+        var (flow,job) = Snapshot();
+        foreach (var invalid in new[] { "not-json", flow.History.Replace("SnapshotIndex\":0","SnapshotIndex\":99") })
+            Assert.Throws<AcademicValidationException>(() => GenerationJobDrafts.SelectBlueprintLessons(flow with { History=invalid }, job));
+        Assert.Throws<AcademicValidationException>(() => GenerationJobDrafts.SelectBlueprintLessons(flow with { Revision=4 }, job));
     }
 }

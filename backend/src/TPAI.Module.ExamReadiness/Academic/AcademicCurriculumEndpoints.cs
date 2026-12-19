@@ -307,6 +307,16 @@ public static class AcademicCurriculumEndpoints
             if (curriculum.Status != "DRAFT") return Conflict("Chỉ sinh bản nháp AI vào chương trình DRAFT.");
             var job = await staging.CreateJobAsync(id, principal!.UserId, body.IdempotencyKey, ct);
             if (job.Status == "COMPLETED") return Results.Ok(PublicJob(job));
+            if (job.ExternalBookId != null)
+            {
+                var persisted = await ClassicDraftsAsync(db, job, ct);
+                if (persisted.Length > 0)
+                {
+                    job.Status = "COMPLETED"; job.Stage = "PERSISTED"; job.CreatedDraftUnits = persisted.Length; job.LastError = null;
+                    await staging.SaveJobAsync(job, ct);
+                    return Results.Ok(PublicJob(job));
+                }
+            }
 
             // Authorize KBs: only KBs of sources that are truly INDEXED (verified via DeepTutor progress) may be used.
             var allManifests = await staging.ListManifestsAsync(ct);
@@ -473,15 +483,6 @@ public static class AcademicCurriculumEndpoints
                     return Results.Json(new { job = PublicJob(job), error = job.LastError, code = "INSUFFICIENT_CONTENT" }, statusCode: 422);
                 }
 
-                var marker = job.Id.ToString("N");
-                var alreadyCount = await db.LessonContents.CountAsync(l => l.ContentJson != null && l.ContentJson.Contains(marker), ct);
-                if (alreadyCount > 0)
-                {
-                    job.Status = "COMPLETED"; job.Stage = "PERSISTED"; job.CreatedDraftUnits = alreadyCount; job.LastError = null;
-                    await staging.SaveJobAsync(job, ct);
-                    return Results.Ok(PublicJob(job));
-                }
-
                 var sourceManifests = kbNames.Select(kb => allowedByKb[kb]).ToList();
                 var firstMaterialId = requestedMaterialIds.Count > 0 ? requestedMaterialIds[0] : sourceManifests.FirstOrDefault()?.LearningMaterialId;
                 var skillCodes = await learning.Skills.AsNoTracking().Where(s => s.IsActive).Select(s => new { s.Id, s.Code }).ToListAsync(ct);
@@ -588,31 +589,16 @@ public static class AcademicCurriculumEndpoints
             {
                 var flow = await BlueprintFlow.Load(db, principal.UserId, target.Flow.Id, ct);
                 if (flow is null) return NotFound("Tác vụ sinh bản nháp");
-                var selected = GenerationJobDrafts.SelectBlueprintLessons(flow, job);
-                if (flow.CurriculumId is Guid committedId && selected.Length > 0)
+                try
                 {
-                    var unitIds = selected.Select(l => l.Id).ToArray();
-                    var committedRows = await (from u in db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == committedId && unitIds.Contains(u.Id))
-                                               join l in db.LessonContents.AsNoTracking() on u.Id equals l.CurriculumUnitId
-                                               orderby u.SortOrder
-                                               select new { Unit = u, Lesson = l }).ToListAsync(ct);
-                    if (committedRows.Count > 0)
-                    {
-                        return Results.Ok(committedRows.Select(r => new LessonDraftItem(
-                            r.Unit.Id, r.Unit.Title, r.Unit.UnitType, r.Unit.SortOrder, r.Unit.SkillId,
-                            r.Lesson.Id, r.Lesson.Title, r.Lesson.ApprovalStatus, r.Lesson.SourceMaterialId, r.Lesson.ContentJson)));
-                    }
+                    var selected = GenerationJobDrafts.SelectBlueprintLessons(flow, job);
+                    return Results.Ok(GenerationJobDrafts.ProjectBlueprintDrafts(selected, flow, job));
                 }
-                return Results.Ok(GenerationJobDrafts.ProjectBlueprintDrafts(selected, flow, job));
+                catch (AcademicValidationException ex) { return Validation(ex.Message); }
             }
 
-            var rows = await (from u in db.CurriculumUnits.AsNoTracking().Where(u => u.CurriculumVersionId == job.CurriculumVersionId)
-                              join l in db.LessonContents.AsNoTracking() on u.Id equals l.CurriculumUnitId
-                              orderby u.SortOrder
-                              select new { Unit = u, Lesson = l }).ToListAsync(ct);
-            return Results.Ok(rows.Select(r => new LessonDraftItem(
-                r.Unit.Id, r.Unit.Title, r.Unit.UnitType, r.Unit.SortOrder, r.Unit.SkillId,
-                r.Lesson.Id, r.Lesson.Title, r.Lesson.ApprovalStatus, r.Lesson.SourceMaterialId, r.Lesson.ContentJson)));
+            if (job.Status is not ("COMPLETED" or "PARTIAL")) return Results.Ok(Array.Empty<LessonDraftItem>());
+            return Results.Ok(await ClassicDraftsAsync(db, job, ct));
         });
 
         // ---- Lesson DRAFT preview/edit (human review gate before any publish) ----
@@ -654,6 +640,8 @@ public static class AcademicCurriculumEndpoints
             if (body.ContentJson is not null)
             {
                 if (!IsValidJson(body.ContentJson)) return Validation("contentJson phải là JSON hợp lệ (CK_lesson_json).");
+                if (!GenerationJobDrafts.PreservesProvenance(lesson.ContentJson, body.ContentJson))
+                    return Validation("Không thể thay đổi thông tin nguồn của bài học.");
                 lesson.ContentJson = body.ContentJson;
             }
             if (body.Title is not null)
@@ -888,6 +876,18 @@ public static class AcademicCurriculumEndpoints
 
     private static object PublicCurriculum(CurriculumVersion c) => new { c.Id, c.Code, c.Name, c.VersionNo, c.Status, c.CreatedBy, c.PublishedBy, c.PublishedAt, c.CreatedAt };
     internal static object PublicManifest(StagedSourceManifest m) => new { m.Id, m.OriginalFileName, m.Sha256, m.SizeBytes, m.ContentType, m.Title, m.SourceCitation, m.Status, m.LearningMaterialId, m.SkillId, m.CurriculumUnitId, m.KnowledgeBaseName, m.LastError, m.UpstreamUploadConfirmed, m.UploadAttempts, m.IndexTaskId, m.IndexStartedAt, m.IndexUpdatedAt, m.IndexEvidence, m.CreatedAt };
+    private static async Task<LessonDraftItem[]> ClassicDraftsAsync(ExamReadinessDbContext db,
+        GenerationJobManifest job, CancellationToken ct)
+    {
+        var rows = await (from u in db.CurriculumUnits.AsNoTracking()
+                          join l in db.LessonContents.AsNoTracking() on u.Id equals l.CurriculumUnitId
+                          where u.CurriculumVersionId == job.CurriculumVersionId
+                          orderby u.SortOrder
+                          select new LessonDraftItem(u.Id, u.Title, u.UnitType, u.SortOrder, u.SkillId,
+                              l.Id, l.Title, l.ApprovalStatus, l.SourceMaterialId, l.ContentJson)).ToListAsync(ct);
+        return rows.Where(r => GenerationJobDrafts.MatchesClassic(r.ContentJson, job)).ToArray();
+    }
+
     private static object PublicJob(GenerationJobManifest j) => PublicJob(j, null, null);
 
     private static object PublicJob(GenerationJobManifest j, JobFlowContext? flow, CurriculumVersion? curriculum) => new

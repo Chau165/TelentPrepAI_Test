@@ -646,8 +646,11 @@ public sealed class BlueprintCitationSyncTests
             foreach (var job in new[] { classic, other, blueprint })
             {
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{jobs}/{job.Id}")).StatusCode);
-                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{jobs}/{job.Id}/lesson-drafts")).StatusCode);
+                var draft = Assert.Single((await client.GetFromJsonAsync<LessonDraftItem[]>($"{jobs}/{job.Id}/lesson-drafts"))!);
+                Assert.Contains(job.Id.ToString(), draft.ContentJson);
             }
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PatchAsJsonAsync($"{root}/lessons/{lessonId}",
+                new { contentJson = "{}" })).StatusCode);
         }
         finally
         {
@@ -656,6 +659,32 @@ public sealed class BlueprintCitationSyncTests
             await units.ExecuteDeleteAsync();
             await db.CurriculumVersions.Where(c => c.Id == id && c.CreatedBy == a.UserId).ExecuteDeleteAsync();
         }
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task EditedRevisionRequiresFreshCitationsAndLocksAfterApproval()
+    {
+        await using var qa = new SqlBlueprintHarness(GetRequiredLocalDbCrudConnectionString());
+        await qa.InitializeAsync();
+        var setup = await qa.CreateSubjectFlowAsync($"Math_{qa.Suffix}", [("I","Parabol","ref")]);
+        var lesson = setup.Lessons.Single();
+        var decision = new BlueprintFlow.CitationReviewDecision(lesson.Id, "ref", "VERIFIED", "page 1", "checked");
+        await qa.PostReviewCitationsAsync(setup.Id, 1, [decision]);
+        var path = $"/api/academic/flow/{setup.Id}";
+        var edit = new BlueprintEdit(1,lesson.SourceId,null,null,[lesson with { Body=lesson.Body+" revised" }]);
+        Assert.Equal(HttpStatusCode.OK, (await qa.Client.PostAsJsonAsync(path+"/revisions", edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/revisions", edit)).StatusCode);
+        var approve = new BlueprintFlow.Decision(2,10);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await qa.Client.PostAsJsonAsync(path+"/approve", approve)).StatusCode);
+        await qa.PostReviewCitationsAsync(setup.Id,2,[decision]);
+        Assert.Equal(HttpStatusCode.OK, (await qa.Client.PostAsJsonAsync(path+"/approve", approve)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/revisions", edit with { Revision=2 })).StatusCode);
+        await qa.PostReviewRuleSourceAsync(setup.Id,2);
+        await qa.PostPublishAsync(setup.Id,2);
+        Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/citations/review",
+            new BlueprintFlow.CitationReviewRequest(2,[decision]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/revisions", edit with { Revision=2 })).StatusCode);
     }
 
     private static string GetRequiredLocalDbCrudConnectionString()

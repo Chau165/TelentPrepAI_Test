@@ -261,6 +261,9 @@ public sealed class GenerationJobManifest
     public Guid CurriculumVersionId { get; set; }
     public Guid CreatedBy { get; set; }
     public bool? Blueprint { get; set; } // null only for pre-discriminator manifests
+    public int? BlueprintRevision { get; set; }
+    public Guid? SourceId { get; set; }
+    public string? SourceHash { get; set; }
     public string? IdempotencyKey { get; set; }
     public string Status { get; set; } = "QUEUED"; // QUEUED|RUNNING|COMPLETED|FAILED|BLOCKED
     public string? KnowledgeBaseName { get; set; }

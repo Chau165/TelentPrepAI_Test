@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Infrastructure;
 using TPAI.Module.ExamReadiness.Domain;
@@ -87,54 +88,54 @@ public static class GenerationJobDrafts
 
     public static BlueprintLesson[] SelectBlueprintLessons(FlowRow flow, GenerationJobManifest job)
     {
-        if (string.IsNullOrWhiteSpace(flow.History)) return [];
-        BlueprintRevision[] history;
-        try
-        {
-            history = JsonSerializer.Deserialize<BlueprintRevision[]>(flow.History) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-        if (history.Length == 0) return [];
+        var history = BlueprintHistory.Read(flow.History, flow.Revision);
+        if (flow.Id != job.CurriculumVersionId || job.Blueprint == false ||
+            job.Status is not ("COMPLETED" or "PARTIAL") || string.IsNullOrWhiteSpace(job.ExternalBookId) ||
+            job.PageIds is not { Count: > 0 } || job.PageIds.Any(string.IsNullOrWhiteSpace) ||
+            job.PageIds.Distinct().Count() != job.PageIds.Count) return [];
 
-        var activeIndex = flow.Revision >= 1 && flow.Revision <= history.Length
-            ? flow.Revision - 1
-            : history.Length - 1;
-        var activeLessons = history[activeIndex]?.Lessons ?? [];
-
-        if (!string.IsNullOrWhiteSpace(job.ExternalBookId))
-        {
-            var matchedActive = FilterLessonsForJob(activeLessons, job);
-            if (matchedActive.Length > 0) return matchedActive;
-
-            for (var i = history.Length - 1; i >= 0; i--)
-            {
-                if (i == activeIndex) continue;
-                var candidate = FilterLessonsForJob(history[i]?.Lessons ?? [], job);
-                if (candidate.Length > 0) return candidate;
-            }
-        }
-
-        return activeLessons;
+        // Legacy snapshots lack a job id. Only accept an exact book and page set,
+        // from its first appearance, before any later manual edits.
+        var index = job.BlueprintRevision is int revision ? revision - 1 :
+            Array.FindIndex(history, r => r.Lessons.Any(l => l.Book == job.ExternalBookId));
+        if (index < 0 || index >= history.Length) return [];
+        var lessons = history[index].Lessons.Where(l => l.Book == job.ExternalBookId).ToArray();
+        if (lessons.Length == 0 || lessons.Any(l => !job.PageIds.Contains(l.Page) ||
+            (job.BlueprintRevision.HasValue || l.GenerationJobId.HasValue) && l.GenerationJobId != job.Id ||
+            job.SourceId.HasValue && l.SourceId != job.SourceId ||
+            job.SourceHash != null && !string.Equals(l.Hash, job.SourceHash, StringComparison.OrdinalIgnoreCase) ||
+            l.Kb != null && job.KnowledgeBaseName != null && l.Kb != job.KnowledgeBaseName) ||
+            lessons.DistinctBy(l => l.Page).Count() != lessons.Length ||
+            lessons.Any(l => l.GenerationJobId == null) && lessons.Length != job.PageIds.Count) return [];
+        return lessons.OrderBy(l => job.PageIds.IndexOf(l.Page)).ToArray();
     }
 
-    private static BlueprintLesson[] FilterLessonsForJob(BlueprintLesson[] lessons, GenerationJobManifest job)
+    public static bool MatchesClassic(string? content, GenerationJobManifest job)
     {
-        if (lessons.Length == 0 || string.IsNullOrWhiteSpace(job.ExternalBookId)) return [];
-        var byBook = lessons.Where(l => string.Equals(l.Book, job.ExternalBookId, StringComparison.Ordinal)).ToArray();
-        if (byBook.Length == 0 || job.PageIds.Count == 0) return byBook;
+        if (content is null || job.Id == Guid.Empty || job.Blueprint == true) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(content);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("provenance", out var p) ||
+                p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("generationJobId", out var id) ||
+                id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var guid) || guid != job.Id) return false;
+            // Exact job id is mandatory even on legacy rows missing optional book/page metadata.
+            return (string.IsNullOrWhiteSpace(job.ExternalBookId) || LessonBlock.Field(p, "deepTutorBookId") == job.ExternalBookId)
+                && (job.PageIds.Count == 0 || job.PageIds.Contains(LessonBlock.Field(p, "pageId")));
+        }
+        catch (JsonException) { return false; }
+    }
 
-        var pageOrder = job.PageIds
-            .Select((pageId, idx) => (pageId, idx))
-            .GroupBy(x => x.pageId, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First().idx, StringComparer.Ordinal);
-        var byPages = byBook
-            .Where(l => pageOrder.ContainsKey(l.Page))
-            .OrderBy(l => pageOrder[l.Page])
-            .ToArray();
-        return byPages.Length > 0 ? byPages : byBook;
+    public static bool PreservesProvenance(string? original, string updated)
+    {
+        try
+        {
+            var before = original == null ? null : JsonNode.Parse(original) as JsonObject;
+            var after = JsonNode.Parse(updated) as JsonObject;
+            return after != null && JsonNode.DeepEquals(before?["provenance"], after["provenance"]);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException) { return false; }
     }
 
     public static LessonDraftItem[] ProjectBlueprintDrafts(
@@ -142,7 +143,7 @@ public static class GenerationJobDrafts
         FlowRow flow,
         GenerationJobManifest job)
     {
-        var approvalStatus = flow.PublishedAt is not null ? "APPROVED" : "DRAFT";
+        // A history snapshot cannot establish the approval status of a persisted lesson.
         var knowledgeBases = string.IsNullOrWhiteSpace(job.KnowledgeBaseName)
             ? Array.Empty<string>()
             : new[] { job.KnowledgeBaseName };
@@ -153,7 +154,9 @@ public static class GenerationJobDrafts
                 .Select(c => new
                 {
                     value = c.Text,
-                    status = c.Status == "VERIFIED" ? "VERIFIED_SOURCE_MATCH" : c.Status
+                    status = c.Status == "VERIFIED" ? "VERIFIED_SOURCE_MATCH" : c.Status,
+                    decision = c.Status, evidence = c.Evidence, reviewedBy = c.ReviewedBy,
+                    reviewedAt = c.ReviewedAt, note = c.Note
                 })
                 .ToArray();
 
@@ -161,6 +164,13 @@ public static class GenerationJobDrafts
             {
                 title = lesson.Title,
                 body = lesson.Body,
+                schemaVersion = lesson.SchemaVersion,
+                blocks = JsonSerializer.SerializeToElement(lesson.Blocks, LessonQuality.Web),
+                sourceAnchors = lesson.SourceAnchors,
+                quality = JsonSerializer.SerializeToElement(lesson.Quality, LessonQuality.Web),
+                coverage = JsonSerializer.SerializeToElement(lesson.Coverage, LessonQuality.Web),
+                resolution = JsonSerializer.SerializeToElement(lesson.Resolution, LessonQuality.Web),
+                kb = lesson.Kb,
                 objective = lesson.Objective,
                 domain = lesson.Domain,
                 topic = lesson.Topic,
@@ -172,14 +182,13 @@ public static class GenerationJobDrafts
                     pageId = lesson.Page,
                     generationJobId = job.Id,
                     flowId = flow.Id,
+                    revision = job.BlueprintRevision,
                     sourceId = lesson.SourceId,
                     file = lesson.File,
                     sha256 = lesson.Hash,
                     knowledgeBases
                 },
-                reviewNote = flow.ApprovedAt is null
-                    ? "Bản nháp thuộc hồ sơ biên soạn học thuật (chưa phê duyệt vào chương trình). Mở hồ sơ biên soạn để chỉnh sửa, rà soát trích dẫn và phê duyệt."
-                    : "Bản nháp thuộc hồ sơ biên soạn học thuật. Mở hồ sơ biên soạn để quản lý phê duyệt và xuất bản."
+                reviewNote = "Bản lịch sử chỉ đọc. Trạng thái duyệt và xuất bản của hồ sơ hiện tại có thể khác."
             });
 
             return new LessonDraftItem(
@@ -190,7 +199,7 @@ public static class GenerationJobDrafts
                 SkillId: null,
                 LessonId: lesson.Id,
                 LessonTitle: lesson.Title,
-                ApprovalStatus: approvalStatus,
+                ApprovalStatus: "DRAFT",
                 SourceMaterialId: lesson.SourceId == Guid.Empty ? null : lesson.SourceId,
                 ContentJson: contentJson);
         }).ToArray();

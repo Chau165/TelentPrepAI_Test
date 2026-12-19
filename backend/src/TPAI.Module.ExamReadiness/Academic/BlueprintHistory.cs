@@ -6,8 +6,24 @@ namespace TPAI.Module.ExamReadiness.Academic;
 // References are scoped to one JSON document. API and approved content always contain full blocks.
 public static class BlueprintHistory
 {
-    public static BlueprintRevision[] Read(string json) =>
-        JsonSerializer.Deserialize<BlueprintRevision[]>(json, Options()) ?? [];
+    public static BlueprintRevision[] Read(string json, int? revision = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(json)) throw new JsonException();
+            var rows = JsonSerializer.Deserialize<BlueprintRevision[]>(json, Options());
+            if (rows is null || revision.HasValue && revision != rows.Length ||
+                rows.Any(r => r?.Lessons is not { Length: > 0 } || r.Lessons.Any(l =>
+                    l is null || l.Blocks is null || l.Blocks.Any(b => b is null || b.SourceAnchors is null) ||
+                    l.SourceAnchors is null || l.CitationReviews?.Any(c => c is null) == true)))
+                throw new JsonException();
+            return rows;
+        }
+        catch (JsonException)
+        {
+            throw new AcademicValidationException("Lịch sử bản thiết kế không hợp lệ. Cần kiểm tra phiên bản đã lưu.");
+        }
+    }
 
     public static string Write(IEnumerable<BlueprintRevision> revisions)
     {
@@ -28,13 +44,17 @@ public static class BlueprintHistory
         {
             using var doc = JsonDocument.ParseValue(ref reader);
             var value = doc.RootElement;
+            if (value.ValueKind != JsonValueKind.Object) throw new JsonException();
             if (value.TryGetProperty("SnapshotIndex",out var reference))
             {
-                if (!reference.TryGetInt32(out var index) || index < 0 || index >= snapshots.Count)
+                if (value.EnumerateObject().Count() != 1 || reference.ValueKind != JsonValueKind.Number ||
+                    !reference.TryGetInt32(out var index) || index < 0 || index >= snapshots.Count)
                     throw new AcademicValidationException("Không tìm thấy khối trong lịch sử.");
                 return snapshots[index];
             }
             var block = value.Deserialize<LessonBlock>() ?? throw new JsonException();
+            if (string.IsNullOrWhiteSpace(block.Id) || string.IsNullOrWhiteSpace(block.Type) ||
+                block.Payload.ValueKind != JsonValueKind.Object) throw new JsonException();
             snapshots.Add(block);
             return block;
         }
