@@ -94,7 +94,8 @@ public class LessonQualityTests
     [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":1e999,"y":1}]}]}}""")]
     [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":1,"__proto__":{}}]}]}}""")]
     [InlineData(false, """{"type":"line","data":{"labels":["<script>"],"datasets":[{"data":[0]}]}}""")]
-    [InlineData(false, """{"type":"line","options":{"plugins":{}},"data":{"labels":[1],"datasets":[{"data":[0]}]}}""")]
+    [InlineData(true, """{"type":"line","options":{"plugins":{}},"data":{"labels":[1],"datasets":[{"data":[0]}]}}""")]
+    [InlineData(false, """{"type":"line","options":{"plugins":{"annotation":{}}},"data":{"labels":[1],"datasets":[{"data":[0]}]}}""")]
     [InlineData(false, """{"type":"line","data":{"labels":[1],"datasets":[{"label":"javascript:alert(1)","data":[1]}]}}""")]
     [InlineData(false, """{"type":"line","data":{"datasets":[null]}}""")]
     [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":"1","y":0}]}]}}""")]
@@ -107,7 +108,8 @@ public class LessonQualityTests
             render_type="chartjs", code=new { content } }) };
         var lesson = row with { Blocks=[figure,row.Blocks[1]], Resolution=new(Guid.NewGuid(),DateTime.UtcNow,"checked") };
         var issues = LessonQuality.Review(lesson).Issues;
-        Assert.Equal(!supported, issues.Any(i => i.Code=="CHART"));
+        var hasChartBlocker = issues.Any(i => i.Code is "CHART" or "CHART_UNSAFE" or "CHART_UNSUPPORTED" or "CHART_MATH_MISMATCH" && i.Severity == "BLOCKER");
+        Assert.Equal(!supported, hasChartBlocker);
         if (supported) LessonQuality.RequireReview(lesson);
         else Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(lesson));
     }

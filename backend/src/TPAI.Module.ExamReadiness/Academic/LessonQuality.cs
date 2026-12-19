@@ -101,7 +101,7 @@ public static class LessonQuality
             id = block.Id;
             if (block.Status != "ready" || block.Error != null) Add("FAILED",block.Error ?? block.Status);
             var text = block.EditedText ?? block.Text;
-            var evidence = (matches ?? []).Where(m => m.BlockId == id && block.EditedText == null).ToArray();
+            var evidence = (matches ?? []).Where(m => m.BlockId == id && block.EditedText == null && block.EditedFigureContent == null).ToArray();
             foreach (var a in block.SourceAnchors)
             {
                 var name = Field(a,"kb_name");
@@ -136,10 +136,23 @@ public static class LessonQuality
                 case "code": Add("CODE","Chỉ đọc mã","INFO"); break;
                 case "figure":
                     var format = Field(p,"render_type");
-                    var content = p.TryGetProperty("code",out var c) ? Field(c,"content") : "";
+                    var content = block.EditedFigureContent ?? (p.TryGetProperty("code",out var c) ? Field(c,"content") : "");
                     if (content == "" || format is not ("chartjs" or "svg" or "mermaid")) Add("FIGURE","Thiếu hoặc sai định dạng hình");
-                    else if (format == "chartjs" && !ValidChart(content)) Add("CHART","Cấu hình biểu đồ không hợp lệ");
-                    else if (format != "chartjs" && Regex.IsMatch(content,@"(?i)<script|on\w+\s*=|javascript:|href\s*=|foreignObject|%%\{|click\s"))
+                    else if (format == "chartjs")
+                    {
+                        var chart = ChartNormalizer.Normalize(content);
+                        if (!chart.IsSupported)
+                            Add(chart.QualityCode, $"[{chart.ErrorCode}] {chart.Message}");
+                        else
+                        {
+                            if (chart.Chart!.RenderLimitations.Length > 0)
+                                Add("CHART_RENDER_LIMIT", string.Join(" ", chart.Chart.RenderLimitations), "REVIEW");
+                            Add("VISUAL", chart.Chart.SemanticMode == ChartNormalizer.ModeQuadraticFunction
+                                ? "Đối chiếu đồ thị hàm số bậc hai và bảng mẫu với tài liệu gốc"
+                                : "Đối chiếu hình với dữ liệu", "REVIEW");
+                        }
+                    }
+                    else if (Regex.IsMatch(content,@"(?i)<script|on\w+\s*=|javascript:|href\s*=|foreignObject|%%\{|click\s"))
                         Add("UNSAFE_FIGURE","Hình có nội dung chủ động");
                     else Add("VISUAL","Đối chiếu hình với dữ liệu","REVIEW");
                     break;
@@ -158,7 +171,7 @@ public static class LessonQuality
         if (root.ValueKind != JsonValueKind.Object) throw new AcademicValidationException("Cần kiểm tra cấu trúc bài học.");
         var body = Field(root,"body");
         var blocks = Read(root);
-        if (Items(root,"blocks").Any(b => Field(b,"editedText") != "") ||
+        if (Items(root,"blocks").Any(b => Field(b,"editedText") != "" || Field(b,"editedFigureContent") != "") ||
             blocks.Any(b => b.Error != null)) throw new AcademicValidationException("Khối lỗi hoặc chưa xác thực.");
         if (root.TryGetProperty("provenance",out var source))
         {
@@ -174,43 +187,4 @@ public static class LessonQuality
             throw new AcademicValidationException("Cần sửa lỗi học thuật hoặc định dạng trước khi xuất bản.");
     }
 
-    // Mirrors LessonFigure. Only data, never configuration, callbacks or provider code.
-    static bool ValidChart(string content)
-    {
-        static bool Only(JsonElement obj, params string[] keys) =>
-            obj.ValueKind == JsonValueKind.Object && obj.EnumerateObject().All(p => keys.Contains(p.Name));
-        static bool Number(JsonElement v) => v.ValueKind == JsonValueKind.Number &&
-            v.TryGetDouble(out var n) && double.IsFinite(n) && Math.Abs(n) <= 1e9;
-        static bool Label(JsonElement v) => v.ValueKind == JsonValueKind.String &&
-            v.GetString() is { Length: > 0 and <= 40 } text &&
-            !Regex.IsMatch(text, @"[<>{}\[\]();:\x00-\x1f]|(?i:on\w+\s*=|javascript|__proto__)");
-        static bool Point(JsonElement v) => Only(v,"x","y") &&
-            v.TryGetProperty("x", out var x) && Number(x) && v.TryGetProperty("y", out var y) && Number(y);
-
-        if (content.Length > 128000) return false;
-        try
-        {
-            using var doc = JsonDocument.Parse(content);
-            var root = doc.RootElement;
-            if (!Only(root,"type","data") || !root.TryGetProperty("type",out var kind) ||
-                kind.ValueKind != JsonValueKind.String || kind.GetString() is not ("line" or "bar" or "scatter") ||
-                !root.TryGetProperty("data",out var data) || !Only(data,"labels","datasets")) return false;
-            var category = data.TryGetProperty("labels",out var labels);
-            if (category ? kind.GetString() == "scatter" || labels.ValueKind != JsonValueKind.Array ||
-                labels.GetArrayLength() is < 1 or > 100 || !labels.EnumerateArray().All(l => Number(l) || Label(l))
-                : kind.GetString() == "bar") return false;
-            if (!data.TryGetProperty("datasets",out var sets) || sets.ValueKind != JsonValueKind.Array ||
-                sets.GetArrayLength() is < 1 or > 8) return false;
-            foreach (var set in sets.EnumerateArray())
-            {
-                if (!Only(set,"label","data") || set.TryGetProperty("label",out var label) && !Label(label) ||
-                    !set.TryGetProperty("data",out var points) || points.ValueKind != JsonValueKind.Array ||
-                    points.GetArrayLength() is < 1 or > 100) return false;
-                if (category ? points.GetArrayLength() != labels.GetArrayLength() || !points.EnumerateArray().All(Number)
-                    : !points.EnumerateArray().All(Point)) return false;
-            }
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
-    }
 }
