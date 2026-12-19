@@ -1,0 +1,291 @@
+{
+  "schema_version": "1.0",
+  "task": "TalentPrep P1 DeepTutor Chart Compatibility & Mathematical Graph Correctness",
+  "repository": "https://github.com/Chau165/TelentPrepAI_Test.git",
+  "local_checkout": {
+    "working_directory": "P:\\TelentPrepAI_Test",
+    "git_toplevel": "P:/TelentPrepAI_Test",
+    "in_place_only": true,
+    "new_worktree_or_clone_created": false
+  },
+  "branch": "codex/deeptutor-chart-math-p1",
+  "baseline_sha": "e0cd67b9057226611ee52ef95f7c0bbfa80291fd",
+  "red_checkpoint_sha": "bf9ae2ee71d5b5def5ceac837d971bef6a0d1eb8",
+  "tested_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+  "vendor_modified": false,
+  "migrations_added": false,
+  "dependencies_added": false,
+  "environment": {
+    "os": "Windows",
+    "dotnet_sdk": "9.0.321",
+    "dotnet_target": "net8.0",
+    "node": "v26.7.0",
+    "npm": "11.17.0",
+    "vitest": "4.1.12",
+    "vite": "6.4.6",
+    "browser": "Chromium 159.0.8154.6 (Playwright headless)",
+    "sql_localdb_instance": "(localdb)\\MSSQLLocalDB (DESKTOP-NHQ7QPL\\LOCALDB#22D32ED3)"
+  },
+  "changed_files": [
+    "backend/src/TPAI.Module.ExamReadiness/Academic/ChartNormalizer.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/LessonBlock.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/LessonQuality.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintBook.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintApply.cs",
+    "backend/src/TPAI.Tests/DeepTutorChartP1Tests.cs",
+    "backend/src/TPAI.Tests/LessonQualityTests.cs",
+    "frontend/src/components/chartNormalizer.ts",
+    "frontend/src/components/QuadraticGraph.tsx",
+    "frontend/src/components/LessonFigure.tsx",
+    "frontend/src/components/LessonPreview.tsx",
+    "frontend/src/components/LessonPreview.css",
+    "frontend/src/features/blueprint/BlueprintPage.tsx",
+    "frontend/src/components/LessonFigureChartP1.test.tsx",
+    "frontend/src/components/LessonPreview.test.tsx",
+    "frontend/src/components/chartNormalizer.test.ts",
+    "frontend/src/components/QuadraticGraph.test.tsx",
+    "frontend/src/features/ai-studio/AiStudioPage.test.tsx",
+    "frontend/src/features/curricula/CurriculaChartPreview.test.tsx",
+    "docs/testing/fixtures/deeptutor-charts/README.md",
+    "docs/testing/fixtures/deeptutor-charts/parity-fixtures.json",
+    "docs/testing/assets/deeptutor-chart-p1/before-v-shape-yx2.png",
+    "docs/testing/assets/deeptutor-chart-p1/before-rejected-options.png",
+    "docs/testing/assets/deeptutor-chart-p1/after-parabola-yx2.png",
+    "docs/testing/assets/deeptutor-chart-p1/after-parabola-05x2-options.png",
+    "docs/testing/assets/deeptutor-chart-p1/after-regular-line-chart.png",
+    "docs/testing/assets/deeptutor-chart-p1/after-math-contradiction.png",
+    "docs/testing/assets/deeptutor-chart-p1/after-unsafe-unsupported-fallback.png",
+    "docs/testing/assets/deeptutor-chart-p1/after-academic-blueprint-preview.png",
+    "docs/testing/deeptutor-chart-p1-root-cause.md",
+    "docs/testing/deeptutor-chart-p1-contract.md",
+    "docs/testing/deeptutor-chart-p1-implementation.md",
+    "docs/testing/deeptutor-chart-p1-validation.md",
+    "docs/testing/deeptutor-chart-p1-review-packet.md",
+    "docs/testing/deeptutor-chart-p1-evidence.json"
+  ],
+  "fixtures": {
+    "count": 44,
+    "parity_status": "PASS",
+    "parity_matched": 44,
+    "provenance_breakdown": {
+      "reconstructed-upstream-schema": 11,
+      "legacy-repo-contract": 9,
+      "synthetic-math": 6,
+      "synthetic-negative": 11,
+      "synthetic-security": 7,
+      "live-upstream-capture": 0
+    },
+    "files": [
+      {
+        "path": "docs/testing/fixtures/deeptutor-charts/parity-fixtures.json",
+        "sha256": "0D0916409664C55C7A8B487C057B2A58DD718A53CCB616DF2CD9E03012EFEBB7"
+      },
+      {
+        "path": "docs/testing/fixtures/deeptutor-charts/README.md",
+        "sha256": "3CAA047747D9364D85DD8C9331A142BE22222E65B1E5505D44E67A454EF182F2"
+      }
+    ]
+  },
+  "browser_artifacts": [
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/before-v-shape-yx2.png",
+      "stage": "BEFORE",
+      "commit_sha": "e0cd67b9057226611ee52ef95f7c0bbfa80291fd",
+      "bytes": 21659,
+      "sha256": "CD2D1C6056B57D05E12532969CC9FC6A5FD60A5D47B01217273A3235A95D99A2"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/before-rejected-options.png",
+      "stage": "BEFORE",
+      "commit_sha": "e0cd67b9057226611ee52ef95f7c0bbfa80291fd",
+      "bytes": 9602,
+      "sha256": "7ADD9A266213976CA016EA8D65D0582552C8F1C7C5BFE72B2B7C340C463F235E"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/after-parabola-yx2.png",
+      "stage": "AFTER",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "bytes": 34056,
+      "sha256": "79AECF4E04BD9F9E5B846899724357A1FD2E18266519BDCC83D4ECC6E8B1C64B"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/after-parabola-05x2-options.png",
+      "stage": "AFTER",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "bytes": 33336,
+      "sha256": "2FB44F410EF1D9FB69C8E51C64D7C711D3A84EBAE779DB1688E437380BC427D5"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/after-regular-line-chart.png",
+      "stage": "AFTER",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "bytes": 17973,
+      "sha256": "11A6799D802886669CE691BF9C9C71B310CBD4AEE3D6C0F3AEA444180E28770A"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/after-math-contradiction.png",
+      "stage": "AFTER",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "bytes": 38407,
+      "sha256": "B1858F26CA43DED4984C8C21122ECE3C0DF9EB0C14FC8FA348C48C62B33EA676"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/after-unsafe-unsupported-fallback.png",
+      "stage": "AFTER",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "bytes": 9507,
+      "sha256": "7DD1B83ACB188C57A3E6EB0AEEBE626F665660163A8527DC0E533A5CD989558A"
+    },
+    {
+      "path": "docs/testing/assets/deeptutor-chart-p1/after-academic-blueprint-preview.png",
+      "stage": "AFTER",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "bytes": 98412,
+      "sha256": "EC3A2A3B109F3C50399459A5A6F592D8458CF2AD2A9DB3665750E4F297A48D88"
+    }
+  ],
+  "test_runs": [
+    {
+      "layer": "TDD_RED_BACKEND",
+      "commit_sha": "bf9ae2ee71d5b5def5ceac837d971bef6a0d1eb8",
+      "command": "dotnet test backend/src/TPAI.Tests/TPAI.Tests.csproj -c Release --filter \"FullyQualifiedName~DeepTutorChartP1Tests\" --verbosity normal",
+      "outcome": "FAIL",
+      "expected_outcome": "FAIL",
+      "total": 46,
+      "passed": 12,
+      "failed": 34,
+      "skipped": 0,
+      "duration_seconds": 3.11
+    },
+    {
+      "layer": "TDD_RED_FRONTEND",
+      "commit_sha": "bf9ae2ee71d5b5def5ceac837d971bef6a0d1eb8",
+      "command": "npx vitest run src/components/LessonFigureChartP1.test.tsx",
+      "outcome": "FAIL",
+      "expected_outcome": "FAIL",
+      "total": 49,
+      "passed": 26,
+      "failed": 23,
+      "skipped": 0,
+      "duration_seconds": 11.30
+    },
+    {
+      "layer": "BACKEND_BUILD",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "dotnet restore backend/TalentPrepAI.sln && dotnet build backend/TalentPrepAI.sln -c Release --no-restore",
+      "outcome": "PASS",
+      "warnings": 0,
+      "errors": 0,
+      "duration_seconds": 6.50
+    },
+    {
+      "layer": "BACKEND_UNIT_CI_MODE",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal",
+      "outcome": "PASS",
+      "total": 188,
+      "passed": 181,
+      "failed": 0,
+      "skipped": 7,
+      "duration_seconds": 11.57,
+      "notes": "7 SQL opt-in integration tests skipped in default CI mode."
+    },
+    {
+      "layer": "BACKEND_INTEGRATION_SQL_QA",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal -m:1 (TPAI_RUN_SQLSERVER_CRUD=1, TPAI_RUN_SQLSERVER_READONLY=1)",
+      "outcome": "PASS",
+      "total": 188,
+      "passed": 188,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 17.43,
+      "notes": "Ran against isolated verified LocalDB QA catalogs only; DeepTutor write operations mocked."
+    },
+    {
+      "layer": "FRONTEND_INSTALL",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "npm ci --ignore-scripts --no-fund --no-audit",
+      "outcome": "PASS",
+      "duration_seconds": 35.0
+    },
+    {
+      "layer": "FRONTEND_UNIT",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "npm test",
+      "outcome": "PASS",
+      "total": 114,
+      "passed": 114,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 63.19
+    },
+    {
+      "layer": "FRONTEND_BUILD",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "npm run build",
+      "outcome": "PASS",
+      "duration_seconds": 10.67,
+      "bundle": {
+        "entry_js_kb": 351.81,
+        "entry_gzip_kb": 104.16,
+        "lesson_preview_js_kb": 237.79,
+        "lesson_preview_gzip_kb": 70.59
+      }
+    },
+    {
+      "layer": "BROWSER_CHROMIUM",
+      "commit_sha": "4ca0fcb25f87a9765b4063cd1429dc201f4dfbcf",
+      "command": "node verify-browser-after.cjs (against frontend/dist with synthetic API)",
+      "outcome": "PASS",
+      "checks_passed": 8,
+      "checks_failed": 0,
+      "observed_geometry": {
+        "yx2_y_at_x1": 1.0,
+        "yx2_curve_samples": 121,
+        "y05x2_ratio_y1_over_y2": 0.25,
+        "mobile_375px_svg_width_px": 255.0
+      }
+    },
+    {
+      "layer": "LIVE_E2E",
+      "command": "Not executed (no authorized live DeepTutor/LLM write target)",
+      "outcome": "BLOCKED",
+      "notes": "Live Knowledge Base, Book generation, and real LLM responses remain untested and explicitly separate from P1 mock/unit/SQL/browser verification."
+    }
+  ],
+  "sql_qa_audit": {
+    "instance": "(localdb)\\MSSQLLocalDB",
+    "server_name": "DESKTOP-NHQ7QPL\\LOCALDB#22D32ED3",
+    "isolated_from_appsettings": true,
+    "writable_catalog": {
+      "name": "TPAI_Stab_f7e4b5613d93_Test",
+      "user_tables": 63,
+      "tables_audited": ["users", "academic_flows", "curriculum_versions", "lesson_contents", "audit_logs"],
+      "counts_before": [29, 0, 1, 0, 96],
+      "counts_after": [35, 0, 1, 0, 119]
+    },
+    "readonly_catalog": {
+      "name": "TPAI_Read_c6bb6dbe5048_Test",
+      "application_intent": "ReadOnly",
+      "user_tables_before": 0,
+      "user_tables_after": 0,
+      "unchanged": true
+    }
+  },
+  "ci_runs": [],
+  "blocked_gates": [
+    {
+      "gate": "LIVE_E2E",
+      "status": "BLOCKED",
+      "reason": "Real DeepTutor/LLM write operations are not authorized in this phase; all provider generation calls used mocks."
+    }
+  ],
+  "known_limitations": [
+    "Unsupported Chart.js types (pie, doughnut, radar, bubble, polarArea) and semantics-changing options (logarithmic, stacked, reverse, indexAxis='y', dual axes, unknown plugins) fail closed as CHART_UNSUPPORTED.",
+    "Mathematical curve rendering is scoped to validated quadratic functions y = ax² + bx + c (a != 0); higher-order or transcendental functions are out of scope.",
+    "Label-derived equations verify internal chart consistency only and never replace mandatory human VISUAL review against source material.",
+    "LIVE_E2E remains BLOCKED pending an authorized writable QA DeepTutor/LLM environment."
+  ],
+  "final_status": "READY_FOR_INDEPENDENT_REVIEW"
+}
