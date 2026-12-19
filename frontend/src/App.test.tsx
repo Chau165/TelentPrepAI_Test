@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { School } from './lib/types';
 import { Modal } from './components/ui/Modal';
@@ -36,6 +36,9 @@ function ModalFocusHarness() {
 }
 
 describe('Academic workspace routes and authentication', () => {
+  // Cold transformation of KaTeX belongs to module setup, outside login assertions.
+  beforeAll(async () => { await import('./features/review/ReviewPage'); });
+
   beforeEach(() => {
     window.history.replaceState({}, '', '/academic');
     sessionStorage.clear();
@@ -201,10 +204,10 @@ describe('Academic workspace routes and authentication', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Tạo RuleSet' }));
     await user.type(screen.getByLabelText(/Mã RuleSet/), 'TS10_HCM_2026');
-    await user.type(screen.getByLabelText(/Tên RuleSet/), 'Cấu trúc kỳ thi tuyển sinh lớp 10');
+    fireEvent.change(screen.getByLabelText(/Tên RuleSet/), { target: { value: 'Cấu trúc kỳ thi tuyển sinh lớp 10' } });
     await user.selectOptions(screen.getByLabelText(/Phạm vi/), 'PROVINCE');
     await user.type(screen.getByLabelText(/Mã tỉnh\/thành phố/), '79');
-    await user.type(screen.getByLabelText(/Căn cứ/), 'Thông báo tham chiếu');
+    fireEvent.change(screen.getByLabelText(/Căn cứ/), { target: { value: 'Thông báo tham chiếu' } });
     await user.click(screen.getByRole('button', { name: 'Lưu cấu hình' }));
 
     const createRequest = fetchMock.mock.calls.find(([path, init]) => path.endsWith('/api/academic/rulesets') && init?.method === 'POST');
@@ -236,7 +239,7 @@ describe('Academic workspace routes and authentication', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Thêm kỹ năng' });
     await user.selectOptions(within(dialog).getByLabelText(/Chủ đề/), 'topic-1');
     await user.type(within(dialog).getByLabelText(/Mã kỹ năng/), 'TOAN9_HEPT');
-    await user.type(within(dialog).getByLabelText(/Tên kỹ năng/), 'Giải hệ phương trình bằng phương pháp thế');
+    fireEvent.change(within(dialog).getByLabelText(/Tên kỹ năng/), { target: { value: 'Giải hệ phương trình bằng phương pháp thế' } });
     await user.clear(within(dialog).getByLabelText(/Độ khó/));
     await user.type(within(dialog).getByLabelText(/Độ khó/), '3');
     await user.click(within(dialog).getByRole('button', { name: 'Lưu' }));
@@ -256,4 +259,18 @@ describe('Academic workspace routes and authentication', () => {
     expect(screen.queryByText("Cannot read properties of undefined (reading 'trim')")).not.toBeInTheDocument();
   });
 
+});
+
+it('xác thực lại khi mở phiên mới, không dùng cache của quản lý trước', async () => {
+  window.history.replaceState({}, '', '/academic/missing');
+  stubAuthenticatedFetch(() => jsonResponse([]));
+  const first = render(<App />);
+  await screen.findByText('Không tìm thấy trang');
+  first.unmount();
+
+  sessionStorage.setItem('tpai-academic-token', 'expired-session');
+  vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({},401)));
+  render(<App />);
+  expect(await screen.findByLabelText(/Email/)).toBeVisible();
+  expect(screen.queryByText('Không tìm thấy trang')).toBeNull();
 });

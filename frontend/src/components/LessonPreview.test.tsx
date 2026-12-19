@@ -88,3 +88,33 @@ it('cô lập ảnh, liên kết và công thức lỗi', () => {
   expect(view.querySelector('.katex')).toBeTruthy();
   expect(view).toHaveTextContent('Công thức lỗi');
 });
+
+it.each([
+  [true, '{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}'],
+  [true, '{"type":"scatter","data":{"datasets":[{"data":[{"x":3,"y":-1},{"x":-2,"y":4}]},{"data":[{"x":0,"y":1}]}]}}'],
+  [true, '{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[-1,3]}]}}'],
+  [false, '{"type":"line","data":{"datasets":[{"data":[]}]}}'],
+  [false, '{"type":"bar","data":{"datasets":[{"data":[{"x":1,"y":1}]}]}}'],
+  [false, '{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":1},2]}]}}'],
+  [false, '{"type":"line","data":{"datasets":[{"data":[{"x":1e999,"y":1}]}]}}'],
+  [false, '{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":1,"__proto__":{}}]}]}}'],
+  [false, '{"type":"line","data":{"labels":["<script>"],"datasets":[{"data":[0]}]}}'],
+  [false, '{"type":"line","options":{"plugins":{}},"data":{"labels":[1],"datasets":[{"data":[0]}]}}'],
+  [false, '{"type":"line","data":{"labels":[1],"datasets":[{"label":"javascript:alert(1)","data":[1]}]}}'],
+  [false, '{"type":"line","data":{"datasets":[null]}}'],
+  [false, '{"type":"line","data":{"datasets":[{"data":[{"x":"1","y":0}]}]}}'],
+  [false, '{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":NaN}]}]}}'],
+  [false, '{'],
+] as const)('kiểm tra hợp đồng biểu đồ %s %s', (supported, content) => {
+  const view = preview('figure', { render_type:'chartjs', code:{ content } });
+  expect(!!view.querySelector('svg')).toBe(supported);
+  expect(view.querySelector('script')).toBeNull();
+});
+
+it('giữ thứ tự và khoảng cách theo x, hiển thị bảng dữ liệu', () => {
+  const content = JSON.stringify({type:'line',data:{datasets:[{data:[{x:3,y:-1},{x:-1,y:2},{x:0,y:0}]}]}});
+  const view = preview('figure', {render_type:'chartjs', code:{content}});
+  const x = Array.from(view.querySelectorAll('circle'), el => Number(el.getAttribute('cx')));
+  expect(x).toEqual([580,60,190]);
+  expect(view.querySelector('table')).toHaveTextContent('3 → -1');
+});

@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    // Keep the jsdom suites from competing during cold route imports.
+    maxWorkers: 1,
     setupFiles: ['./src/test/setup.ts'],
     css: true
   },

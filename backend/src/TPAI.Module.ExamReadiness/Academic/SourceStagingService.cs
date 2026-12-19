@@ -157,7 +157,19 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
 
     // ---- generation-job manifests (external job state, NOT authoritative SQL business data) ----
 
-    public async Task<GenerationJobManifest> CreateJobAsync(Guid curriculumVersionId, Guid createdBy, string? idempotencyKey, CancellationToken ct)
+    // Serialize lookup + atomic manifest creation in this API process.
+    private static readonly SemaphoreSlim JobCreation = new(1, 1);
+
+    public async Task<GenerationJobManifest> CreateJobAsync(Guid curriculumVersionId, Guid createdBy, string? idempotencyKey,
+        CancellationToken ct, bool blueprint = false)
+    {
+        await JobCreation.WaitAsync(ct);
+        try { return await FindOrCreateAsync(curriculumVersionId, createdBy, idempotencyKey, blueprint, ct); }
+        finally { JobCreation.Release(); }
+    }
+
+    private async Task<GenerationJobManifest> FindOrCreateAsync(Guid curriculumVersionId, Guid createdBy,
+        string? idempotencyKey, bool blueprint, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(idempotencyKey))
         {
@@ -165,13 +177,15 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
             foreach (var file in Directory.EnumerateFiles(JobsDir, "*.json"))
             {
                 var existing = await TryReadJobAsync(file, ct);
-                if (existing is not null && existing.IdempotencyKey == idempotencyKey && existing.CurriculumVersionId == curriculumVersionId)
+                if (existing is not null && existing.CreatedBy == createdBy &&
+                    (existing.Blueprint == null || existing.Blueprint == blueprint) &&
+                    existing.IdempotencyKey == idempotencyKey && existing.CurriculumVersionId == curriculumVersionId)
                     return existing; // idempotent replay: no duplicate generation
             }
         }
         var job = new GenerationJobManifest
         {
-            Id = Guid.NewGuid(), CurriculumVersionId = curriculumVersionId, CreatedBy = createdBy,
+            Id = Guid.NewGuid(), CurriculumVersionId = curriculumVersionId, CreatedBy = createdBy, Blueprint = blueprint,
             IdempotencyKey = idempotencyKey, Status = "QUEUED", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
         };
         await SaveJobAsync(job, ct);
@@ -246,6 +260,10 @@ public sealed class GenerationJobManifest
     public Guid Id { get; set; }
     public Guid CurriculumVersionId { get; set; }
     public Guid CreatedBy { get; set; }
+    public bool? Blueprint { get; set; } // null only for pre-discriminator manifests
+    public int? BlueprintRevision { get; set; }
+    public Guid? SourceId { get; set; }
+    public string? SourceHash { get; set; }
     public string? IdempotencyKey { get; set; }
     public string Status { get; set; } = "QUEUED"; // QUEUED|RUNNING|COMPLETED|FAILED|BLOCKED
     public string? KnowledgeBaseName { get; set; }

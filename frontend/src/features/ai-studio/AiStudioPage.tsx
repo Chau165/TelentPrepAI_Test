@@ -8,7 +8,7 @@ import { formatDateTime, formatElapsed, isTerminalJob, jobStageLabel, jobStatusL
 import { useCurricula, useDeepReadiness, useJob, useJobLessonDrafts, useJobs, useReadiness, useSources } from '../../query/academicHooks';
 import { queryKeys } from '../../query/keys';
 import { Button, EmptyState, ErrorState, FormField, InlineAlert, LoadingState, PageHeader, SectionCard, Select, StatusBadge, Stepper, Textarea, TextInput } from '../../components/ui/primitives';
-import { MathPreview } from '../../components/ui/StructuredValue';
+import { LessonPreview, LessonAudit } from '../../components/LessonPreview';
 import { JsonDisclosure } from '../../components/ui/JsonDisclosure';
 import { Modal } from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
@@ -203,7 +203,7 @@ const ActiveJobPanel: React.FC<{ job: GenerationJob; onOpen: () => void }> = ({ 
     <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs font-medium text-slate-600">Giai đoạn</p><p className="mt-1 text-sm text-slate-800">{jobStageLabel(job.stage)}</p><p className="mt-2 text-xs text-slate-500">Cập nhật {formatDateTime(job.updatedAt)}</p></div>
     {!!job.lastError && <InlineAlert tone={job.status === 'BLOCKED' || job.status === 'FAILED' ? 'warning' : 'info'} title={job.status === 'BLOCKED' ? 'Điều kiện chưa sẵn sàng' : 'Thông tin tác vụ'}>{job.lastError}</InlineAlert>}
     {job.status === 'RUNNING' || job.status === 'QUEUED' ? <p className="flex items-center gap-2 text-xs text-sky-800"><Clock3 aria-hidden className="h-3.5 w-3.5" />Đang chạy {formatElapsed(job.createdAt)}. Tác vụ được thăm dò theo nhịp giới hạn.</p> : null}
-    {job.status === 'COMPLETED' && <p className="text-xs leading-relaxed text-emerald-800">Đã lưu {job.createdDraftUnits} bài DRAFT. Nội dung chưa được phê duyệt hoặc xuất bản.</p>}
+    {job.status === 'COMPLETED' && <p className="text-xs leading-relaxed text-emerald-800">Tác vụ ghi nhận {job.createdDraftUnits} bài. Mở chi tiết để kiểm tra nội dung đã lưu.</p>}
     <Button variant="secondary" size="sm" onClick={onOpen} leftIcon={<ArrowRight aria-hidden className="h-3.5 w-3.5" />}>Mở trang theo dõi</Button>
   </div>
 );
@@ -262,7 +262,7 @@ export const GenerationJobPage: React.FC = () => {
 
   const currentJob = job.data;
   const jobIsActive = ['QUEUED', 'RUNNING'].includes(currentJob.status);
-  const contentReady = currentJob.status === 'COMPLETED' || currentJob.status === 'PARTIAL';
+  const contentReady = contentReadyQuery;
   const targetLabel = currentJob.targetName ?? curriculum?.name ?? currentJob.curriculumVersionId;
   const blueprintStatusText = currentJob.flowPublished ? 'Đã xuất bản' : currentJob.flowApproved ? 'Đã duyệt' : 'Chờ duyệt';
   const blueprintFlowLink = currentJob.flowId ? `/academic?flowId=${encodeURIComponent(currentJob.flowId)}` : null;
@@ -284,9 +284,10 @@ export const GenerationJobPage: React.FC = () => {
             <dl className="grid gap-3"><Info label={isBlueprintJob ? 'Hồ sơ biên soạn' : 'Chương trình đích'} value={isBlueprintJob ? `${targetLabel} (${blueprintStatusText})` : curriculum ? `${curriculum.code} · ${curriculum.name} (${curriculum.status})` : currentJob.curriculumVersionId} /><Info label="Idempotency key" value={currentJob.idempotencyKey ?? '—'} /></dl>
           </SectionCard>
         </div>
-        <SectionCard title="Rà soát nội dung DRAFT" description={isBlueprintJob ? 'Xem trước các bài học DeepTutor đã tạo trong hồ sơ biên soạn. Để chỉnh sửa, rà soát trích dẫn hoặc phê duyệt vào chương trình, hãy mở hồ sơ biên soạn.' : 'Nội dung được đưa vào chương trình sau khi backend xác nhận. Trạng thái từng bài học được hiển thị nguyên trạng.'}>
+        <SectionCard title={isBlueprintJob ? 'Lịch sử bài học · Chỉ đọc' : 'Rà soát nội dung'} description={isBlueprintJob ? 'Bản ghi tại lần sinh bài. Trạng thái hồ sơ hiện tại không xác nhận bản này đã được duyệt. Để chỉnh sửa, rà soát trích dẫn hoặc phê duyệt vào chương trình, hãy mở hồ sơ biên soạn.' : 'Nội dung được đưa vào chương trình sau khi backend xác nhận. Trạng thái từng bài học được hiển thị nguyên trạng.'}>
+          {currentJob.status === 'PARTIAL' && <p role="status">Tác vụ hoàn thành một phần. Chỉ hiển thị các bài đã lưu và đối chiếu được.</p>}
           {!contentReady && <EmptyState icon={<Clock3 aria-hidden className="h-5 w-5" />} title={jobIsActive ? 'Đang chờ nội dung được lưu' : 'Không có nội dung nháp để rà soát'} description={jobIsActive ? 'Tác vụ đang chạy; nội dung sẽ tải lại khi trạng thái thay đổi.' : 'Kiểm tra thông báo trạng thái hoặc thử lại sau khi nguồn và dịch vụ sẵn sàng.'} />}
-          {contentReady && (lessonDrafts.isPending ? <LoadingState label="Đang tải bài học DRAFT…" rows={3} /> : lessonDrafts.isError ? <ErrorState message={toUserMessage(lessonDrafts.error)} onRetry={() => void lessonDrafts.refetch()} /> : !lessonDrafts.data?.length ? <EmptyState title="Không tìm thấy bài học trong chương trình" description="Tác vụ không tạo nội dung bài học có thể chỉnh sửa." /> : <div className="space-y-3">{lessonDrafts.data.map((lesson) => <JobLessonCard key={lesson.lessonId} lesson={lesson} editable={!isBlueprintJob && curriculum?.status === 'DRAFT'} blueprintFlowLink={blueprintFlowLink} onEdit={() => { const parsed = parseLessonContent(lesson.contentJson); setEditingLesson(lesson); setEditTitle(lesson.lessonTitle); setEditContent(JSON.stringify(parsed.data ?? { title: lesson.lessonTitle, body: parsed.body, citations: [] }, null, 2)); setEditError(parsed.error); }} />)}</div>)}
+          {contentReady && (lessonDrafts.isPending ? <LoadingState label="Đang tải bài học DRAFT…" rows={3} /> : lessonDrafts.isError ? <ErrorState message={toUserMessage(lessonDrafts.error)} onRetry={() => void lessonDrafts.refetch()} /> : !lessonDrafts.data?.length ? <EmptyState title="Không tìm thấy bài học khớp tác vụ" description="Chưa có bài đã lưu khớp sách, trang và nguồn của tác vụ này." /> : <div className="space-y-3">{lessonDrafts.data.map((lesson) => <JobLessonCard key={lesson.lessonId} lesson={lesson} editable={!isBlueprintJob && curriculum?.status === 'DRAFT'} blueprintFlowLink={blueprintFlowLink} onEdit={() => { const parsed = parseLessonContent(lesson.contentJson); setEditingLesson(lesson); setEditTitle(lesson.lessonTitle); setEditContent(JSON.stringify(parsed.data ?? { title: lesson.lessonTitle, body: parsed.body, citations: [] }, null, 2)); setEditError(parsed.error); }} />)}</div>)}
         </SectionCard>
       </div>
       <Modal open={!!editingLesson} onClose={() => setEditingLesson(null)} title="Biên tập bài học DRAFT" description="Sửa bài học DRAFT trong chương trình DRAFT. Không có nút duyệt hoặc xuất bản bài học." size="xl" footer={<><Button variant="secondary" onClick={() => setEditingLesson(null)}>Hủy</Button><Button loading={patch.isPending} onClick={() => patch.mutate()}>Lưu bản nháp</Button></>}>
@@ -301,5 +302,26 @@ const Info: React.FC<{ label: string; value: string }> = ({ label, value }) => <
 const JobLessonCard: React.FC<{ lesson: LessonDraft; editable: boolean; blueprintFlowLink: string | null; onEdit: () => void }> = ({ lesson, editable, blueprintFlowLink, onEdit }) => {
   const [expanded, setExpanded] = useState(false);
   const parsed = parseLessonContent(lesson.contentJson);
-  return <article className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs text-slate-500">{lesson.unitTitle}</p><h3 className="mt-1 text-sm font-semibold text-slate-900">{lesson.lessonTitle}</h3></div><div className="flex items-center gap-2"><StatusBadge tone={lesson.approvalStatus === 'DRAFT' ? 'warning' : 'neutral'}>{lesson.approvalStatus}</StatusBadge>{parsed.data?.body && <Button size="sm" variant="ghost" onClick={() => setExpanded((current) => !current)}>{expanded ? 'Thu gọn' : 'Xem đầy đủ'}</Button>}{editable && lesson.approvalStatus === 'DRAFT' && <Button size="sm" variant="secondary" onClick={onEdit}>Biên tập</Button>}{!editable && blueprintFlowLink && <Link to={blueprintFlowLink} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-brand-700 hover:bg-slate-50">Biên tập trong hồ sơ <ExternalLink aria-hidden className="h-3 w-3" /></Link>}</div></div>{parsed.data?.body ? <div className={`mt-3 overflow-auto rounded-lg bg-slate-50 p-3 ${expanded ? 'max-h-[40rem]' : 'max-h-56'}`}><MathPreview text={parsed.data.body} /></div> : <p className="mt-3 text-sm text-slate-500">{parsed.error ?? 'Chưa có phần body hiển thị.'}</p>}{parsed.data?.citations?.length ? <div className="mt-3 rounded-lg border border-slate-100 p-3"><p className="text-xs font-semibold text-slate-700">Trích dẫn</p><ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-slate-600">{parsed.data.citations.map((citation, index) => <li key={index}>{citation.value} · {citation.status === 'VERIFIED_SOURCE_MATCH' ? 'khớp nguồn' : 'chưa xác minh'}</li>)}</ul></div> : null}<div className="mt-3"><JsonDisclosure label="Nguồn gốc và provenance" value={parsed.data?.provenance ?? parsed.data ?? lesson.contentJson} /></div></article>;
+  const content = parsed.data;
+  const readable = parsed.body || (Array.isArray(content?.blocks) && content.blocks.length > 0);
+  return <article className="rounded-xl border border-slate-200 p-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0"><p className="text-xs text-slate-500">{lesson.unitTitle}</p>
+        <h3 className="mt-1 text-sm font-semibold text-slate-900">{lesson.lessonTitle}</h3></div>
+      <div className="flex items-center gap-2">
+        <StatusBadge tone={lesson.approvalStatus === 'DRAFT' ? 'warning' : 'neutral'}>
+          {blueprintFlowLink ? 'Bản lịch sử · Chỉ đọc' : lesson.approvalStatus}
+        </StatusBadge>
+        {readable && <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? 'Thu gọn' : 'Xem đầy đủ'}
+        </Button>}
+        {editable && lesson.approvalStatus === 'DRAFT' && <Button size="sm" variant="secondary" onClick={onEdit}>Biên tập</Button>}
+        {blueprintFlowLink && <Link to={blueprintFlowLink} className="button-link-primary">Mở hồ sơ hiện tại <ExternalLink aria-hidden className="h-3 w-3" /></Link>}
+      </div>
+    </div>
+    {readable ? <div className={expanded ? 'mt-3' : 'mt-3 max-h-56 overflow-auto'} tabIndex={0}>
+      <LessonPreview body={parsed.body} blocks={content?.blocks} />
+    </div> : <p className="mt-3 text-sm text-slate-500">{parsed.error ?? 'Chưa có nội dung để hiển thị.'}</p>}
+    {content && <LessonAudit content={content} />}
+  </article>;
 };

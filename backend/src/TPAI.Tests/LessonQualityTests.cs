@@ -60,6 +60,58 @@ public class LessonQualityTests
         Assert.Equal("doc", blocks[0].SourceAnchors[0].GetProperty("ref").GetString());
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""[{"ref":"other"}]""")]
+    [InlineData("""[{"snippet":"a"},{"ref":"b"}]""")]
+    public void AmbiguousEditRequiresFreshReview(string anchors)
+    {
+        var original = Row();
+        var first = original.Blocks[0] with { SourceAnchors = JsonSerializer.Deserialize<JsonElement[]>(anchors)! };
+        var row = original with { Blocks=[first,original.Blocks[1]], Resolution=new(Guid.NewGuid(),DateTime.UtcNow,"ok"),
+            CitationReviews=[original.CitationReviews![0], original.CitationReviews[1] with { Status="ACCEPTED_UNRESOLVED" }] };
+        var edit = row with { Blocks=[first with { EditedText="Nội dung mới" },row.Blocks[1]] };
+        var saved = BlueprintBook.Merge([row],[edit]).Single();
+        Assert.Null(saved.Resolution);
+        Assert.NotNull(saved.Quality);
+        Assert.All(saved.CitationReviews!, c => {
+            Assert.Equal("UNVERIFIED",c.Status);
+            Assert.Null(c.ReviewedAt);
+            Assert.Null(c.Evidence);
+            Assert.Null(c.ReviewedBy);
+            Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(c));
+        });
+        Assert.Equal("VERIFIED",row.CitationReviews![0].Status);
+    }
+
+    [Theory]
+    [InlineData(true, """{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}""")]
+    [InlineData(true, """{"type":"scatter","data":{"datasets":[{"data":[{"x":3,"y":-1},{"x":-2,"y":4}]},{"data":[{"x":0,"y":1}]}]}}""")]
+    [InlineData(true, """{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[-1,3]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[]}]}}""")]
+    [InlineData(false, """{"type":"bar","data":{"datasets":[{"data":[{"x":1,"y":1}]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":1},2]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":1e999,"y":1}]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":1,"__proto__":{}}]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"labels":["<script>"],"datasets":[{"data":[0]}]}}""")]
+    [InlineData(false, """{"type":"line","options":{"plugins":{}},"data":{"labels":[1],"datasets":[{"data":[0]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"labels":[1],"datasets":[{"label":"javascript:alert(1)","data":[1]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[null]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":"1","y":0}]}]}}""")]
+    [InlineData(false, """{"type":"line","data":{"datasets":[{"data":[{"x":1,"y":NaN}]}]}}""")]
+    [InlineData(false, """{""")]
+    public void ChartContract(bool supported, string content)
+    {
+        var row = Row();
+        var figure = row.Blocks[0] with { Type="figure", Payload=JsonSerializer.SerializeToElement(new {
+            render_type="chartjs", code=new { content } }) };
+        var lesson = row with { Blocks=[figure,row.Blocks[1]], Resolution=new(Guid.NewGuid(),DateTime.UtcNow,"checked") };
+        var issues = LessonQuality.Review(lesson).Issues;
+        Assert.Equal(!supported, issues.Any(i => i.Code=="CHART"));
+        if (supported) LessonQuality.RequireReview(lesson);
+        else Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(lesson));
+    }
+
     static BlueprintLesson Row()
     {
         var text = string.Join(" ", Enumerable.Repeat("Xác định chiều mở của parabol.", 6));

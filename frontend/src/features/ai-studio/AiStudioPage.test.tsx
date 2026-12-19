@@ -66,7 +66,10 @@ describe('GenerationJobPage lesson draft preview', () => {
             sourceMaterialId: 'f9e42398-02fc-49f1-9a29-9c86d6929046',
             contentJson: JSON.stringify({
               title: 'Hàm số bậc hai và đồ thị parabol',
-              body: 'Nội dung chi tiết về hàm số bậc hai với ví dụ minh họa đầy đủ.',
+              body: 'Không dùng văn bản thay thế',
+              blocks: [{ id: 'b', type: 'text', status: 'ready', payload: {body:'Nội dung chi tiết về hàm số bậc hai'} },
+                { id:'f', type:'figure', status:'ready', payload:{render_type:'chartjs', code:{content:'{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}'}} }],
+              quality: {state:'NEEDS_REVIEW',issues:[],claims:[]},
               citations: [{ value: 'SGK Toán 9 trang 12', status: 'UNVERIFIED' }],
               provenance: { deepTutorBookId: 'bk_a38af64f1b', pageId: 'pg_9ab2a1f0d8', flowId }
             })
@@ -92,6 +95,10 @@ describe('GenerationJobPage lesson draft preview', () => {
 
     expect(await screen.findByText('Hàm số bậc hai và đồ thị parabol')).toBeInTheDocument();
     expect(screen.getByText(/Nội dung chi tiết về hàm số bậc hai/)).toBeInTheDocument();
+    expect(screen.getByRole('img', {name:'Biểu đồ dữ liệu'})).toBeVisible();
+    expect(screen.getByText('Bản lịch sử · Chỉ đọc')).toBeInTheDocument();
+    expect(screen.getByText(/Kiểm định học thuật/)).toBeInTheDocument();
+    expect(screen.queryByText('Không dùng văn bản thay thế')).toBeNull();
     expect(screen.queryByText('Chương trình không tồn tại.')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Mở hồ sơ biên soạn/ })).toHaveAttribute('href', `/academic?flowId=${flowId}`);
     expect(screen.queryByRole('link', { name: /Mở chương trình/ })).not.toBeInTheDocument();

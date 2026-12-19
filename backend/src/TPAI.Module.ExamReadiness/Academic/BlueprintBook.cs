@@ -8,10 +8,12 @@ namespace TPAI.Module.ExamReadiness.Academic;
 public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill, string Objective, Guid[] Requires,
     string Chapter, string Title, string Body, bool Locked, Guid SourceId, string File, string Hash, string Book, string Page, string Citation)
 {
+    public Guid? GenerationJobId { get; init; }
     public int SchemaVersion { get; init; }
     public LessonBlock[] Blocks { get; init; } = [];
     public JsonElement[] SourceAnchors { get; init; } = [];
     public string? Kb { get; init; }
+    public bool CitationReviewRequired { get; init; }
     public bool GradeNineMath { get; init; }
     public SourceMatch[] Matches { get; init; } = [];
     public CoverageItem[] Coverage { get; init; } = [];
@@ -100,8 +102,9 @@ public static class BlueprintBook
             var contentChanged = old.Domain != next.Domain || old.Topic != next.Topic || old.Skill != next.Skill ||
                 old.Objective != next.Objective || old.Chapter != next.Chapter || old.Title != next.Title || old.Body != next.Body ||
                 !SameSkills(old, next) || !old.Requires.SequenceEqual(next.Requires);
-            var affected = changed.SelectMany(b => b.SourceAnchors)
-                .SelectMany(a => new[] { LessonBlock.Field(a,"snippet"), LessonBlock.Field(a,"ref") }).ToHashSet();
+            var invalidate = contentChanged || changed.Count > 0;
+            var unaffected = changed.Count > 0 && !contentChanged
+                ? IndependentCitations(old, changed) : [];
             var updated = old with
             {
                 Domain = next.Domain.Trim(),
@@ -116,8 +119,9 @@ public static class BlueprintBook
                 Resolution = contentChanged || changed.Count > 0 ? null : old.Resolution,
                 Locked = next.Locked,
                 SkillProposals = next.SkillProposals,
-                CitationReviews = contentChanged || changed.Count > 0
-                    ? CitationsForReview(old).Select(c => !contentChanged && !affected.Contains(c.Text) ? c : c with { Status = "UNVERIFIED", Evidence = null, ReviewedBy = null, ReviewedAt = null, Note = null }).ToArray()
+                CitationReviewRequired = old.CitationReviewRequired || invalidate,
+                CitationReviews = invalidate
+                    ? CitationsForReview(old).Select(c => unaffected.Contains(c.Text) ? c : c with { Status = "UNVERIFIED", Evidence = null, ReviewedBy = null, ReviewedAt = null, Note = null }).ToArray()
                     : old.CitationReviews
             };
             if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote))
@@ -131,6 +135,32 @@ public static class BlueprintBook
         result = ReviewRows(result);
         Validate(result);
         return result;
+    }
+
+    // Old citation records have no block FK. Preserve a review only when every block
+    // and citation has a unique, complete mapping within this immutable source.
+    private static HashSet<string> IndependentCitations(BlueprintLesson row, List<LessonBlock> changed)
+    {
+        var citations = CitationsForReview(row);
+        if (row.SourceId == Guid.Empty || row.Blocks.DistinctBy(b => b.Id).Count() != row.Blocks.Length ||
+            citations.DistinctBy(c => c.Text).Count() != citations.Length) return [];
+        var dependencies = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var block in row.Blocks)
+        {
+            if (block.SourceAnchors.Length == 0) return [];
+            foreach (var anchor in block.SourceAnchors)
+            {
+                var kb = LessonBlock.Field(anchor, "kb_name");
+                var source = LessonBlock.Field(anchor, "source_id");
+                if (kb != "" && kb != row.Kb || source != "" && source != row.SourceId.ToString()) return [];
+                var snippet = LessonBlock.Field(anchor, "snippet");
+                var reference = LessonBlock.Field(anchor, "ref");
+                if (snippet == "" || reference != "" && reference != snippet ||
+                    !dependencies.TryAdd(snippet, block.Id)) return [];
+            }
+        }
+        if (dependencies.Count != citations.Length || citations.Any(c => !dependencies.ContainsKey(c.Text))) return [];
+        return dependencies.Where(p => changed.All(b => b.Id != p.Value)).Select(p => p.Key).ToHashSet();
     }
 
     static BlueprintLesson[] ReviewRows(BlueprintLesson[] rows)
@@ -363,7 +393,7 @@ public static class BlueprintBook
         if (target != null) prompt += " Các lỗi cần sửa: " + string.Join(", ", LessonQuality.Review(target).Issues.Select(i => i.BlockId + "/" + i.Code).Take(12));
         if (target != null) prompt += $" Chỉ viết lại đúng bài {target.Title} trong chương {target.Chapter}, thuộc trang nguồn {target.Page}. Giữ nguyên tiêu đề và chương. Nội dung hiện tại: {target.Body[..Math.Min(4000, target.Body.Length)]}. Yêu cầu: {change.Feedback}";
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{flow.Revision}/{target?.Id}/{m.Id}/{prompt}")));
-        var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct);
+        var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct, blueprint: true);
         if (job.CreatedBy != flow.OwnerId || (job.KnowledgeBaseName != null && job.KnowledgeBaseName != m.KnowledgeBaseName))
             throw new AcademicValidationException("Tác vụ không khớp người tạo hoặc nguồn tài liệu.");
         try
@@ -371,6 +401,9 @@ public static class BlueprintBook
             if (target != null && ++job.RepairAttempts > staging.MaxRepairAttempts)
                 throw new AcademicValidationException("Đã hết số lần thử sửa. Cần kiểm tra thủ công.");
             var retry = job.Status == "FAILED" && job.Stage == "COMPILING_PAGES";
+            job.BlueprintRevision = flow.Revision + 1;
+            job.SourceId = m.Id;
+            job.SourceHash = m.Sha256;
             job.Status = "RUNNING"; job.LastError = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
             await staging.SaveJobAsync(job, ct);
             if (!(await ingestion.GetKnowledgeHealthAsync(ct)).Healthy || !(await ai.GetBooksHealthAsync(ct)).Healthy)
@@ -456,7 +489,7 @@ public static class BlueprintBook
                     requires, chapter, lesson.Title, lesson.BodyText, false, m.Id, m.OriginalFileName, m.Sha256, book, page, citation)
                 {
                     CitationReviews = citations.Select(text => new BlueprintCitationEvidence(text, "UNVERIFIED", null, null, null, null)).ToArray(),
-                    SchemaVersion = 1, Blocks = lesson.Blocks, Kb = m.KnowledgeBaseName, GradeNineMath = math,
+                    GenerationJobId = job.Id, SchemaVersion = 1, Blocks = lesson.Blocks, Kb = m.KnowledgeBaseName, GradeNineMath = math,
                     SourceAnchors = [.. lesson.SourceAnchors, .. LessonBlock.Items(ch, "source_anchors")],
                     Matches = pdf.Match(lesson.Blocks, m.KnowledgeBaseName!, staging.MinimumEvidenceLength), Coverage = targets,
                     OriginalTaxonomy = taxonomy, SkillProposals = taxonomy.Skills
@@ -473,6 +506,7 @@ public static class BlueprintBook
                 var replacement = proposal with
                 {
                     Id = target.Id,
+                    CitationReviewRequired = true,
                     Domain = target.Domain,
                     Topic = target.Topic,
                     Skill = target.Skill,

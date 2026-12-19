@@ -1,0 +1,848 @@
+{
+  "repository": "https://github.com/Chau165/TelentPrepAI_Test.git",
+  "branch": "codex/deeptutor-stabilization-p0-p2",
+  "base_sha": "676b5153ee2827b25b4e94f6c4c4b18dcbb7a864",
+  "head_sha": "e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8",
+  "head_scope": "Mã và kiểm thử được xác nhận tại head_sha. source_report_sha chỉ chứa bốn báo cáo sau mã. Lần chạy tích hợp được thực hiện lại ở checkout chính.",
+  "source_commits": [
+    "15079bef66bf451fee6f062dd7be3359ecef6e89 Enforce actor and target ownership for generation, sources and curriculum routes",
+    "957288b75d7c321acc2263ad845fee86925d60a0 Resolve original job snapshots and exact provenance, require fresh citation reviews after edits",
+    "2eeb0048f87e124481caa432765124fafe0bd8f9 Validate and render bounded XY series and share the structured lesson reader and audit UI",
+    "fb8d10b63a6e58a1ad1994c940061ab6f3913e10 Split reading routes, isolate session caches and run deterministic Vitest checks in CI",
+    "e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8 Isolate co-authored drafts and exercise PDF to publication with SQL and a mock provider"
+  ],
+  "issues": [
+    {
+      "id": "P0",
+      "status": "FIXED",
+      "tests": [
+        "ManagerRoutesIsolateJobsDraftsAndReplay",
+        "ReplayIsScopedToActorAndTarget"
+      ],
+      "source": "AcademicCurriculumEndpoints.cs:MapAcademicCurriculumEndpoints:563,583,594,635,658 · SourceStagingService.cs:CreateJobAsync:160",
+      "summary": "Thiếu lọc chủ và kiểm đích, khóa retry thiếu người tạo. Lọc trước khi chiếu dữ liệu, với 404 đồng nhất. Giữ RBAC và loại đích Blueprint khỏi đường đọc cũ."
+    },
+    {
+      "id": "P1-A",
+      "status": "FIXED",
+      "tests": [
+        "ChartContract",
+        "LessonPreview.test.tsx"
+      ],
+      "source": "LessonQuality.cs:ValidChart:177 · LessonFigure.tsx:chart:5",
+      "summary": "Cả hai phía đòi labels, bỏ qua tùy chọn không hỗ trợ. Giới hạn dữ liệu, dựng SVG tĩnh theo giá trị x và cung cấp bảng."
+    },
+    {
+      "id": "P1-B",
+      "status": "FIXED",
+      "tests": [
+        "CompactHistoryRestoresOrderedBlocksAndOriginalRevision",
+        "ExplicitHistoryFailure"
+      ],
+      "source": "GenerationJobDrafts.cs:SelectBlueprintLessons:68 · BlueprintHistory.cs:Read:9",
+      "summary": "Đọc JSON trực tiếp làm mất SnapshotIndex. Dùng bộ đọc chuẩn, từ chối chỉ số hỏng và chiều dài lịch sử lệch phiên bản."
+    },
+    {
+      "id": "P1-C",
+      "status": "FIXED",
+      "tests": [
+        "NeverSubstituteAnotherBookOrPage",
+        "PartialAndFailedJobsRespectPersistedRevision",
+        "RequireExactClassicIdentityAndPreserveProvenance",
+        "SnapshotIsNeverProofOfApproval",
+        "ManagerRoutesIsolateJobsDraftsAndReplay"
+      ],
+      "source": "GenerationJobDrafts.cs:FilterLessonsForJob:103, ProjectBlueprintDrafts:120 · AcademicCurriculumEndpoints.cs:MapAcademicCurriculumEndpoints:474,594",
+      "summary": "Lấy bài hiện hành khi sai sách/trang, suy diễn APPROVED và lấy cả chương trình. Chỉ trả ảnh chụp đúng job, khóa sửa provenance. Truy vấn chống trùng cũ tìm GUID dạng N trong JSON ghi dạng D và không giới hạn chương trình. Dùng lại bộ lọc provenance khi retry."
+    },
+    {
+      "id": "P1-D",
+      "status": "FIXED",
+      "tests": [
+        "SqlHttpMockBookFromStageToPublishedAndOriginalJob",
+        "AiStudioPage.test.tsx",
+        "LessonPreview.test.tsx"
+      ],
+      "source": "AiStudioPage.tsx:JobLessonCard:301 · GenerationJobDrafts.cs:ProjectBlueprintDrafts:120",
+      "summary": "Thiếu khối và kiểm định, UI chỉ dùng body. Dùng chung LessonPreview và ReviewPanel, tách thông tin nguồn, hiển thị lịch sử chỉ đọc."
+    },
+    {
+      "id": "P1-E",
+      "status": "FIXED",
+      "tests": [
+        "AmbiguousEditRequiresFreshReview",
+        "BlockEditAndReview",
+        "EditedRevisionRequiresFreshCitationsAndLocksAfterApproval"
+      ],
+      "source": "BlueprintBook.cs:Merge:72 · BlueprintFlow.cs:ReviewCitations:200 · BlueprintApply.cs:Commit:16",
+      "summary": "Đoạn trích trống hoặc lệch giữ nguyên quyết định cũ. Xóa bằng chứng và quyết định phụ thuộc, tính lại độ phủ và yêu cầu rà soát trước duyệt bài sửa."
+    },
+    {
+      "id": "P1-F",
+      "status": "BLOCKED",
+      "tests": [
+        "SqlHttpMockBookFromStageToPublishedAndOriginalJob",
+        "SqlServer_Publish_SynchronizesMultiSubjectCitations_IsIdempotent_AndPersistsToSql",
+        "SqlServer_Publish_RejectsAndRollsBackOnMissingInvalidOrMismatchedLessonIdentity"
+      ],
+      "source": "DeepTutorClient.cs:GetKnowledgeHealthAsync:84, GetBooksHealthAsync:85 · AcademicCurriculumEndpoints.cs:readiness:770",
+      "summary": "Chỉ kiểm tra đọc dịch vụ thật. Chủ dự án cho phép ghi DeepTutor qua mock. Không kết luận nghiệm thu dịch vụ thật."
+    },
+    {
+      "id": "P2",
+      "status": "FIXED",
+      "tests": [
+        "App.test.tsx",
+        "BlueprintPage.test.tsx"
+      ],
+      "source": "App.tsx:queryClient:23, RoutedApp:162 · ci.yml:frontend:29",
+      "summary": "Cache cấp mô-đun còn sau unmount. Import lạnh và chờ bất đồng bộ cạnh tranh trên máy tải cao. Giới hạn worker, chờ trạng thái, tách màn hình và bổ sung npm test."
+    }
+  ],
+  "test_runs": [
+    {
+      "layer": "BASE",
+      "command": "dotnet restore backend/TalentPrepAI.sln",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:36:02+07:00",
+      "local_evidence": "restore",
+      "notes": ""
+    },
+    {
+      "layer": "BASE",
+      "command": "dotnet build backend/TalentPrepAI.sln -c Release --no-restore",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:36:50+07:00",
+      "local_evidence": "build",
+      "notes": ""
+    },
+    {
+      "layer": "BASE",
+      "command": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal",
+      "result": "PASS",
+      "count": 111,
+      "passed": 107,
+      "failed": 0,
+      "skipped": 4,
+      "duration_seconds": 14.5022,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:37:09+07:00",
+      "local_evidence": "basebe",
+      "notes": "SQL chưa bật"
+    },
+    {
+      "layer": "BASE",
+      "command": "npm ci",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:36:52+07:00",
+      "local_evidence": "npmci",
+      "notes": ""
+    },
+    {
+      "layer": "BASE",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 37,
+      "passed": 37,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 18.91,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:37:14+07:00",
+      "local_evidence": "baseui",
+      "notes": "Không tái hiện timeout ở base"
+    },
+    {
+      "layer": "BASE",
+      "command": "npm run build",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:37:26+07:00",
+      "local_evidence": "basebundle",
+      "notes": "897,78 kB / gzip 263,46"
+    },
+    {
+      "layer": "UNIT",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~GenerationJobDraftsTests|FullyQualifiedName~LessonQualityTests'",
+      "result": "FAIL",
+      "count": 51,
+      "passed": 42,
+      "failed": 9,
+      "skipped": 0,
+      "duration_seconds": 0.285,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:38:36+07:00",
+      "local_evidence": "red1",
+      "notes": "Trước sửa. Có hai fixture được hiệu chỉnh sau đó, xem dưới."
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~ManagerRoutes|FullyQualifiedName~ReplayIsScoped'",
+      "result": "PASS",
+      "count": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 7,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:44:28+07:00",
+      "local_evidence": "p0sql",
+      "notes": ""
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'Category=SqlServerCrud'",
+      "result": "FAIL",
+      "count": 4,
+      "passed": 3,
+      "failed": 1,
+      "skipped": 0,
+      "duration_seconds": 11,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:43:39+07:00",
+      "local_evidence": "redsql",
+      "notes": "Job classic trả 2 bài thay vì 1"
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~GenerationJobDraftsTests|FullyQualifiedName~ManagerRoutes|FullyQualifiedName~NativeDeepTutor|FullyQualifiedName~BlueprintCitationSyncTests'",
+      "result": "BLOCKED",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:46:32+07:00",
+      "local_evidence": "p1b",
+      "notes": "Lượt bị gián đoạn, có lỗi fixture, không dùng làm bằng chứng đạt."
+    },
+    {
+      "layer": "UNIT",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~GenerationJobDraftsTests|FullyQualifiedName~ChartContract|FullyQualifiedName~ManagerRoutes'",
+      "result": "FAIL",
+      "count": 24,
+      "passed": 19,
+      "failed": 5,
+      "skipped": 0,
+      "duration_seconds": 8,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:06:58+07:00",
+      "local_evidence": "redchart",
+      "notes": "5 ca ChartContract đỏ, gồm hai XY và ba cấu hình nguy hiểm."
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test -- --maxWorkers=1 src/components/LessonPreview.test.tsx src/features/ai-studio/AiStudioPage.test.tsx",
+      "result": "FAIL",
+      "count": 31,
+      "passed": 24,
+      "failed": 7,
+      "skipped": 0,
+      "duration_seconds": 9.75,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:06:33+07:00",
+      "local_evidence": "redui",
+      "notes": "Trước sửa trình đọc và biểu đồ"
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'Category=SqlServerCrud|FullyQualifiedName~GenerationJobDraftsTests|FullyQualifiedName~AmbiguousEdit|FullyQualifiedName~BlockEditAndReview'",
+      "result": "PASS",
+      "count": 19,
+      "passed": 19,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 6,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:07:53+07:00",
+      "local_evidence": "p1e",
+      "notes": ""
+    },
+    {
+      "layer": "UNIT",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~LessonQualityTests|FullyQualifiedName~GenerationJobDraftsTests|FullyQualifiedName~NativeDeepTutorTests|FullyQualifiedName~PageRecoveryTests'",
+      "result": "PASS",
+      "count": 84,
+      "passed": 84,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 8,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:08:53+07:00",
+      "local_evidence": "p1chart",
+      "notes": ""
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test -- --maxWorkers=1 src/components/LessonPreview.test.tsx src/features/ai-studio/AiStudioPage.test.tsx",
+      "result": "PASS",
+      "count": 31,
+      "passed": 31,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 7.96,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:09:44+07:00",
+      "local_evidence": "p1ui",
+      "notes": ""
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test -- src/App.test.tsx -t cache",
+      "result": "FAIL",
+      "count": 11,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 10,
+      "duration_seconds": 18.69,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:11:01+07:00",
+      "local_evidence": "cacheRed",
+      "notes": "Phiên hết hạn dùng lại cache"
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 54,
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 31.34,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:12:45+07:00",
+      "local_evidence": "ui1",
+      "notes": "2 worker, trước tách ReviewPage"
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test",
+      "result": "FAIL",
+      "count": 54,
+      "passed": 52,
+      "failed": 2,
+      "skipped": 0,
+      "duration_seconds": 55.25,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:16:11+07:00",
+      "local_evidence": "ui2",
+      "notes": "2 worker, chờ heading/option"
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 54,
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 95.83,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:18:14+07:00",
+      "local_evidence": "ui3",
+      "notes": "1 worker, lần 1"
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 54,
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 72.31,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:19:29+07:00",
+      "local_evidence": "ui4",
+      "notes": "1 worker, lần 2"
+    },
+    {
+      "layer": "UNIT",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 54,
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 73.82,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:20:45+07:00",
+      "local_evidence": "ui5",
+      "notes": "1 worker, lần 3"
+    },
+    {
+      "layer": "BUILD",
+      "command": "npm run build",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:14:55+07:00",
+      "local_evidence": "finalbundle",
+      "notes": "tsc -b, Vite 351,81 kB / gzip 104,16"
+    },
+    {
+      "layer": "UNIT",
+      "command": "python -m pytest -q -p no:cacheprovider tests/book/test_compile_scheduling.py tests/book/test_code_block_validation.py",
+      "result": "BLOCKED",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Python 3.11 hệ thống",
+      "recorded": "2026-12-19T18:42:24+07:00",
+      "local_evidence": "vendor",
+      "notes": "Thiếu loguru, 2 lỗi collection"
+    },
+    {
+      "layer": "UNIT",
+      "command": "python -m pytest -q -p no:cacheprovider tests/book/test_compile_scheduling.py tests/book/test_code_block_validation.py",
+      "result": "BLOCKED",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Python 3.11 + thư viện venv DeepTutor",
+      "recorded": "2026-12-19T18:42:49+07:00",
+      "local_evidence": "vendor2",
+      "notes": "Thiếu plugin cho asyncio_default_fixture_loop_scope"
+    },
+    {
+      "layer": "UNIT",
+      "command": "python -m pytest -q -p no:cacheprovider tests/book/test_compile_scheduling.py tests/book/test_code_block_validation.py",
+      "result": "PASS",
+      "count": 30,
+      "passed": 30,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 3.25,
+      "environment": "Python 3.11 · pytest 8.4.2 · pytest-asyncio 1.2.0",
+      "recorded": "2026-12-19T18:43:52+07:00",
+      "local_evidence": "vendor3",
+      "notes": "PYTHONPATH riêng, DEEPTUTOR_HOME tạm"
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~SqlHttpMockBook|FullyQualifiedName~NativeDeepTutorTests'",
+      "result": "PASS",
+      "count": 7,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 11,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:22:06+07:00",
+      "local_evidence": "mock",
+      "notes": ""
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-build --filter 'FullyQualifiedName~ManagerRoutes'",
+      "result": "FAIL",
+      "count": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "duration_seconds": 24,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:22:38+07:00",
+      "local_evidence": "sharedRed",
+      "notes": "Hai chủ, cùng chương trình. Trả 2 bài thay vì 1."
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/src/TPAI.Tests -c Release --no-restore --filter 'FullyQualifiedName~ManagerRoutes|FullyQualifiedName~SqlHttpMockBook'",
+      "result": "PASS",
+      "count": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 29,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:23:53+07:00",
+      "local_evidence": "sharedGreen",
+      "notes": ""
+    },
+    {
+      "layer": "BUILD",
+      "command": "dotnet restore backend/TalentPrepAI.sln --disable-parallel",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:24:35+07:00",
+      "local_evidence": "finalrestore",
+      "notes": ""
+    },
+    {
+      "layer": "BUILD",
+      "command": "dotnet build backend/TalentPrepAI.sln -c Release --no-restore -m:1",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:24:53+07:00",
+      "local_evidence": "finalbuild",
+      "notes": ""
+    },
+    {
+      "layer": "INTEGRATION",
+      "command": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal -m:1",
+      "result": "PASS",
+      "count": 139,
+      "passed": 139,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 87.29,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T19:26:24+07:00",
+      "local_evidence": "finalbe",
+      "notes": "Toàn bộ backend, bật CRUD và ReadOnly trên 2 catalog QA"
+    },
+    {
+      "layer": "BROWSER",
+      "command": "node P:/tpai-qa-p0p2/browser.cjs",
+      "result": "PASS",
+      "count": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Chromium 159.0.8154.6 / Playwright",
+      "recorded": "2026-12-19T19:26:39+07:00",
+      "local_evidence": "browser-output",
+      "notes": "3 màn hình và 404, API mô phỏng"
+    },
+    {
+      "layer": "LIVE_E2E",
+      "command": "Probe .NET dùng AddExamReadinessModule, GetKnowledgeHealthAsync, GetBooksHealthAsync, CheckAsync, GetIndexingReadinessAsync",
+      "result": "BLOCKED",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": "2026-12-19T18:42:31+07:00",
+      "local_evidence": "preflight",
+      "notes": "Chỉ tiền kiểm, không ghi lên dịch vụ."
+    },
+    {
+      "layer": "GIT",
+      "command": "git diff --check 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864 HEAD",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6",
+      "recorded": null,
+      "local_evidence": null,
+      "notes": "Không có lỗi khoảng trắng"
+    },
+    {
+      "layer": "PRIMARY_BUILD",
+      "command": "dotnet restore backend/TalentPrepAI.sln --disable-parallel",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows primary checkout · .NET SDK 9.0.321",
+      "recorded": "2026-12-19T20:06:18+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-restore",
+      "notes": "Primary HEAD bc4018dd81283fb5abaa26419e0f694125179b62; code under test e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8."
+    },
+    {
+      "layer": "PRIMARY_BUILD",
+      "command": "dotnet build backend/TalentPrepAI.sln -c Release --no-restore -m:1",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 31.23,
+      "environment": "Windows primary checkout · .NET SDK 9.0.321 · net8.0",
+      "recorded": "2026-12-19T20:06:50+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-build",
+      "notes": "0 warnings, 0 errors."
+    },
+    {
+      "layer": "PRIMARY_INTEGRATION",
+      "command": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal -m:1",
+      "result": "PASS",
+      "count": 139,
+      "passed": 139,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 25.98,
+      "environment": "Windows primary checkout · .NET SDK 9.0.321 · net8.0",
+      "recorded": "2026-12-19T20:07:17+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-tests",
+      "notes": "SQL CRUD and ReadOnly enabled on isolated QA LocalDBs. DeepTutor writes mocked."
+    },
+    {
+      "layer": "PRIMARY_UNIT",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 54,
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 41.6,
+      "environment": "Windows primary checkout · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12",
+      "recorded": "2026-12-19T20:08:27+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-vitest",
+      "notes": "6 test files."
+    },
+    {
+      "layer": "PRIMARY_BUILD",
+      "command": "npm run build",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 8.45,
+      "environment": "Windows primary checkout · Node 26.7.0 · npm 11.17.0 · Vite 6.4.6",
+      "recorded": "2026-12-19T20:08:45+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-vite-build",
+      "notes": "Entry JS 351.81 kB, gzip 104.16 kB."
+    },
+    {
+      "layer": "PRIMARY_BROWSER",
+      "command": "node P:/tpai-qa-p0p2/browser.cjs",
+      "result": "PASS",
+      "count": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows primary checkout · Chromium 159.0.8154.6 · Playwright",
+      "recorded": "2026-12-19T20:08:56+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-browser",
+      "notes": "Tested frontend/dist with synthetic API responses."
+    },
+    {
+      "layer": "CI",
+      "command": "GitHub Actions workflow run 50492192425",
+      "result": "PASS",
+      "count": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "GitHub Actions · PR #5",
+      "recorded": null,
+      "local_evidence": "https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50492192425",
+      "notes": "Cả Backend Build & Test (.NET 8) và Frontend Build (React + TypeScript + Vite) đều success trên SHA 6780c995949e87d8c98e9f85ce73dc56830d2379."
+    }
+  ],
+  "live_e2e_status": "BLOCKED",
+  "blocked_reasons": [
+    "Chỉ được phép ghi DeepTutor qua mock. Không có cấu hình QA được phép ghi thật trong phạm vi đã duyệt.",
+    "Adapter cấu hình cục bộ không nhận được HTTP cho Knowledge / Books, embedding trả HttpRequestException. 9Router configured/reachable/comboAdvertised đều true, chưa chạy suy luận."
+  ],
+  "changed_files": [
+    ".github/workflows/ci.yml",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/AcademicCurriculumEndpoints.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintApply.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintBook.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintFlow.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintHistory.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/GenerationJobDrafts.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/LessonQuality.cs",
+    "backend/src/TPAI.Module.ExamReadiness/Academic/SourceStagingService.cs",
+    "backend/src/TPAI.Tests/BlueprintCitationSyncTests.cs",
+    "backend/src/TPAI.Tests/GenerationJobDraftsTests.cs",
+    "backend/src/TPAI.Tests/LessonQualityTests.cs",
+    "backend/src/TPAI.Tests/MainFlow1AcademicTests.cs",
+    "backend/src/TPAI.Tests/NativeDeepTutorTests.cs",
+    "frontend/src/App.test.tsx",
+    "frontend/src/App.tsx",
+    "frontend/src/components/LessonFigure.tsx",
+    "frontend/src/components/LessonPreview.test.tsx",
+    "frontend/src/components/LessonPreview.tsx",
+    "frontend/src/features/ai-studio/AiStudioPage.test.tsx",
+    "frontend/src/features/ai-studio/AiStudioPage.tsx",
+    "frontend/src/features/blueprint/BlueprintPage.test.tsx",
+    "frontend/src/features/blueprint/BlueprintPage.tsx",
+    "frontend/src/features/curricula/CurriculaPage.tsx",
+    "frontend/src/lib/format.ts",
+    "frontend/vite.config.ts",
+    "docs/testing/deeptutor-stabilization-implementation.md",
+    "docs/testing/deeptutor-stabilization-validation.md",
+    "docs/testing/deeptutor-stabilization-review-packet.md",
+    "docs/testing/deeptutor-stabilization-evidence.json"
+  ],
+  "remaining_risks": [
+    "LIVE_E2E chưa thực hiện. Kiểm tra danh mục mô hình không chứng minh sinh bài hay embedding thành công.",
+    "Khóa tạo manifest trong một tiến trình. Chưa có bằng chứng loại trừ mọi cuộc đua giữa nhiều tiến trình hay hai worker cùng gọi nhà cung cấp.",
+    "Manifest cũ không có khóa job trong bài Blueprint chỉ đối chiếu được theo hồ sơ, sách, tập trang và lần đầu xuất hiện. Trường hợp thiếu định danh bắt buộc trả rỗng.",
+    "Bản lịch sử luôn chỉ đọc và mang trạng thái DRAFT. Trạng thái lưu thật được xem ở chương trình. Không sửa hồi tố lịch sử hoặc quyết định cũ.",
+    "Bộ dựng biểu đồ từ chối tùy chọn và định dạng ngoài danh sách cho phép. Chưa đánh giá mọi biến thể từ nhà cung cấp.",
+    "Thời gian Vitest phụ thuộc tải máy. Ba lần chạy không bảo đảm hết mọi lỗi thời gian."
+  ],
+  "report_paths": [
+    "docs/testing/deeptutor-stabilization-implementation.md",
+    "docs/testing/deeptutor-stabilization-validation.md",
+    "docs/testing/deeptutor-stabilization-review-packet.md",
+    "docs/testing/deeptutor-stabilization-evidence.json"
+  ],
+  "ci_artifact_links": {
+    "workflow_runs": [
+      {
+        "workflow_run_id": 50487394933,
+        "commit_sha": "bc4018dd81283fb5abaa26419e0f694125179b62",
+        "conclusion": "success",
+        "url": "https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50487394933"
+      },
+      {
+        "workflow_run_id": 50492192425,
+        "commit_sha": "6780c995949e87d8c98e9f85ce73dc56830d2379",
+        "conclusion": "success",
+        "url": "https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50492192425"
+      }
+    ],
+    "jobs": [
+      {
+        "name": "Backend Build & Test (.NET 8)",
+        "conclusion": "success"
+      },
+      {
+        "name": "Frontend Build (React + TypeScript + Vite)",
+        "conclusion": "success"
+      }
+    ],
+    "note": "Run mới nhất áp dụng cho báo cáo trước lần cập nhật CI này. Commit tiếp theo chỉ cập nhật báo cáo; Actions được kiểm tra lại sau push."
+  },
+  "sql_qa": {
+    "schema_versions": [
+      "003",
+      "004",
+      "005"
+    ],
+    "schema_sha256": "b1101072f6a1d8db4a3e442e6604dc89154eb4674716a3b8fcb51e27311a34b6",
+    "tables": [
+      "users",
+      "academic_flows",
+      "curriculum_versions",
+      "lesson_contents",
+      "audit_logs"
+    ],
+    "after_setup": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "before_final": [
+      17,
+      0,
+      1,
+      0,
+      50
+    ],
+    "after_final": [
+      23,
+      0,
+      1,
+      0,
+      73
+    ],
+    "integrated_primary_run": {
+      "crud_database": "TPAI_Stab_f7e4b5613d93_Test",
+      "readonly_database": "TPAI_Read_c6bb6dbe5048_Test",
+      "crud_before_final": [
+        23,
+        0,
+        1,
+        0,
+        73
+      ],
+      "crud_after_final": [
+        29,
+        0,
+        1,
+        0,
+        96
+      ],
+      "count_order": [
+        "users",
+        "academic_flows",
+        "curriculum_versions",
+        "lesson_contents",
+        "audit_logs"
+      ],
+      "notes": "Two isolated QA LocalDBs. CRUD only on the first catalog. Second catalog is read-only. Both databases retained."
+    }
+  },
+  "synthetic_pdf_sha256": "e51a42bba0a222527e0398bffaf9d3d67855a7dbed32466a4bf4d9870a015cc2",
+  "bundle_kb": {
+    "entry_before": 897.78,
+    "entry_after": 351.81,
+    "gzip_before": 263.46,
+    "gzip_after": 104.16,
+    "chunks_before": 1,
+    "chunks_after": 9
+  },
+  "verdict": "READY_FOR_INDEPENDENT_REVIEW",
+  "integration_branch": "codex/deeptutor-page-recovery",
+  "integration_initial_sha": "19b9a6bb6e47d0b6604d8fc706c4a60f785434c6",
+  "integration_head_sha": "bc4018dd81283fb5abaa26419e0f694125179b62",
+  "integration_head_scope": "Fast-forward từ nhánh nguồn. So sánh với head_sha cho thấy chỉ có bốn báo cáo.",
+  "origin_main_sha": "676b5153ee2827b25b4e94f6c4c4b18dcbb7a864",
+  "backup_branch": "codex/backup-pre-deeptutor-stabilization-integration",
+  "source_report_sha": "bc4018dd81283fb5abaa26419e0f694125179b62",
+  "pull_request": {
+    "number": 5,
+    "url": "https://github.com/Chau165/TelentPrepAI_Test/pull/5",
+    "base": "main",
+    "state": "open",
+    "draft": true
+  },
+  "preserved_preexisting_paths": [
+    "backend/src/TPAI.Api/appsettings.json",
+    "backend/src/.codegraph/",
+    "docs/reports/",
+    "P:/TelentPrepAI-Quality"
+  ]
+}

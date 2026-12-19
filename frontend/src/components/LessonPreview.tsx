@@ -5,6 +5,8 @@ import math from 'remark-math';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { LessonFigure } from './LessonFigure';
+import type { LessonContentData } from '../lib/types';
+import { JsonDisclosure } from './ui/JsonDisclosure';
 import './LessonPreview.css';
 
 type Data = Record<string,unknown>;
@@ -108,5 +110,25 @@ export function ReviewPanel({ row }: { row: LessonReview }) {
         <tbody>{row.coverage.map((c,i) => <tr key={i}><td>{c.pdfPage ?? '—'}</td>
           <td><details><summary>{c.label}</summary>{c.excerpt}</details></td><td>{c.state}</td><td>{c.blocks.join(', ')}</td></tr>)}</tbody></table>
     </details>}
+  </div>;
+}
+
+export function LessonAudit({ content }: { content: LessonContentData }) {
+  return <div className="mt-3 space-y-2">
+    <SafeReading><ReviewPanel row={content as LessonReview} /></SafeReading>
+    {Array.isArray(content.citations) && content.citations.length > 0 && <details>
+      <summary>Rà soát trích dẫn</summary>
+      <ul>{content.citations.map((item,i) => {
+        const c = obj(item);
+        const status = c.status === 'ACCEPTED_UNRESOLVED' ? 'Chấp nhận khi chưa xác minh'
+          : c.status === 'VERIFIED' || c.decision === 'VERIFIED' ? 'Đã xác minh'
+          : c.status === 'VERIFIED_SOURCE_MATCH' ? 'Khớp nguồn' : 'Chưa xác minh';
+        return <li key={i}>{str(c.value)} · {status}
+          <p>{[c.evidence,c.note,c.reviewedBy,c.reviewedAt].map(str).filter(Boolean).join(' · ')}</p>
+        </li>;
+      })}</ul>
+    </details>}
+    <JsonDisclosure label="Nguồn gốc và provenance" value={{ provenance:content.provenance,
+      sourceCitation:content.sourceCitation, sourceAnchors:content.sourceAnchors }} />
   </div>;
 }

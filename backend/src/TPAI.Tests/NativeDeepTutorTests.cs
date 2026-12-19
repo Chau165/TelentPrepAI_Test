@@ -11,9 +11,10 @@ public sealed class NativeDeepTutorTests
     private const string Objective = "Mô tả đỉnh, trục đối xứng và chiều mở của parabol.";
     private const string Evidence = "Đồ thị là một parabol có đỉnh tại gốc tọa độ và trục đối xứng là trục Oy.";
 
-    private sealed class Books(string kb) : HttpMessageHandler
+    internal sealed class Books(string kb) : HttpMessageHandler
     {
-        public int Created, Compiled, Confirmed;
+        public int Created, Compiled, Confirmed, Uploads;
+        public string KnowledgeBase = kb;
         public string Mode = "ready";
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -23,6 +24,11 @@ public sealed class NativeDeepTutorTests
                 switch (path)
                 {
                     case "/api/books/health" or "/api/knowledge-bases/health": return new { };
+                    case "/api/knowledge-bases": Uploads++; return new { };
+                    case var progress when progress == $"/api/knowledge-bases/{KnowledgeBase}/progress":
+                        return new { status = "completed", documents = new[] { "math.pdf" } };
+                    case var readiness when readiness == $"/api/knowledge-bases/{KnowledgeBase}/indexing-readiness":
+                        return new { embedding_configured = true };
                     case "/api/books": Created++; return new { id = "bk_a", proposal = new { title = Topic } };
                     case "/api/books/confirm-proposal" or "/api/books/confirm-spine": Confirmed++; return new { };
                     case "/api/books/bk_a/spine":
@@ -36,10 +42,11 @@ public sealed class NativeDeepTutorTests
                             id = Mode == "wrong" ? "pg_b" : "pg_a", book_id = "bk_a", chapter_id = "ch_a",
                             title = Topic, status = "ready", content_type = "concept",
                             learning_objectives = Mode == "missing" ? Array.Empty<string>() : new[] { Mode == "unsupported" ? "Mục tiêu ngoài chương" : Objective },
-                            blocks = new[] { new { type = "section", status = "ready",
+                            blocks = new object[] { new { id="intro", type = "section", status = "ready",
                                 payload = new { intro = Evidence + " Khi a dương, parabol mở lên. Khi a âm, parabol mở xuống. Hãy xác định chiều mở khi a bằng hai." },
-                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : kb, snippet = Mode == "empty" ? "" : Evidence } }
-                            } }
+                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : KnowledgeBase, snippet = Mode == "empty" ? "" : Evidence } }
+                            }, new { id="chart", type="figure", status="ready", payload = new {
+                                render_type="chartjs", code=new { content="""{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}""" } } } }
                         } };
                     default: throw new InvalidOperationException(path);
                 }

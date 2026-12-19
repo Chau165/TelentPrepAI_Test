@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BlueprintPage } from './BlueprintPage';
@@ -50,8 +50,8 @@ it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', asy
       <BlueprintPage />
     </QueryClientProvider>
   );
-  await screen.findByRole('option', { name: /Trường A/ });
-  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'abc');
+  const option = await screen.findByText(/Trường A/, { selector: 'option' });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), option);
   await user.click(await screen.findByRole('button', { name: /Rà soát nội dung/ }));
   expect(screen.getByRole('article')).toHaveTextContent('Nội dung có ví dụ.');
   await user.click(screen.getByRole('button', { name: /Đến bước phê duyệt/ }));
@@ -146,13 +146,14 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'review-flow');
 
   await user.selectOptions(screen.getByLabelText('Quyết định rà soát quy chế'), 'ACCEPTED_UNRESOLVED');
-  await user.type(screen.getByLabelText('Ghi chú rà soát quy chế'), 'Đã ghi nhận văn bản chưa đối chiếu.');
+  fireEvent.change(screen.getByLabelText('Ghi chú rà soát quy chế'), { target: { value: 'Đã ghi nhận văn bản chưa đối chiếu.' } });
   await user.click(screen.getByRole('button', { name: 'Lưu rà soát nguồn quy chế' }));
+  await waitFor(() => expect(screen.getByLabelText('Quyết định cho trích dẫn Trang 12')).toBeEnabled());
   await user.selectOptions(screen.getByLabelText('Quyết định cho trích dẫn Trang 12'), 'ACCEPTED_UNRESOLVED');
-  await user.type(screen.getByLabelText('Ghi chú cho trích dẫn Trang 12'), 'Chấp nhận có ghi nhận.');
+  fireEvent.change(screen.getByLabelText('Ghi chú cho trích dẫn Trang 12'), { target: { value: 'Chấp nhận có ghi nhận.' } });
   await user.click(screen.getByRole('button', { name: 'Lưu rà soát trích dẫn' }));
 
-  expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeEnabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: 'Xuất bản chương trình' }));
   expect(actions).toEqual(['review-flow/rule-source/review', 'review-flow/citations/review', 'review-flow/publish']);
 });
