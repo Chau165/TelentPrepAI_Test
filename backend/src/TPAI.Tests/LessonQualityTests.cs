@@ -187,4 +187,55 @@ public class LessonQualityTests
         draft.ContentJson = json.Replace("\"id\":\"a\"", "\"id\":\"other\"");
         Assert.Throws<AcademicValidationException>(() => BlueprintApply.SynchronizeLessonCitations(draft,row));
     }
+
+    [Fact]
+    public void VietnameseFallbackAndIntentionalEnglish()
+    {
+        const string fallback = "This section unpacks **Hàm số** in three steps.";
+        Assert.Contains(LessonQuality.Check(fallback,[],true).Issues,i => i.Code == "LANGUAGE");
+        Assert.DoesNotContain(LessonQuality.Check(fallback,[],false).Issues,i => i.Code == "LANGUAGE");
+    }
+
+    [Fact]
+    public void LegacyContentCannotBypassBlockPolicy()
+    {
+        var draft = JsonSerializer.Serialize(new { schemaVersion=1,body=new string('a',200),
+            blocks=new[] { new { id="1",type="text",status="ready",payload=new { body=new string('a',200) },
+                sourceAnchors=new[] { new { kind="kb",kb_name="wrong" } } } },
+            provenance=new { knowledgeBases=new[] { "k" } } });
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.ValidateLegacy(draft));
+        LessonQuality.ValidateLegacy(draft.Replace("wrong","k"));
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.ValidateLegacy(draft.Replace("ready","error")));
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.ValidateLegacy("""{"body":"<script>alert(1)</script>"}"""));
+    }
+
+    [Fact]
+    public void InvalidInputsAndQuiz()
+    {
+        var b = Row().Blocks[0];
+        var quiz = b with { Type="quiz", Payload=JsonSerializer.SerializeToElement(new { questions=new[] { new {
+            question="Chọn nghiệm", options=new { A="1",B="2" }, correct_answer="C" } } }) };
+        Assert.Contains(LessonQuality.Check("",[quiz],true).Issues,i => i.Code == "QUESTION_ANSWER");
+        var chart = b with { Type="figure", Payload=JsonSerializer.SerializeToElement(new { render_type="chartjs",
+            code=new { content="""{"type":"line","data":{"labels":[1,2],"datasets":[{"data":[1,4]}]}}""" } }) };
+        Assert.Contains(LessonQuality.Check("",[chart],true).Issues,i => i.Code == "VISUAL");
+        var malformed = chart with { Payload = JsonSerializer.SerializeToElement(new { render_type="chartjs", code=new { content="{" } }) };
+        Assert.Contains(LessonQuality.Check("",[malformed],true).Issues,i => i.Code == "CHART");
+        Assert.Contains(LessonQuality.Check("",[b with { Status="error" }],true).Issues,i => i.Code == "FAILED");
+        Assert.Contains(LessonQuality.Check("",[b with { Type="interactive" }],true).Issues,i => i.Code == "DISABLED");
+        Assert.Contains(LessonQuality.Check("",[b with { Type="code" }],true).Issues,i => i.Code == "CODE");
+        Assert.Throws<AcademicValidationException>(() => LessonBlock.Read(JsonSerializer.SerializeToElement(new { blocks=new[] { new { id="a" },new { id="a" } } })));
+    }
+
+    [Fact]
+    public void MissingHeadingAndCoverageStates()
+    {
+        var original = Row();
+        var match = new CoverageItem(1,"A",original.Blocks[0].Text,"MISSING",[]);
+        Assert.Equal("COVERED",SourceCoverage.Evaluate([match],[original])[0].State);
+        Assert.Equal("PARTIAL",SourceCoverage.Evaluate([match with { Excerpt = match.Excerpt+" câu hỏi khác" }],[original])[0].State);
+        Assert.Equal("NOT_VERIFIABLE",new SourceCoverage([]).Targets()[0].State);
+        var header = JsonSerializer.SerializeToElement(new { blocks = new[] { new { type="text",payload=new { body="# "+new string('x',350) } } } });
+        Assert.False(BookContentExtractor.IsSubstantive(BookContentExtractor.ExtractLessons(header)));
+    }
 }
