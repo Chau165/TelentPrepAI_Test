@@ -13,9 +13,9 @@
 | P1-F | BLOCKED | DeepTutorClient.cs:GetKnowledgeHealthAsync:84, GetBooksHealthAsync:85 · AcademicCurriculumEndpoints.cs:readiness:770 | Chỉ kiểm tra đọc dịch vụ thật. Chủ dự án cho phép ghi DeepTutor qua mock. Không kết luận nghiệm thu dịch vụ thật. |
 | P2 | FIXED | App.tsx:queryClient:23, RoutedApp:162 · ci.yml:frontend:29 | Cache cấp mô-đun còn sau unmount. Import lạnh và chờ bất đồng bộ cạnh tranh trên máy tải cao. Giới hạn worker, chờ trạng thái, tách màn hình và bổ sung npm test. |
 
-Nhánh `codex/deeptutor-stabilization-p0-p2` · base `676b5153ee2827b25b4e94f6c4c4b18dcbb7a864` · head mã chạy kiểm thử `e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8`.
+Mã và test được xác nhận tại `e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8`. Commit nguồn `bc4018dd81283fb5abaa26419e0f694125179b62` chỉ thêm bốn báo cáo so với mã đó. Checkout chính trước tích hợp là nhánh `codex/deeptutor-page-recovery` tại `19b9a6bb6e47d0b6604d8fc706c4a60f785434c6`. Fast-forward từ `codex/deeptutor-stabilization-p0-p2` đưa checkout chính tới `bc4018dd81283fb5abaa26419e0f694125179b62`; không có xung đột và không thay đổi `origin/main` tại `676b5153ee2827b25b4e94f6c4c4b18dcbb7a864`.
 
-Commit chứa bốn báo cáo nằm sau head mã. Kiểm tra bằng `git diff --name-only e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8..HEAD`. Chỉ bốn đường dẫn báo cáo được phép khác.
+Nhánh sao lưu trước tích hợp là `codex/backup-pre-deeptutor-stabilization-integration` tại `19b9a6bb6e47d0b6604d8fc706c4a60f785434c6`. Các thay đổi sẵn có `backend/src/TPAI.Api/appsettings.json`, `backend/src/.codegraph/` và `docs/reports/` được giữ nguyên. Worktree Quality được giữ lại. Mã tại checkout chính đã được build và test riêng, kết quả được ghi trong báo cáo kiểm chứng.
 
 Nguồn C# nằm trong `backend/src/TPAI.Module.ExamReadiness/Academic/`. CodeGraph trên `P:/TelentPrepAI_Test/backend/src` dùng để xác định đường gọi, sau đó đối chiếu mã nguồn và kiểm thử trực tiếp tại worktree riêng. Git tree của checkout ban đầu `19b9a6bb6e47d0b6604d8fc706c4a60f785434c6` trùng base. Nhánh gốc `codex/deeptutor-page-recovery` giữ nguyên appsettings.json đã sửa, .codegraph và docs/reports chưa theo dõi. Giữ nguyên worktree Quality đang được Git đánh dấu prunable.
 
@@ -78,3 +78,10 @@ Nguồn C# nằm trong `backend/src/TPAI.Module.ExamReadiness/Academic/`. CodeGr
 - Bản lịch sử luôn chỉ đọc và mang trạng thái DRAFT. Trạng thái lưu thật được xem ở chương trình. Không sửa hồi tố lịch sử hoặc quyết định cũ.
 - Bộ dựng biểu đồ từ chối tùy chọn và định dạng ngoài danh sách cho phép. Chưa đánh giá mọi biến thể từ nhà cung cấp.
 - Thời gian Vitest phụ thuộc tải máy. Ba lần chạy không bảo đảm hết mọi lỗi thời gian.
+
+## Tích hợp checkout chính
+
+- Nhánh sửa lỗi trong checkout chính là `codex/deeptutor-page-recovery`. SHA trước tích hợp `19b9a6bb6e47d0b6604d8fc706c4a60f785434c6`, SHA sau fast-forward `bc4018dd81283fb5abaa26419e0f694125179b62`.
+- SHA mã cuối cùng chạy test là `e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8`. So sánh `e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8..bc4018dd81283fb5abaa26419e0f694125179b62` xác nhận commit `bc4018dd81283fb5abaa26419e0f694125179b62` chỉ thêm bốn tệp báo cáo, vì vậy phần mã được kiểm chứng giữ nguyên.
+- Base GitHub `main` là `676b5153ee2827b25b4e94f6c4c4b18dcbb7a864`. PR hiện có [#5](https://github.com/Chau165/TelentPrepAI_Test/pull/5) vẫn là đích đánh giá, ở trạng thái draft cho review độc lập. Không có merge vào `main`.
+- Nhánh sao lưu `codex/backup-pre-deeptutor-stabilization-integration` vẫn trỏ tới `19b9a6bb6e47d0b6604d8fc706c4a60f785434c6`. Các tệp bẩn không liên quan được giữ nguyên. Worktree chính và staging còn nguyên; worktree Quality vẫn hiện diện nhưng Git đánh dấu prunable.

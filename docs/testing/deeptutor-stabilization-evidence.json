@@ -3,7 +3,7 @@
   "branch": "codex/deeptutor-stabilization-p0-p2",
   "base_sha": "676b5153ee2827b25b4e94f6c4c4b18dcbb7a864",
   "head_sha": "e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8",
-  "head_scope": "Mã và test trước commit chỉ chứa hồ sơ",
+  "head_scope": "Mã và kiểm thử được xác nhận tại head_sha. source_report_sha chỉ chứa bốn báo cáo sau mã. Lần chạy tích hợp được thực hiện lại ở checkout chính.",
   "source_commits": [
     "15079bef66bf451fee6f062dd7be3359ecef6e89 Enforce actor and target ownership for generation, sources and curriculum routes",
     "957288b75d7c321acc2263ad845fee86925d60a0 Resolve original job snapshots and exact provenance, require fresh citation reviews after edits",
@@ -575,6 +575,90 @@
       "recorded": null,
       "local_evidence": null,
       "notes": "Không có lỗi khoảng trắng"
+    },
+    {
+      "layer": "PRIMARY_BUILD",
+      "command": "dotnet restore backend/TalentPrepAI.sln --disable-parallel",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows primary checkout · .NET SDK 9.0.321",
+      "recorded": "2026-12-19T20:06:18+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-restore",
+      "notes": "Primary HEAD bc4018dd81283fb5abaa26419e0f694125179b62; code under test e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8."
+    },
+    {
+      "layer": "PRIMARY_BUILD",
+      "command": "dotnet build backend/TalentPrepAI.sln -c Release --no-restore -m:1",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 31.23,
+      "environment": "Windows primary checkout · .NET SDK 9.0.321 · net8.0",
+      "recorded": "2026-12-19T20:06:50+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-build",
+      "notes": "0 warnings, 0 errors."
+    },
+    {
+      "layer": "PRIMARY_INTEGRATION",
+      "command": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal -m:1",
+      "result": "PASS",
+      "count": 139,
+      "passed": 139,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 25.98,
+      "environment": "Windows primary checkout · .NET SDK 9.0.321 · net8.0",
+      "recorded": "2026-12-19T20:07:17+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-tests",
+      "notes": "SQL CRUD and ReadOnly enabled on isolated QA LocalDBs. DeepTutor writes mocked."
+    },
+    {
+      "layer": "PRIMARY_UNIT",
+      "command": "npm test",
+      "result": "PASS",
+      "count": 54,
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 41.6,
+      "environment": "Windows primary checkout · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12",
+      "recorded": "2026-12-19T20:08:27+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-vitest",
+      "notes": "6 test files."
+    },
+    {
+      "layer": "PRIMARY_BUILD",
+      "command": "npm run build",
+      "result": "PASS",
+      "count": null,
+      "passed": null,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 8.45,
+      "environment": "Windows primary checkout · Node 26.7.0 · npm 11.17.0 · Vite 6.4.6",
+      "recorded": "2026-12-19T20:08:45+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-vite-build",
+      "notes": "Entry JS 351.81 kB, gzip 104.16 kB."
+    },
+    {
+      "layer": "PRIMARY_BROWSER",
+      "command": "node P:/tpai-qa-p0p2/browser.cjs",
+      "result": "PASS",
+      "count": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": null,
+      "environment": "Windows primary checkout · Chromium 159.0.8154.6 · Playwright",
+      "recorded": "2026-12-19T20:08:56+07:00",
+      "local_evidence": "P:/tpai-qa-p0p2/integrated-browser",
+      "notes": "Tested frontend/dist with synthetic API responses."
     }
   ],
   "live_e2e_status": "BLOCKED",
@@ -628,7 +712,23 @@
     "docs/testing/deeptutor-stabilization-review-packet.md",
     "docs/testing/deeptutor-stabilization-evidence.json"
   ],
-  "ci_artifact_links": null,
+  "ci_artifact_links": {
+    "workflow_run_url": "https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50487394933",
+    "workflow_run_id": 50487394933,
+    "commit_sha": "bc4018dd81283fb5abaa26419e0f694125179b62",
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "Frontend Build (React + TypeScript + Vite)",
+        "conclusion": "success"
+      },
+      {
+        "name": "Backend Build & Test (.NET 8)",
+        "conclusion": "success"
+      }
+    ],
+    "note": "Run này xảy ra trước commit cập nhật báo cáo. Kiểm tra Actions lại sau khi push head cập nhật của PR."
+  },
   "sql_qa": {
     "schema_versions": [
       "003",
@@ -663,7 +763,33 @@
       1,
       0,
       73
-    ]
+    ],
+    "integrated_primary_run": {
+      "crud_database": "TPAI_Stab_f7e4b5613d93_Test",
+      "readonly_database": "TPAI_Read_c6bb6dbe5048_Test",
+      "crud_before_final": [
+        23,
+        0,
+        1,
+        0,
+        73
+      ],
+      "crud_after_final": [
+        29,
+        0,
+        1,
+        0,
+        96
+      ],
+      "count_order": [
+        "users",
+        "academic_flows",
+        "curriculum_versions",
+        "lesson_contents",
+        "audit_logs"
+      ],
+      "notes": "Two isolated QA LocalDBs. CRUD only on the first catalog. Second catalog is read-only. Both databases retained."
+    }
   },
   "synthetic_pdf_sha256": "e51a42bba0a222527e0398bffaf9d3d67855a7dbed32466a4bf4d9870a015cc2",
   "bundle_kb": {
@@ -674,5 +800,25 @@
     "chunks_before": 1,
     "chunks_after": 9
   },
-  "verdict": "READY_FOR_INDEPENDENT_REVIEW"
+  "verdict": "READY_FOR_INDEPENDENT_REVIEW",
+  "integration_branch": "codex/deeptutor-page-recovery",
+  "integration_initial_sha": "19b9a6bb6e47d0b6604d8fc706c4a60f785434c6",
+  "integration_head_sha": "bc4018dd81283fb5abaa26419e0f694125179b62",
+  "integration_head_scope": "Fast-forward từ nhánh nguồn. So sánh với head_sha cho thấy chỉ có bốn báo cáo.",
+  "origin_main_sha": "676b5153ee2827b25b4e94f6c4c4b18dcbb7a864",
+  "backup_branch": "codex/backup-pre-deeptutor-stabilization-integration",
+  "source_report_sha": "bc4018dd81283fb5abaa26419e0f694125179b62",
+  "pull_request": {
+    "number": 5,
+    "url": "https://github.com/Chau165/TelentPrepAI_Test/pull/5",
+    "base": "main",
+    "state": "open",
+    "draft": true
+  },
+  "preserved_preexisting_paths": [
+    "backend/src/TPAI.Api/appsettings.json",
+    "backend/src/.codegraph/",
+    "docs/reports/",
+    "P:/TelentPrepAI-Quality"
+  ]
 }

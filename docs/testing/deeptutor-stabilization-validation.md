@@ -1,9 +1,6 @@
-# Kiểm chứng DeepTutor · e77c3109c41d
+# Kiểm chứng DeepTutor · mã e77c3109 · tích hợp bc4018dd
 
-Nhánh `codex/deeptutor-stabilization-p0-p2` · base `676b5153ee2827b25b4e94f6c4c4b18dcbb7a864` · head mã chạy kiểm thử `e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8`.
-
-Commit chứa bốn báo cáo nằm sau head mã. Kiểm tra bằng `git diff --name-only e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8..HEAD`. Chỉ bốn đường dẫn báo cáo được phép khác.
-
+Mã được kiểm thử trên checkout chính sau fast-forward. HEAD của lần chạy là bc4018dd81283fb5abaa26419e0f694125179b62; commit này chỉ bổ sung bốn báo cáo sau mã e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8. Nhánh chính cục bộ codex/deeptutor-page-recovery bắt đầu tại 19b9a6bb6e47d0b6604d8fc706c4a60f785434c6. Base GitHub main 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864 không đổi. PR review hiện có [#5](https://github.com/Chau165/TelentPrepAI_Test/pull/5).
 
 Máy kiểm thử Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6. CI dùng Node 22 và .NET 8. Giờ ghi nhận là thời điểm ghi tệp cục bộ, UTC+7. Thư mục lệnh npm là frontend, lệnh Python là vendor/deeptutor. Dấu … trong lệnh test là `backend/src/TPAI.Tests -c Release --no-restore`. Bộ lọc ký hiệu viết gọn, dùng tiền tố `FullyQualifiedName~` cho từng tên và đặt toàn bộ bộ lọc trong dấu nháy. Kết quả nhóm chồng nhau, không cộng số lượng giữa các dòng.
 
@@ -43,6 +40,12 @@ Máy kiểm thử Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.
 | BROWSER | 2026-12-19T19:26:39+07:00 | `node P:/tpai-qa-p0p2/browser.cjs` | PASS | 4/0/0 | — | 3 màn hình và 404, API mô phỏng |
 | LIVE_E2E | 2026-12-19T18:42:31+07:00 | `Probe .NET dùng AddExamReadinessModule, GetKnowledgeHealthAsync, GetBooksHealthAsync, CheckAsync, GetIndexingReadinessAsync` | BLOCKED | —/0/0 | — | Chỉ tiền kiểm, không ghi lên dịch vụ. |
 | GIT | — | `git diff --check 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864 HEAD` | PASS | —/0/0 | — | Không có lỗi khoảng trắng |
+| PRIMARY · BUILD | 2026-12-19T20:06:18+07:00 | dotnet restore backend/TalentPrepAI.sln --disable-parallel | PASS | —/0/0 | — | Checkout chính tại bc4018dd81283fb5abaa26419e0f694125179b62. |
+| PRIMARY · BUILD | 2026-12-19T20:06:50+07:00 | dotnet build backend/TalentPrepAI.sln -c Release --no-restore -m:1 | PASS | —/0/0 | 31.23 | 0 cảnh báo, 0 lỗi. |
+| PRIMARY · INTEGRATION | 2026-12-19T20:07:17+07:00 | dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal -m:1 | PASS | 139/0/0 | 25.98 | SQL CRUD và ReadOnly trên hai LocalDB QA mới, DeepTutor ghi qua mock. Log P:/tpai-qa-p0p2/integrated-tests. |
+| PRIMARY · UNIT | 2026-12-19T20:08:27+07:00 | npm test | PASS | 54/0/0 | 41.60 | 6 tệp test, chạy trong frontend. |
+| PRIMARY · BUILD | 2026-12-19T20:08:45+07:00 | npm run build | PASS | —/0/0 | 8.45 | Entry JS 351,81 kB, gzip 104,16 kB. |
+| PRIMARY · BROWSER | 2026-12-19T20:08:56+07:00 | node P:/tpai-qa-p0p2/browser.cjs | PASS | 4/0/0 | — | Chromium/Playwright trên frontend/dist, API tổng hợp. Job, Curriculum, Blueprint và 404. |
 
 ## UNIT · Chẩn đoán
 
@@ -80,3 +83,11 @@ Chín chunk JS cuối. Chromium quan sát 4 yêu cầu JS cho Blueprint, 5 cho A
 - Adapter cấu hình cục bộ không nhận được HTTP cho Knowledge / Books, embedding trả HttpRequestException. 9Router configured/reachable/comboAdvertised đều true, chưa chạy suy luận.
 
 Để nghiệm thu, chủ dự án cần cấp môi trường DeepTutor/LLM/embedding QA được phép ghi và baseline SQL riêng. Kiểm tra GET /api/academic/deeptutor/readiness?deep=true với tài khoản QA, yêu cầu đủ các cờ, kiểm tra mô hình sinh và embedding thật. Dùng PDF mẫu có quyền sử dụng, ghi hash, tạo trường, kỳ thi, quy chế và các môn. Thực hiện stage, index có bằng chứng tệp, proposal, spine, pages, mở biểu đồ và trích dẫn. Đối chiếu job, KB, ID trang và snapshot thực. Thử actor khác, retry, timeout, sửa một khối và kiểm mất rà soát. Người quản lý quyết định lại, duyệt từng môn, thử lỗi để kiểm rollback rồi chủ động xuất bản trên QA. Mở lại job, chương trình và Blueprint, đối chiếu nội dung, nhãn, FK, unique, số dòng trước/sau và phản hồi lỗi đã che thông tin. Chưa có bằng chứng toàn bộ chuỗi thật này.
+
+## Kiểm chứng sau tích hợp tại checkout chính
+
+- SHA checkout trong lúc chạy là bc4018dd81283fb5abaa26419e0f694125179b62. SHA mã được chạy là e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8. git diff --stat e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8 bc4018dd81283fb5abaa26419e0f694125179b62 chỉ có bốn báo cáo, không có thay đổi mã giữa hai SHA.
+- Backend restore và build Release đạt. Test toàn solution đạt 139/139, không lỗi hoặc bỏ qua. Cờ SQL chỉ kết nối hai LocalDB dùng riêng cho QA. Catalog ghi CRUD là TPAI_Stab_f7e4b5613d93_Test, catalog chỉ đọc là TPAI_Read_c6bb6dbe5048_Test. Không xóa database sau kiểm thử.
+- Frontend đạt 54/54 test. Build đạt với entry JS 351,81 kB, gzip 104,16 kB. Chromium kiểm tra 4 trường hợp trên bản dist của checkout chính, dùng phản hồi API tổng hợp.
+- DeepTutor được mô phỏng cho thao tác ghi. Các lần chạy không xác nhận dịch vụ Knowledge, Books hoặc embedding thật. LIVE_E2E = BLOCKED.
+- Nhật ký lệnh nằm ngoài repo tại P:/tpai-qa-p0p2/integrated-restore, integrated-build, integrated-tests, integrated-vitest, integrated-vite-build và integrated-browser.

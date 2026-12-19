@@ -1,9 +1,6 @@
 # Bàn giao đánh giá độc lập · READY_FOR_INDEPENDENT_REVIEW
 
-Nhánh `codex/deeptutor-stabilization-p0-p2` · base `676b5153ee2827b25b4e94f6c4c4b18dcbb7a864` · head mã chạy kiểm thử `e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8`.
-
-Commit chứa bốn báo cáo nằm sau head mã. Kiểm tra bằng `git diff --name-only e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8..HEAD`. Chỉ bốn đường dẫn báo cáo được phép khác.
-
+Mã được xác nhận tại e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8. Checkout chính đã fast-forward từ 19b9a6bb6e47d0b6604d8fc706c4a60f785434c6 tới bc4018dd81283fb5abaa26419e0f694125179b62 trên nhánh codex/deeptutor-page-recovery. Commit bc4018dd81283fb5abaa26419e0f694125179b62 chỉ thêm bốn báo cáo. Base GitHub main 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864. PR [#5](https://github.com/Chau165/TelentPrepAI_Test/pull/5) đang mở ở chế độ draft.
 
 Đề nghị kiểm chứng độc lập và cố gắng bác bỏ từng kết luận. Chưa có đánh giá của người hoặc AI thứ hai. Không tự merge. Cổng dịch vụ thật vẫn BLOCKED.
 
@@ -38,4 +35,13 @@ Dùng checkout sạch ở head mã. Chạy dotnet restore/build/test Release nh�
 - Bộ dựng biểu đồ từ chối tùy chọn và định dạng ngoài danh sách cho phép. Chưa đánh giá mọi biến thể từ nhà cung cấp.
 - Thời gian Vitest phụ thuộc tải máy. Ba lần chạy không bảo đảm hết mọi lỗi thời gian.
 
-Chưa có liên kết artifact CI tại thời điểm đóng gói. Mọi kết quả là cục bộ. Kiểm tra trạng thái GitHub Actions của PR riêng.
+GitHub Actions run 50487394933 trên SHA bc4018dd81283fb5abaa26419e0f694125179b62 kết thúc thành công. Hai job frontend và backend đều xanh. Run này có trước commit cập nhật báo cáo, nên cần kiểm tra lại Actions trên head mới của PR sau khi push.
+
+## Tích hợp và kiểm chứng tại checkout chính
+
+- Repo P:/TelentPrepAI_Test, nhánh codex/deeptutor-page-recovery. Trạng thái ban đầu 19b9a6bb6e47d0b6604d8fc706c4a60f785434c6. Sau fast-forward bc4018dd81283fb5abaa26419e0f694125179b62. Nhánh sao lưu codex/backup-pre-deeptutor-stabilization-integration giữ SHA ban đầu.
+- Nhánh nguồn codex/deeptutor-stabilization-p0-p2 tại bc4018dd81283fb5abaa26419e0f694125179b62 và nhánh checkout chính cùng nội dung trước khi cập nhật báo cáo. Test backend, frontend và browser được chạy lại từ checkout chính.
+- Kết quả mới trên checkout chính là restore PASS, build backend 0 cảnh báo/0 lỗi, backend 139/139, Vitest 54/54, Vite build PASS và browser 4/4. LocalDB CRUD và ReadOnly là hai database QA riêng, mọi ghi DeepTutor đều dùng mock.
+- GitHub main chưa bị thay đổi hoặc merge. Dùng PR #5 hiện có, không tạo PR trùng. Sau khi đẩy báo cáo cập nhật, kiểm tra lại head SHA và Actions trên chính SHA đó.
+- Các thay đổi có sẵn backend/src/TPAI.Api/appsettings.json, backend/src/.codegraph/ và docs/reports/ được giữ nguyên. Worktree Quality cũng được bảo toàn. Không dọn hay xóa LocalDB QA.
+- E2E chấp nhận hệ thống thật vẫn BLOCKED. Chưa xác minh Knowledge, Books và embedding thật. Bản browser sử dụng API tổng hợp, còn test SQL giả lập nhà cung cấp DeepTutor.
