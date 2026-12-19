@@ -1,6 +1,6 @@
 # Kiểm chứng DeepTutor · mã e77c3109 · tích hợp bc4018dd
 
-Mã được kiểm thử trên checkout chính sau fast-forward. HEAD của lần chạy là bc4018dd81283fb5abaa26419e0f694125179b62; commit này chỉ bổ sung bốn báo cáo sau mã e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8. Nhánh chính cục bộ codex/deeptutor-page-recovery bắt đầu tại 19b9a6bb6e47d0b6604d8fc706c4a60f785434c6. Base GitHub main 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864 không đổi. PR review hiện có [#5](https://github.com/Chau165/TelentPrepAI_Test/pull/5).
+Mã được kiểm thử trên checkout chính sau fast-forward. GitHub Actions run 50492192425 trên SHA 6780c995949e87d8c98e9f85ce73dc56830d2379 đạt cả hai job. HEAD của lần chạy là bc4018dd81283fb5abaa26419e0f694125179b62; commit này chỉ bổ sung bốn báo cáo sau mã e77c3109c41dbcc0ad1c4bfa5e1246278acd10b8. Nhánh chính cục bộ codex/deeptutor-page-recovery bắt đầu tại 19b9a6bb6e47d0b6604d8fc706c4a60f785434c6. Base GitHub main 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864 không đổi. PR review hiện có [#5](https://github.com/Chau165/TelentPrepAI_Test/pull/5).
 
 Máy kiểm thử Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.17.0 · Vitest 4.1.12 · Vite 6.4.6. CI dùng Node 22 và .NET 8. Giờ ghi nhận là thời điểm ghi tệp cục bộ, UTC+7. Thư mục lệnh npm là frontend, lệnh Python là vendor/deeptutor. Dấu … trong lệnh test là `backend/src/TPAI.Tests -c Release --no-restore`. Bộ lọc ký hiệu viết gọn, dùng tiền tố `FullyQualifiedName~` cho từng tên và đặt toàn bộ bộ lọc trong dấu nháy. Kết quả nhóm chồng nhau, không cộng số lượng giữa các dòng.
 
@@ -40,6 +40,7 @@ Máy kiểm thử Windows · .NET SDK 9.0.321 / net8.0 · Node 26.7.0 · npm 11.
 | BROWSER | 2026-12-19T19:26:39+07:00 | `node P:/tpai-qa-p0p2/browser.cjs` | PASS | 4/0/0 | — | 3 màn hình và 404, API mô phỏng |
 | LIVE_E2E | 2026-12-19T18:42:31+07:00 | `Probe .NET dùng AddExamReadinessModule, GetKnowledgeHealthAsync, GetBooksHealthAsync, CheckAsync, GetIndexingReadinessAsync` | BLOCKED | —/0/0 | — | Chỉ tiền kiểm, không ghi lên dịch vụ. |
 | GIT | — | `git diff --check 676b5153ee2827b25b4e94f6c4c4b18dcbb7a864 HEAD` | PASS | —/0/0 | — | Không có lỗi khoảng trắng |
+| CI | — | GitHub Actions run 50492192425 trên SHA 6780c995949e87d8c98e9f85ce73dc56830d2379 | PASS | 2/0/0 | — | Backend Build & Test và Frontend Build đều success. https://github.com/Chau165/TelentPrepAI_Test/actions/runs/50492192425 |
 | PRIMARY · BUILD | 2026-12-19T20:06:18+07:00 | dotnet restore backend/TalentPrepAI.sln --disable-parallel | PASS | —/0/0 | — | Checkout chính tại bc4018dd81283fb5abaa26419e0f694125179b62. |
 | PRIMARY · BUILD | 2026-12-19T20:06:50+07:00 | dotnet build backend/TalentPrepAI.sln -c Release --no-restore -m:1 | PASS | —/0/0 | 31.23 | 0 cảnh báo, 0 lỗi. |
 | PRIMARY · INTEGRATION | 2026-12-19T20:07:17+07:00 | dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity normal -m:1 | PASS | 139/0/0 | 25.98 | SQL CRUD và ReadOnly trên hai LocalDB QA mới, DeepTutor ghi qua mock. Log P:/tpai-qa-p0p2/integrated-tests. |

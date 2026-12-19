@@ -35,7 +35,7 @@ Dùng checkout sạch ở head mã. Chạy dotnet restore/build/test Release nh�
 - Bộ dựng biểu đồ từ chối tùy chọn và định dạng ngoài danh sách cho phép. Chưa đánh giá mọi biến thể từ nhà cung cấp.
 - Thời gian Vitest phụ thuộc tải máy. Ba lần chạy không bảo đảm hết mọi lỗi thời gian.
 
-GitHub Actions run 50487394933 trên SHA bc4018dd81283fb5abaa26419e0f694125179b62 kết thúc thành công. Hai job frontend và backend đều xanh. Run này có trước commit cập nhật báo cáo, nên cần kiểm tra lại Actions trên head mới của PR sau khi push.
+GitHub Actions run 50487394933 trên SHA bc4018dd81283fb5abaa26419e0f694125179b62 và run 50492192425 trên SHA 6780c995949e87d8c98e9f85ce73dc56830d2379 đều kết thúc thành công, với cả hai job frontend và backend xanh. Run mới nhất kiểm tra mã nguồn không đổi cùng bộ báo cáo trước lần ghi nhận CI này. Sau lần cập nhật báo cáo, CI sẽ chạy lại trên head mới.
 
 ## Tích hợp và kiểm chứng tại checkout chính
 
