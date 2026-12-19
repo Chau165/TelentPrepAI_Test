@@ -4,6 +4,8 @@ public sealed class AcademicStagingOptions
 {
     /// <summary>Private durable staging root. Empty means %LOCALAPPDATA%\TalentPrepAI\staging (never inside the repo).</summary>
     public string RootPath { get; set; } = "";
+    public int MaxRepairAttempts { get; set; } = 3;
+    public int MinimumEvidenceLength { get; set; } = 16;
     public long MaxFileBytes { get; set; } = 25L * 1024 * 1024;
 }
 

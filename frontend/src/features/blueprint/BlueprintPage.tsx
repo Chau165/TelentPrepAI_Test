@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { academicApi, request } from '../../lib/academicApi';
 import { toUserMessage } from '../../lib/format';
 import { Button } from '../../components/ui/primitives';
-import { MathPreview } from '../../components/ui/StructuredValue';
+import { LessonPreview, ReviewPanel, type LessonReview } from '../../components/LessonPreview';
 import { Setup } from './Setup';
 import './blueprint.css';
 
@@ -18,7 +18,7 @@ const fields = {
   body: 'Nội dung bài học'
 };
 type Field = keyof typeof fields;
-type Lesson = Record<Field, string> & {
+type Lesson = Record<Field, string> & LessonReview & {
   id: string;
   locked: boolean;
   requires: string[];
@@ -699,7 +699,8 @@ export function BlueprintPage() {
               {skillsFor(row).map((skill, i) => (
                 <p key={`${skill.name}-${i}`}><strong>{skill.name}</strong> · {skill.objectives.join(' · ')}</p>
               ))}
-              <MathPreview className="bp-body" text={row.body} />
+              <LessonPreview body={row.body} blocks={row.blocks} />
+              <ReviewPanel row={row} />
               <small>
                 Nguồn: {row.file} · Trang DeepTutor {row.page}
               </small>
@@ -737,12 +738,15 @@ export function BlueprintPage() {
                       old[k] !== row[k] && (
                         <div key={k}>
                           <h3>{fields[k]}</h3>
-                          <del>{old[k]}</del>
-                          <ins>{row[k]}</ins>
+                          {k === 'body' ? <><LessonPreview body={old.body} /><LessonPreview body={row.body} /></> :
+                            <><del>{old[k]}</del><ins>{row[k]}</ins></>}
                         </div>
                       )
                   )
                 )}
+                {old && JSON.stringify(old.blocks) !== JSON.stringify(row.blocks) &&
+                  <details><summary>So sánh với các khối ở phiên bản trước</summary>
+                    <LessonPreview body={old.body} blocks={old.blocks} /></details>}
                 {old && old.locked !== row.locked && <p>{row.locked ? 'Đã khóa' : 'Đã mở khóa'}</p>}
                 {old && String(old.requires) !== String(row.requires) && (
                   <p>
@@ -767,7 +771,13 @@ export function BlueprintPage() {
                   <>
                     <details>
                       <summary>Chỉnh sửa cấu trúc và bài học</summary>
-                      {(Object.keys(fields) as Field[]).filter(k => !row.skillProposals?.length || !['skill', 'objective'].includes(k)).map((k) => (
+                      {row.blocks?.map((block,i) => ['text','callout','section','markdown','user_note'].includes(block.type) &&
+                      <label key={block.id}>Nội dung khối {block.id}
+                        <textarea rows={7} value={block.editedText ?? block.text ?? ''}
+                          onChange={e => change({ blocks: row.blocks?.map((b,j) => i === j ?
+                            { ...b, editedText: e.target.value === b.text ? null : e.target.value } : b) })} />
+                      </label>)}
+                      {(Object.keys(fields) as Field[]).filter(k => !row.blocks?.length || k !== 'body').filter(k => !row.skillProposals?.length || !['skill', 'objective'].includes(k)).map((k) => (
                         <label key={k}>
                           {fields[k]}
                           {k === 'body' ? (
@@ -853,6 +863,13 @@ export function BlueprintPage() {
                       Tạo phiên bản bằng AI
                     </Button>
                   </>
+                )}
+                {row.quality?.state === 'NEEDS_REVIEW' && (
+                  <label>Giải trình kiểm định học thuật sau khi đối chiếu nguồn và lời giải
+                    <textarea rows={3} maxLength={1500} value={row.reviewNote ?? ''}
+                      onChange={e => change({ reviewNote: e.target.value })} />
+                    <small>Lưu riêng sau khi sửa bài. Giải trình không thay cho quyết định trích dẫn.</small>
+                  </label>
                 )}
                 {edits && (
                   <div className="bp-bar">
@@ -1028,9 +1045,12 @@ export function BlueprintPage() {
                     onChange={(e) => setScore(+e.target.value)}
                   />
                 </label>
+                {rows.filter(r => r.quality?.state === 'BLOCKED' || (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))
+                  .map(r => <p key={r.id}>Quay lại bước 4 để xử lý kiểm định · {r.title}</p>)}
                 <p>Duyệt sẽ khóa bản thiết kế, liên kết tài liệu và lưu bài ở dạng nháp.</p>
                 <Button
-                  disabled={score <= 0 || score > 1000}
+                  disabled={score <= 0 || score > 1000 || rows.some(r => r.quality?.state === 'BLOCKED' ||
+                    (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))}
                   onClick={() => mutate(id + '/approve', { maxScore: score }, 4, 'Đang áp dụng…')}
                 >
                   Phê duyệt và lưu bản nháp

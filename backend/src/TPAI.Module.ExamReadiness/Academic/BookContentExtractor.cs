@@ -4,7 +4,12 @@ using System.Text.Json;
 namespace TPAI.Module.ExamReadiness.Academic;
 
 public sealed record PageRef(string PageId, string Title, string? ChapterTitle, string? ChapterId = null);
-public sealed record ExtractedLesson(string PageId, string Title, string BodyText, IReadOnlyList<string> Citations);
+public sealed record ExtractedLesson(string PageId, string Title, string BodyText, IReadOnlyList<string> Citations)
+{
+    public LessonBlock[] Blocks { get; init; } = [];
+    public JsonElement[] SourceAnchors { get; init; } = [];
+    public bool Complete { get; init; } = true;
+}
 
 /// <summary>
 /// Defensive extraction of substantive lesson bodies from DeepTutor Book/Spine/Page JSON.
@@ -68,10 +73,18 @@ public static class BookContentExtractor
         var pageId = FirstString(page, IdKeys) ?? FirstString(pageInput, IdKeys) ?? "";
         var title = FirstString(page, TitleKeys) ?? "Bài học";
         var body = new StringBuilder();
-        CollectBody(page, 0, body);
+        var blocks = LessonBlock.Read(page);
+        if (page.TryGetProperty("blocks", out _)) body.Append(LessonBlock.Body(blocks));
+        else CollectBody(page, 0, body);
+        var prose = body.ToString().Trim();
+        var complete = !LessonBlock.Artifact(prose) && blocks.All(b => b.Error == null) &&
+            LessonBlock.Field(page, "status") is not ("partial" or "error" or "failed" or "pending" or "generating");
         var citations = new List<string>();
         CollectCitations(page, 0, citations);
-        return [new ExtractedLesson(pageId, title, body.ToString().Trim(), citations.Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray())];
+        return [new ExtractedLesson(pageId, title, complete ? prose : "", citations.Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
+        {
+            Blocks = blocks, Complete = complete, SourceAnchors = LessonBlock.Items(page, "source_anchors")
+        }];
     }
 
     /// <summary>Collect one ExtractedLesson per page-like object found under "pages" arrays (or the root page itself).</summary>
@@ -113,8 +126,8 @@ public static class BookContentExtractor
 
     public static bool IsSubstantive(IReadOnlyList<ExtractedLesson> lessons)
     {
-        if (lessons.Count == 0) return false;
-        var total = lessons.Sum(l => l.BodyText.Length);
+        if (lessons.Count == 0 || lessons.Any(l => !l.Complete)) return false;
+        var total = lessons.Sum(l => l.BodyText.Split('\n').Where(s => !s.TrimStart().StartsWith('#')).Sum(s => s.Length));
         var max = lessons.Count == 0 ? 0 : lessons.Max(l => l.BodyText.Length);
         return total >= 300 && max >= 150;
     }
@@ -126,11 +139,12 @@ public static class BookContentExtractor
         if (el.ValueKind != JsonValueKind.Object) return;
 
         var type = FirstString(el, ["type", "kind"]);
+        if (type is "figure" or "interactive" or "code" or "animation") return;
         var isHeadingBlock = type is not null && type.Contains("heading", StringComparison.OrdinalIgnoreCase);
         foreach (var prop in el.EnumerateObject())
         {
             var key = prop.Name.ToLowerInvariant();
-            if (TitleKeys.Contains(key) || CitationKeys.Contains(key) || key == "id" || key == "page_id" || key == "type" || key == "kind") continue;
+            if (key is "code" or "html" or "script" || TitleKeys.Contains(key) || CitationKeys.Contains(key) || key == "id" || key == "page_id" || key == "type" || key == "kind") continue;
             if (BodyKeys.Contains(key) && prop.Value.ValueKind == JsonValueKind.String)
             {
                 var text = prop.Value.GetString()?.Trim();
@@ -147,7 +161,7 @@ public static class BookContentExtractor
 
     private static void CollectCitations(JsonElement el, int depth, List<string> citations)
     {
-        if (depth > 8 || citations.Count >= 20) return;
+        if (depth > 8) return;
         if (el.ValueKind == JsonValueKind.Array) { foreach (var item in el.EnumerateArray()) CollectCitations(item, depth + 1, citations); return; }
         if (el.ValueKind != JsonValueKind.Object) return;
         foreach (var prop in el.EnumerateObject())
@@ -163,7 +177,7 @@ public static class BookContentExtractor
 
     private static void CollectStrings(JsonElement el, List<string> values)
     {
-        if (values.Count >= 20) return;
+        if (values.Count >= 500) throw new AcademicValidationException("Quá nhiều trích dẫn.");
         if (el.ValueKind == JsonValueKind.String)
         {
             var v = el.GetString()?.Trim();
