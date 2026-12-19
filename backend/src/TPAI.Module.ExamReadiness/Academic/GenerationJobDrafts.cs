@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Infrastructure;
+using TPAI.Module.ExamReadiness.Domain;
 
 namespace TPAI.Module.ExamReadiness.Academic;
 
@@ -41,28 +42,47 @@ public static class GenerationJobDrafts
         await db.Database.SqlQuery<int>($"SELECT ISNULL(OBJECT_ID(N'dbo.academic_flows',N'U'),0) AS Value")
             .AnyAsync(x => x != 0, ct);
 
-    public static async Task<Dictionary<Guid, JobFlowContext>> LoadFlowContextsAsync(
-        ExamReadinessDbContext db,
-        Guid actor,
-        CancellationToken ct)
+    public sealed record AuthorizedJob(GenerationJobManifest Job, JobFlowContext? Flow, CurriculumVersion? Curriculum);
+
+    // A managed curriculum may have the same GUID as its first flow. Reserve both namespaces
+    // before resolving older manifests that have no explicit target kind.
+    public static async Task<List<AuthorizedJob>> AccessibleAsync(ExamReadinessDbContext db, Guid actor,
+        IEnumerable<GenerationJobManifest> jobs, CancellationToken ct)
     {
-        if (!await HasFlowsTableAsync(db, ct)) return [];
-        var rows = await db.Database.SqlQuery<JobFlowContext>(
-            $"SELECT f.Id, f.CurriculumId, t.name AS Exam, f.Subject, f.Grade, f.Revision, f.ApprovedAt, f.PublishedAt FROM dbo.academic_flows f JOIN dbo.exam_tracks t ON t.id = f.TrackId WHERE f.OwnerId = {actor}")
-            .ToListAsync(ct);
-        return rows.ToDictionary(r => r.Id);
+        var owned = jobs.Where(j => j.CreatedBy == actor && actor != Guid.Empty).ToArray();
+        if (owned.Length == 0) return [];
+        var ids = owned.Select(j => j.CurriculumVersionId).Distinct().ToArray();
+        Dictionary<Guid, JobFlowContext> flows = [];
+        HashSet<Guid> managed = [];
+        if (await HasFlowsTableAsync(db, ct))
+        {
+            flows = await db.Database.SqlQuery<JobFlowContext>(
+                $"SELECT f.Id, f.CurriculumId, t.name AS Exam, f.Subject, f.Grade, f.Revision, f.ApprovedAt, f.PublishedAt FROM dbo.academic_flows f JOIN dbo.exam_tracks t ON t.id = f.TrackId WHERE f.OwnerId = {actor}")
+                .Where(f => ids.Contains(f.Id)).ToDictionaryAsync(f => f.Id, ct);
+            managed = (await db.Database.SqlQuery<Guid>(
+                $"SELECT Id AS Value FROM dbo.academic_flows UNION SELECT CurriculumId AS Value FROM dbo.academic_flows WHERE CurriculumId IS NOT NULL")
+                .Where(id => ids.Contains(id)).ToListAsync(ct)).ToHashSet();
+        }
+        var curricula = await db.CurriculumVersions.AsNoTracking()
+            .Where(c => c.CreatedBy == actor && ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        List<AuthorizedJob> result = [];
+        foreach (var job in owned)
+        {
+            var id = job.CurriculumVersionId;
+            if (flows.TryGetValue(id, out var flow) && job.Blueprint != false)
+                result.Add(new(job, flow, null));
+            else if (job.Blueprint != true && !managed.Contains(id) && curricula.TryGetValue(id, out var curriculum)
+                && (job.Blueprint == false || !curriculum.Code.StartsWith("BP-", StringComparison.OrdinalIgnoreCase)))
+                result.Add(new(job, null, curriculum));
+        }
+        return result;
     }
 
-    public static async Task<JobFlowContext?> LoadFlowContextAsync(
-        ExamReadinessDbContext db,
-        Guid actor,
-        Guid flowId,
-        CancellationToken ct)
+    public static async Task<AuthorizedJob?> FindAsync(ExamReadinessDbContext db, SourceStagingService staging,
+        Guid actor, Guid id, CancellationToken ct)
     {
-        if (!await HasFlowsTableAsync(db, ct)) return null;
-        return await db.Database.SqlQuery<JobFlowContext>(
-            $"SELECT f.Id, f.CurriculumId, t.name AS Exam, f.Subject, f.Grade, f.Revision, f.ApprovedAt, f.PublishedAt FROM dbo.academic_flows f JOIN dbo.exam_tracks t ON t.id = f.TrackId WHERE f.OwnerId = {actor} AND f.Id = {flowId}")
-            .SingleOrDefaultAsync(ct);
+        var job = await staging.GetJobAsync(id, ct);
+        return job?.Id == id ? (await AccessibleAsync(db, actor, [job], ct)).SingleOrDefault() : null;
     }
 
     public static BlueprintLesson[] SelectBlueprintLessons(FlowRow flow, GenerationJobManifest job)

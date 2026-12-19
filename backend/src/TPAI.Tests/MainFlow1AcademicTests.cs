@@ -235,4 +235,23 @@ public sealed class MainFlow1AcademicTests
                 Skip = "Destructive SQL CRUD only runs against LocalDB catalogs ending _Test.";
         }
     }
+    [Fact]
+    public async Task ReplayIsScopedToActorAndTarget()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var owner = Guid.NewGuid();
+            var id = Guid.NewGuid();
+            var job = await staging.CreateJobAsync(id, owner, "retry", default);
+            Assert.NotEqual(job.Id, (await staging.CreateJobAsync(id, Guid.NewGuid(), "retry", default)).Id);
+            Assert.NotEqual(job.Id, (await staging.CreateJobAsync(Guid.NewGuid(), owner, "retry", default)).Id);
+            Assert.Equal(job.Id, (await staging.CreateJobAsync(id, owner, "retry", default)).Id);
+            var concurrent = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
+                staging.CreateJobAsync(id, owner, "race", default)));
+            Assert.Single(concurrent.Select(j => j.Id).Distinct());
+        }
+        finally { root.Delete(true); }
+    }
 }

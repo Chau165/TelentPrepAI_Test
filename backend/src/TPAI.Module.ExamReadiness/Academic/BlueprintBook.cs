@@ -363,7 +363,7 @@ public static class BlueprintBook
         if (target != null) prompt += " Các lỗi cần sửa: " + string.Join(", ", LessonQuality.Review(target).Issues.Select(i => i.BlockId + "/" + i.Code).Take(12));
         if (target != null) prompt += $" Chỉ viết lại đúng bài {target.Title} trong chương {target.Chapter}, thuộc trang nguồn {target.Page}. Giữ nguyên tiêu đề và chương. Nội dung hiện tại: {target.Body[..Math.Min(4000, target.Body.Length)]}. Yêu cầu: {change.Feedback}";
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{flow.Revision}/{target?.Id}/{m.Id}/{prompt}")));
-        var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct);
+        var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct, blueprint: true);
         if (job.CreatedBy != flow.OwnerId || (job.KnowledgeBaseName != null && job.KnowledgeBaseName != m.KnowledgeBaseName))
             throw new AcademicValidationException("Tác vụ không khớp người tạo hoặc nguồn tài liệu.");
         try

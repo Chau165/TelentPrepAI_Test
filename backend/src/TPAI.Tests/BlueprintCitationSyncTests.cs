@@ -575,6 +575,89 @@ public sealed class BlueprintCitationSyncTests
         Assert.Equal(lesson.Title, doc.RootElement.GetProperty("title").GetString());
     }
 
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task ManagerRoutesIsolateJobsDraftsAndReplay()
+    {
+        var cs = GetRequiredLocalDbCrudConnectionString();
+        await using var a = new SqlBlueprintHarness(cs);
+        await using var b = new SqlBlueprintHarness(cs);
+        await a.InitializeAsync();
+        await b.InitializeAsync();
+        var flow = await a.CreateSubjectFlowAsync($"Toán_{a.Suffix}", [("I", "Private", "ref")]);
+        var client = a.Client;
+        const string root = "/api/academic";
+        var response = await client.PostAsJsonAsync($"{root}/curricula", new { code = $"QA-{a.Suffix}", name = "Private" });
+        response.EnsureSuccessStatusCode();
+        var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        await using var db = new ExamReadinessDbContext(new DbContextOptionsBuilder<ExamReadinessDbContext>().UseSqlServer(cs).Options);
+        try
+        {
+            var classic = await a.Staging.CreateJobAsync(id, a.UserId, "retry", default);
+            var other = await a.Staging.CreateJobAsync(id, a.UserId, "other", default);
+            var blueprint = await a.Staging.CreateJobAsync(flow.Id, a.UserId, "retry", default, blueprint: true);
+            foreach (var job in new[] { classic, other, blueprint })
+            {
+                job.Status = "COMPLETED";
+                job.LastError = "private-error";
+                job.ExternalBookId = flow.Lessons[0].Book;
+                job.PageIds = [flow.Lessons[0].Page];
+                await a.Staging.SaveJobAsync(job, default);
+            }
+            foreach (var job in new[] { classic, other })
+            {
+                var unit = new CurriculumUnit { Id = Guid.NewGuid(), CurriculumVersionId = id, UnitType = "LESSON",
+                    Title = "same", SortOrder = job == classic ? 1 : 2, IsActive = true };
+                db.CurriculumUnits.Add(unit);
+                await db.SaveChangesAsync();
+                db.LessonContents.Add(new LessonContent { Id = Guid.NewGuid(), CurriculumUnitId = unit.Id, ContentType = "TEXT",
+                    Title = "same", VersionNo = 1, ApprovalStatus = "DRAFT", CreatedAt = DateTime.UtcNow,
+                    ContentJson = JsonSerializer.Serialize(new { body = "private", provenance = new {
+                        generationJobId = job.Id, deepTutorBookId = job.ExternalBookId, pageId = job.PageIds[0] } }) });
+                await db.SaveChangesAsync();
+            }
+            var lessonId = db.LessonContents.Local.First().Id;
+            var jobs = $"{root}/generation-jobs";
+            var curricula = $"{root}/curricula/{id}";
+            var retry = new { idempotencyKey = "retry" };
+            client.DefaultRequestHeaders.Authorization = a.AsManager(b.UserId);
+            Assert.Empty((await client.GetFromJsonAsync<JsonElement[]>(jobs))!);
+            foreach (var path in new[] { $"{jobs}/{classic.Id}", $"{jobs}/{classic.Id}/lesson-drafts",
+                $"{jobs}/{blueprint.Id}", $"{jobs}/{blueprint.Id}/lesson-drafts", $"{curricula}/lesson-drafts",
+                $"{curricula}/units", $"{root}/sources/{flow.Lessons[0].SourceId}/status" })
+            {
+                var denied = await client.GetAsync(path);
+                Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+                Assert.DoesNotContain("private", await denied.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+            }
+            Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync($"{root}/lessons/{lessonId}", new { title = "B" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"{curricula}/generate-draft", retry)).StatusCode);
+            var wrong = await a.Staging.CreateJobAsync(id, b.UserId, "retry", default);
+            Assert.NotEqual(classic.Id, wrong.Id);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{jobs}/{wrong.Id}")).StatusCode);
+            await a.CommitAsync(flow, false);
+            var collision = await a.Staging.CreateJobAsync(flow.Id, b.UserId, "retry", default);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{jobs}/{collision.Id}/lesson-drafts")).StatusCode);
+
+            client.DefaultRequestHeaders.Authorization = a.AsManager(a.UserId);
+            Assert.Equal(3, (await client.GetFromJsonAsync<JsonElement[]>(jobs))!.Length);
+            var replay = await client.PostAsJsonAsync($"{curricula}/generate-draft", retry);
+            Assert.Equal(classic.Id, (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+            foreach (var job in new[] { classic, other, blueprint })
+            {
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{jobs}/{job.Id}")).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{jobs}/{job.Id}/lesson-drafts")).StatusCode);
+            }
+        }
+        finally
+        {
+            var units = db.CurriculumUnits.Where(u => u.CurriculumVersionId == id);
+            await db.LessonContents.Where(l => units.Any(u => u.Id == l.CurriculumUnitId)).ExecuteDeleteAsync();
+            await units.ExecuteDeleteAsync();
+            await db.CurriculumVersions.Where(c => c.Id == id && c.CreatedBy == a.UserId).ExecuteDeleteAsync();
+        }
+    }
+
     private static string GetRequiredLocalDbCrudConnectionString()
     {
         Assert.Equal("1", Environment.GetEnvironmentVariable("TPAI_RUN_SQLSERVER_CRUD"));
@@ -613,6 +696,14 @@ public sealed class BlueprintCitationSyncTests
         private Guid _ruleSetId;
         private Guid _trackId;
 
+        public HttpClient Client => _http!;
+        public SourceStagingService Staging => _app!.Services.GetRequiredService<SourceStagingService>();
+        public AuthenticationHeaderValue AsManager(Guid id)
+        {
+            var tokens = _app!.Services.GetRequiredService<SignedTokenService>();
+            return new("Bearer", tokens.Issue(id, "test@example.local", ["ACADEMIC_MANAGER"], TimeSpan.FromMinutes(5)).Token);
+        }
+
         public string Suffix { get; } = Guid.NewGuid().ToString("N")[..8];
         public Guid UserId { get; private set; }
         public IReadOnlyCollection<Guid> AllLessonIds => _lessonIds;
@@ -638,6 +729,7 @@ public sealed class BlueprintCitationSyncTests
 
             _app = builder.Build();
             _app.MapAcademicEndpoints();
+            _app.MapAcademicCurriculumEndpoints();
             await _app.StartAsync();
 
             var baseAddress = _app.Services.GetRequiredService<IServer>()
