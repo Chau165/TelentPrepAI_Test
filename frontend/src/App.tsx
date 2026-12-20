@@ -13,7 +13,7 @@ import { ExamsPage } from './features/exams/ExamsPage';
 import { KnowledgePage } from './features/knowledge/KnowledgePage';
 import { SourcesPage } from './features/sources/SourcesPage';
 import { IntegrationsPage } from './features/settings/IntegrationsPage';
-import { RequireStudentAuth, StudentAuthProvider } from './features/student/StudentPortalPages';
+import { RequireStudentAuth, StudentAuthProvider } from './features/student/StudentAuth';
 import './index.css';
 
 const BlueprintPage = React.lazy(() => import('./features/blueprint/BlueprintPage').then(m => ({ default: m.BlueprintPage })));

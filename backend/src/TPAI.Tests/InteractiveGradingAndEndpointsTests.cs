@@ -250,6 +250,21 @@ public sealed class InteractiveGradingAndEndpointsTests
         Assert.True(progressBody.GetProperty("masteryRecords").GetArrayLength() == 1);
     }
 
+    [Fact]
+    public void RateLimiter_EnforcesPerStudentActivityCeiling()
+    {
+        var limiter = new InteractiveRateLimiter();
+        var s1 = Guid.NewGuid();
+        var s2 = Guid.NewGuid();
+        var act = Guid.NewGuid();
+
+        Assert.True(limiter.TryAcquire(s1, act, maxPerMinute: 2));
+        Assert.True(limiter.TryAcquire(s1, act, maxPerMinute: 2));
+        Assert.False(limiter.TryAcquire(s1, act, maxPerMinute: 2));
+        // Học sinh khác không bị chặn chung cửa sổ
+        Assert.True(limiter.TryAcquire(s2, act, maxPerMinute: 2));
+    }
+
     private sealed class InteractiveTestHost : IAsyncDisposable
     {
         private readonly WebApplication app;
