@@ -13,9 +13,14 @@ import { ExamsPage } from './features/exams/ExamsPage';
 import { KnowledgePage } from './features/knowledge/KnowledgePage';
 import { SourcesPage } from './features/sources/SourcesPage';
 import { IntegrationsPage } from './features/settings/IntegrationsPage';
+import { RequireStudentAuth, StudentAuthProvider } from './features/student/StudentPortalPages';
 import './index.css';
 
 const BlueprintPage = React.lazy(() => import('./features/blueprint/BlueprintPage').then(m => ({ default: m.BlueprintPage })));
+const AcademicInteractivePage = React.lazy(() => import('./features/interactive/AcademicInteractivePage').then(m => ({ default: m.AcademicInteractivePage })));
+const StudentActivitiesPage = React.lazy(() => import('./features/student/StudentPortalPages').then(m => ({ default: m.StudentActivitiesPage })));
+const StudentActivityRunnerPage = React.lazy(() => import('./features/student/StudentPortalPages').then(m => ({ default: m.StudentActivityRunnerPage })));
+const StudentProgressPage = React.lazy(() => import('./features/student/StudentPortalPages').then(m => ({ default: m.StudentProgressPage })));
 const CurriculaPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculaPage })));
 const CurriculumDetailPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculumDetailPage })));
 const AiStudioPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.AiStudioPage })));
@@ -170,6 +175,7 @@ const RoutedApp: React.FC = () => (
     <Route path="/academic" element={<RequireAuth />}>
       <Route element={<WorkspaceShellRoute />}>
         <Route index element={<BlueprintPage />} />
+        <Route path="interactive" element={<AcademicInteractivePage />} />
         <Route path="overview" element={<OverviewPage />} />
         <Route path="schools" element={<SchoolsPage />} />
         <Route path="exams" element={<ExamsPage />} />
@@ -183,6 +189,15 @@ const RoutedApp: React.FC = () => (
         <Route path="review" element={<ReviewPage />} />
         <Route path="settings/integrations" element={<IntegrationsPage />} />
         <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Route>
+    <Route path="/student" element={<RequireStudentAuth />}>
+      <Route element={<WorkspaceShellRoute />}>
+        <Route index element={<StudentActivitiesPage lessonsView />} />
+        <Route path="activities" element={<StudentActivitiesPage />} />
+        <Route path="activities/:id" element={<StudentActivityRunnerPage />} />
+        <Route path="progress" element={<StudentProgressPage />} />
+        <Route path="*" element={<Navigate to="/student" replace />} />
       </Route>
     </Route>
     <Route path="*" element={<Navigate to="/academic" replace />} />
@@ -211,9 +226,11 @@ const App: React.FC = () => {
   return <QueryClientProvider client={client}>
     <ToastProvider>
       <AuthProvider>
-        <BrowserRouter>
-          <RoutedApp />
-        </BrowserRouter>
+        <StudentAuthProvider>
+          <BrowserRouter>
+            <RoutedApp />
+          </BrowserRouter>
+        </StudentAuthProvider>
       </AuthProvider>
     </ToastProvider>
   </QueryClientProvider>;

@@ -213,6 +213,6 @@ describe('Academic Interactive Builder UI & Student Learning Runtime', () => {
     // Check progress page
     await user.click(screen.getByRole('link', { name: 'Tiến độ' }));
     expect(await screen.findByRole('heading', { name: /Tiến độ học tập/i })).toBeInTheDocument();
-    expect(await screen.findByText(/100/)).toBeInTheDocument();
+    expect(await screen.findByText('100%')).toBeInTheDocument();
   });
 });
