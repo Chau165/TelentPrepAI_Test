@@ -19,29 +19,19 @@ a { color: inherit; }
 :focus-visible { outline-color: #1d6feb; }
 
 .workspace-frame { min-height: 100vh; }
-.brand-mark { display: flex; height: 40px; width: 40px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 10px; background: #114499; color: #fff; font-size: 14px; font-weight: 800; letter-spacing: -.04em; }
+.workspace-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 30; display: flex; width: 256px; flex-direction: column; border-right: 1px solid #e3e7ed; background: #fff; transition: width 160ms ease; }
+.workspace-sidebar-collapsed { width: 76px; }
+.sidebar-brand { display: flex; min-height: 68px; align-items: center; gap: 11px; border-bottom: 1px solid #edf0f4; padding: 0 20px; }
+.workspace-sidebar-collapsed .sidebar-brand { justify-content: center; padding: 0 10px; }
+.brand-mark { display: flex; height: 40px; width: 40px; align-items: center; justify-content: center; border-radius: 10px; background: #114499; color: #fff; font-size: 14px; font-weight: 800; letter-spacing: -0.04em; }
 .brand-mark-small { height: 34px; width: 34px; border-radius: 8px; font-size: 12px; }
-.workspace-topbar { position: sticky; top: 0; z-index: 20; display: flex; min-height: 70px; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid #e5e9ef; background: rgb(255 255 255 / 97%); padding: 0 clamp(16px, 2.6vw, 44px); backdrop-filter: blur(8px); }
-.workspace-brand-link { display: inline-flex; min-width: 160px; flex: 0 0 auto; align-items: center; gap: 10px; text-decoration: none; }
-.workspace-brand-text { display: flex; flex-direction: column; gap: 1px; }
-.workspace-brand-text strong { font-size: 14px; line-height: 1.2; color: #182b47; }
-.workspace-brand-text span { color: #64748b; font-size: 10px; letter-spacing: .04em; }
-.workspace-primary-nav { display: flex; flex: 1; justify-content: center; }
-.workspace-primary-link { display: inline-flex; min-height: 40px; align-items: center; gap: 8px; border-radius: 9px; padding: 0 15px; color: #526176; font-size: 13px; font-weight: 650; text-decoration: none; }
-.workspace-primary-link:hover { background: #f1f5fb; color: #114499; }
-.workspace-primary-link.is-active { background: #eaf2ff; color: #114499; }
-.workspace-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; }
-.workspace-advanced { position: relative; }
-.workspace-advanced > summary { display: inline-flex; min-height: 36px; align-items: center; gap: 7px; border: 1px solid #e3e7ed; border-radius: 8px; background: #fff; padding: 0 10px; color: #526176; cursor: pointer; font-size: 12px; font-weight: 600; list-style: none; }
-.workspace-advanced > summary::-webkit-details-marker { display: none; }
-.workspace-advanced > summary:hover, .workspace-advanced[open] > summary { background: #f1f5fb; color: #114499; }
-.workspace-advanced > summary:focus-visible { outline: 2px solid #1d6feb; outline-offset: 2px; }
-.workspace-advanced-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; width: min(268px, calc(100vw - 24px)); padding: 8px; border: 1px solid #dce4ed; border-radius: 12px; background: #fff; box-shadow: 0 16px 32px rgb(15 23 42 / 14%); }
-.workspace-advanced-menu > p { margin: 2px 6px 8px; color: #718096; font-size: 11px; line-height: 1.5; }
-.workspace-advanced-link { display: block; border-radius: 7px; padding: 9px 10px; color: #334155; font-size: 13px; text-decoration: none; }
-.workspace-advanced-link:hover, .workspace-advanced-link.active { background: #edf4ff; color: #114499; }
-.workspace-user-name { display: block; max-width: 130px; overflow: hidden; color: #475569; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-content { width: 100%; max-width: 1480px; min-height: calc(100vh - 70px); margin: 0 auto; padding: 28px clamp(16px, 2.6vw, 44px); }
+.sidebar-content { flex: 1; overflow-y: auto; padding: 18px 12px; }
+.sidebar-footer { border-top: 1px solid #edf0f4; padding: 14px 12px; }
+.workspace-sidebar-collapsed .sidebar-footer > div { justify-content: center; }
+.workspace-main { min-height: 100vh; margin-left: 256px; transition: margin-left 160ms ease; }
+.workspace-main-expanded { margin-left: 76px; }
+.workspace-topbar { position: sticky; top: 0; z-index: 20; display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid #e5e9ef; background: rgb(255 255 255 / 96%); padding: 0 28px; backdrop-filter: blur(8px); }
+.workspace-content { margin: 0 auto; max-width: 1440px; min-height: calc(100vh - 68px); padding: 28px; }
 .workspace-footer { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #e6eaf0; margin-top: 36px; padding: 16px 0 2px; color: #758196; font-size: 11px; }
 .avatar-circle { display: flex; height: 34px; width: 34px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 50%; background: #e8f0fd; color: #114499; font-size: 11px; font-weight: 700; }
 .avatar-circle-small { height: 30px; width: 30px; font-size: 10px; }
@@ -73,21 +63,13 @@ a { color: inherit; }
 .button-link-primary:hover { background: #0b367a; }
 
 @media (max-width: 1023px) {
-  .workspace-primary-nav { justify-content: flex-start; }
-  .workspace-topbar { gap: 12px; padding: 0 18px; }
+  .workspace-sidebar { display: none; }
+  .workspace-main, .workspace-main-expanded { margin-left: 0; }
+  .workspace-topbar { padding: 0 20px; }
   .workspace-content { padding: 24px 20px; }
-  .workspace-user-name { display: none; }
 }
 @media (max-width: 640px) {
-  .workspace-topbar { min-height: 60px; padding: 0 12px; gap: 6px; }
-  .workspace-brand-link { min-width: 0; }
-  .workspace-brand-text span { display: none; }
-  .workspace-primary-nav { display: none; }
-  .workspace-advanced > summary { padding: 0 8px; }
-  .workspace-advanced > summary span { display: none; }
-  .workspace-header-actions { gap: 4px; }
-  .profile-trigger { gap: 3px; }
-
+  .workspace-topbar { min-height: 60px; padding: 0 14px; }
   .workspace-content { padding: 20px 14px; }
   .workspace-footer { flex-direction: column; }
   .login-layout { grid-template-columns: 1fr; gap: 22px; max-width: 440px; }

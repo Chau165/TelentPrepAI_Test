@@ -422,39 +422,25 @@ export function BlueprintPage() {
           <p>
             {flow
               ? flow.school + ' · ' + flow.subject + ' lớp ' + flow.grade + ' · ' + flow.academicYear
-              : 'Một hồ sơ duy nhất: chọn trường, đưa tài liệu vào DeepTutor, rà soát rồi xuất bản.'}
+              : 'Từ tài liệu nguồn đến bài học sẵn sàng xuất bản.'}
           </p>
         </div>
-        <div className="bp-header-actions">
-          <label className="bp-flow-picker">
-            Hồ sơ đang làm
-            <select
-              aria-label="Mở hồ sơ"
-              disabled={!!busy || !!edits || reviewDirty}
-              value={id}
-              onChange={(e) => {
-                const next = list.data?.find((s) => s.id === e.target.value);
-                open(e.target.value, next?.approvedAt ? 4 : next?.revision ? 2 : next ? 1 : 0);
-              }}
-            >
-              <option value="">+ Hồ sơ mới</option>
-              {list.data?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.school} · {s.exam} · {status(s)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {id && (
-            <Button
-              variant="secondary"
-              disabled={!!busy || !!edits || reviewDirty}
-              onClick={() => open('', 0)}
-            >
-              + Tạo hồ sơ khác
-            </Button>
-          )}
-        </div>
+        <select
+          aria-label="Mở hồ sơ"
+          disabled={!!busy || !!edits || reviewDirty}
+          value={id}
+          onChange={(e) => {
+            const next = list.data?.find((s) => s.id === e.target.value);
+            open(e.target.value, next?.approvedAt ? 4 : next?.revision ? 2 : next ? 1 : 0);
+          }}
+        >
+          <option value="">+ Hồ sơ mới</option>
+          {list.data?.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.school} · {s.exam} · {status(s)}
+            </option>
+          ))}
+        </select>
       </div>
       <nav aria-label="Tiến độ">
         {steps.map((title, i) => (
