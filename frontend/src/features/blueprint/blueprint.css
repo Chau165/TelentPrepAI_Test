@@ -1,4 +1,4 @@
-.bp { max-width: 1100px; margin: auto; color: #20314d; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere }
+.bp { max-width: 1250px; margin: auto; color: #20314d; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere }
 .bp h1 { font-size: clamp(23px,3vw,30px); font-weight: 750; letter-spacing: -.035em }
 .bp h2 { font-size: 20px; font-weight: 700; letter-spacing: -.02em; margin: 12px 0 }
 .bp h3 { font-size: 16px; font-weight: 650 }
@@ -36,7 +36,10 @@
 .bp .bp-taxonomy-skill { margin:12px 0; padding:12px; border:1px solid #d5deea; border-radius:8px; background:#fff }
 .bp-bar { display:flex; align-items:center; justify-content:space-between; margin:12px 0; gap:12px; flex-wrap:wrap }
 .bp-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
-.bp-bar>select { max-width:min(340px,100%) }
+.bp-header-actions { display:flex; align-items:end; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
+.bp-flow-picker { display:block; min-width:min(320px,100%); max-width:410px; margin:0 !important; font-size:12px !important; color:#51637a; }
+.bp-flow-picker select { margin-top:4px; }
+.bp-header-actions > button { min-height:42px; }
 .bp-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px }
 .bp-wide { grid-column: span 2 }
 .bp :is(section,details,article,.bp-upload) { background:#f7f9fc; padding:16px; border:1px solid #e2e9f2; border-radius:12px; margin:16px 0 }
@@ -72,6 +75,8 @@
 .bp fieldset>button { margin:10px 10px 0 0 }
 @media(max-width:780px){
  .bp-fields { display:block }
- .bp nav button { flex-direction:column; font-size:12px; text-align:center; padding:6px 1px }
- .bp nav { gap:2px }
+ .bp nav { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; }
+ .bp nav button { min-width:145px; flex:1 0 145px; font-size:12px; text-align:left; padding:8px; }
+ .bp-header-actions { width:100%; justify-content:stretch; }
+ .bp-flow-picker { max-width:none; flex:1; }
 }

@@ -47,7 +47,7 @@ export const IntegrationsPage: React.FC = () => {
         </SectionCard>
         <SectionCard title="Vai trò tích hợp" description="Luồng xử lý giữ nguyên ranh giới giữa trình duyệt và dịch vụ bên ngoài.">
           <div className="space-y-3">{integrations.map(({ name, purpose, icon: Icon }) => <div key={name} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><Icon aria-hidden className="h-4 w-4" /></span><div><h3 className="text-sm font-semibold text-slate-900">{name}</h3><p className="mt-1 text-xs leading-relaxed text-slate-600">{purpose}</p></div></div>)}</div>
-          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950"><p className="font-semibold">Chưa có khả năng tạo câu hỏi AI tổng quát</p><p className="mt-1">API hiện trả về BLOCKED có chủ ý vì chưa xác minh route REST phù hợp. Giao diện không hiển thị thao tác giả.</p></div>
+          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950"><p className="font-semibold">Sinh câu hỏi tương tác là chức năng của phase tiếp theo</p><p className="mt-1">Main Flow 1 hiện chỉ biên soạn và duyệt học liệu. AI Interactive Builder và ngân hàng câu hỏi AI sẽ được bổ sung bằng quy trình có kiểm duyệt riêng.</p></div>
           <a href="/health" target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline">Mở kiểm tra sức khỏe API <ExternalLink aria-hidden className="h-3 w-3" /></a>
         </SectionCard>
       </div>

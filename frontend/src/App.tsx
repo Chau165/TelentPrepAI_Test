@@ -7,7 +7,6 @@ import { ToastProvider } from './components/ui/Toast';
 import { Button, FormField, InlineAlert, TextInput } from './components/ui/primitives';
 import { toUserMessage } from './lib/format';
 import { WorkspaceShell } from './app/WorkspaceShell';
-import { OverviewPage } from './features/overview/OverviewPage';
 import { SchoolsPage } from './features/schools/SchoolsPage';
 import { ExamsPage } from './features/exams/ExamsPage';
 import { KnowledgePage } from './features/knowledge/KnowledgePage';
@@ -18,7 +17,6 @@ import './index.css';
 const BlueprintPage = React.lazy(() => import('./features/blueprint/BlueprintPage').then(m => ({ default: m.BlueprintPage })));
 const CurriculaPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculaPage })));
 const CurriculumDetailPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculumDetailPage })));
-const AiStudioPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.AiStudioPage })));
 const GenerationJobPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.GenerationJobPage })));
 const ReviewPage = React.lazy(() => import('./features/review/ReviewPage').then(m => ({ default: m.ReviewPage })));
 const QuestionsPage = React.lazy(() => import('./features/questions/QuestionsPage').then(m => ({ default: m.QuestionsPage })));
@@ -112,7 +110,7 @@ const LoginPage: React.FC = () => {
           <div className="brand-mark" aria-hidden="true">TP</div>
           <p className="eyebrow">TALENTPREP · QUẢN TRỊ HỌC THUẬT</p>
           <h1>Không gian xây dựng chương trình học</h1>
-          <p className="login-lede">Quản lý trường, cấu hình tuyển sinh, nguồn kiến thức, chương trình và ngân hàng câu hỏi trong một quy trình thống nhất.</p>
+          <p className="login-lede">Tạo hồ sơ kỳ thi, đưa tài liệu vào DeepTutor, rà soát bài học và duyệt xuất bản ngay trong một quy trình.</p>
           <div className="login-trust"><span className="trust-dot" /> Đăng nhập bảo mật · Phân quyền theo vai trò</div>
         </section>
         <section className="login-card" aria-labelledby="login-title">
@@ -170,14 +168,14 @@ const RoutedApp: React.FC = () => (
     <Route path="/academic" element={<RequireAuth />}>
       <Route element={<WorkspaceShellRoute />}>
         <Route index element={<BlueprintPage />} />
-        <Route path="overview" element={<OverviewPage />} />
+        <Route path="overview" element={<Navigate to="/academic" replace />} />
         <Route path="schools" element={<SchoolsPage />} />
         <Route path="exams" element={<ExamsPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />
         <Route path="curricula" element={<CurriculaPage />} />
         <Route path="curricula/:id" element={<CurriculumDetailPage />} />
         <Route path="sources" element={<SourcesPage />} />
-        <Route path="ai-studio" element={<AiStudioPage />} />
+        <Route path="ai-studio" element={<Navigate to="/academic" replace />} />
         <Route path="ai-studio/jobs/:id" element={<GenerationJobPage />} />
         <Route path="questions" element={<QuestionsPage />} />
         <Route path="review" element={<ReviewPage />} />
