@@ -206,8 +206,8 @@ describe('ActivityRendererRegistry — 8-subject interactive renderers & securit
     const user = userEvent.setup();
     render(<ActivityRendererRegistry spec={spec} mode="student" onSubmit={onSubmit} />);
 
-    const feInput = await screen.findByLabelText(/Hệ số Fe/i);
-    const o2Input = screen.getByLabelText(/Hệ số O2/i);
+    const feInput = await screen.findByLabelText('Hệ số Fe');
+    const o2Input = screen.getByLabelText('Hệ số O2');
     fireEvent.change(feInput, { target: { value: '3' } });
     fireEvent.change(o2Input, { target: { value: '2' } });
     expect(screen.getByTestId('chemistry-balance-status')).toHaveTextContent(/đã bảo toàn/i);
