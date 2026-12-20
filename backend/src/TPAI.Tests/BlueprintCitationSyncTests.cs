@@ -631,7 +631,7 @@ public sealed class BlueprintCitationSyncTests
                 Assert.DoesNotContain("private", await denied.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
             }
             Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync($"{root}/lessons/{lessonId}", new { title = "B" })).StatusCode);
-            Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"{curricula}/generate-draft", retry)).StatusCode);
+            Assert.Equal(HttpStatusCode.Gone, (await client.PostAsJsonAsync($"{curricula}/generate-draft", retry)).StatusCode);
             var wrong = await a.Staging.CreateJobAsync(id, b.UserId, "retry", default);
             Assert.NotEqual(classic.Id, wrong.Id);
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{jobs}/{wrong.Id}")).StatusCode);
@@ -647,8 +647,8 @@ public sealed class BlueprintCitationSyncTests
             Assert.Equal(flow.Lessons[0].Id,visible.UnitId);
             Assert.DoesNotContain("Foreign lesson",await client.GetStringAsync($"{root}/curricula/{flow.Id}/units"));
             Assert.Equal(3, (await client.GetFromJsonAsync<JsonElement[]>(jobs))!.Length);
-            var replay = await client.PostAsJsonAsync($"{curricula}/generate-draft", retry);
-            Assert.Equal(classic.Id, (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+            var retired = await client.PostAsJsonAsync($"{curricula}/generate-draft", retry);
+            Assert.Equal(HttpStatusCode.Gone, retired.StatusCode);
             foreach (var job in new[] { classic, other, blueprint })
             {
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{jobs}/{job.Id}")).StatusCode);

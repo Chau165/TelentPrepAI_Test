@@ -23,7 +23,6 @@ const StudentActivityRunnerPage = React.lazy(() => import('./features/student/St
 const StudentProgressPage = React.lazy(() => import('./features/student/StudentPortalPages').then(m => ({ default: m.StudentProgressPage })));
 const CurriculaPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculaPage })));
 const CurriculumDetailPage = React.lazy(() => import('./features/curricula/CurriculaPage').then(m => ({ default: m.CurriculumDetailPage })));
-const AiStudioPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.AiStudioPage })));
 const GenerationJobPage = React.lazy(() => import('./features/ai-studio/AiStudioPage').then(m => ({ default: m.GenerationJobPage })));
 const ReviewPage = React.lazy(() => import('./features/review/ReviewPage').then(m => ({ default: m.ReviewPage })));
 const QuestionsPage = React.lazy(() => import('./features/questions/QuestionsPage').then(m => ({ default: m.QuestionsPage })));
@@ -183,7 +182,7 @@ const RoutedApp: React.FC = () => (
         <Route path="curricula" element={<CurriculaPage />} />
         <Route path="curricula/:id" element={<CurriculumDetailPage />} />
         <Route path="sources" element={<SourcesPage />} />
-        <Route path="ai-studio" element={<AiStudioPage />} />
+        <Route path="ai-studio" element={<Navigate to="/academic" replace />} />
         <Route path="ai-studio/jobs/:id" element={<GenerationJobPage />} />
         <Route path="questions" element={<QuestionsPage />} />
         <Route path="review" element={<ReviewPage />} />

@@ -1,5 +1,7 @@
 # Main Flow 1 Academic Workspace — chức năng và API
 
+> **Ghi chú lịch sử (2026-12-20):** Tài liệu này lưu lại kết quả đối chiếu UI/API giai đoạn đầu trước khi hoàn thiện quy trình 5 bước Blueprint và phân hệ Interactive Builder. Hiện tại `/academic` là điểm vào quy trình 5 bước, `/academic/ai-studio` chuyển hướng an toàn về `/academic` (giữ `/academic/ai-studio/jobs/:id` đọc lịch sử), 2 endpoint `POST /curricula/{id}/generate-draft` và `POST /questions/generate-drafts` đã ngừng hoạt động (`410 Gone`), và bổ sung `/academic/interactive` + cổng Học sinh `/student/*`. Xem [ui-ux-left-sidebar-design.md](../interactive-builder/ui-ux-left-sidebar-design.md) và [legacy-api-consumer-audit.md](../interactive-builder/legacy-api-consumer-audit.md).
+
 ## Phạm vi
 
 Đối chiếu UI mới với endpoint đã đăng ký trong `AcademicEndpoints` và `AcademicCurriculumEndpoints`; các endpoint GET bổ sung đọc manifests/jobs/câu hỏi được bảo vệ bởi `RequireManagerAsync`. Mọi thao tác ghi tiếp tục dùng API TalentPrep, không gọi DeepTutor/9Router trực tiếp từ trình duyệt.

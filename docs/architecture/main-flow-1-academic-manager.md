@@ -1,6 +1,8 @@
 # Main Flow 1 — Kiến trúc Quản lý học thuật (Academic Manager)
 
-> Trạng thái: luồng Main Flow 1 đã được kiểm chứng trên một SQL Server nội bộ; chi tiết host/database, dữ liệu, tài khoản và runtime bị lược bỏ khỏi tài liệu public. Checkout public chưa kèm baseline SQL Server; xem `database/README.md` trước khi tích hợp DB.
+> **Ghi chú lịch sử (cập nhật 2026-12-20):** Tài liệu này lưu lại thiết kế nền ban đầu của Main Flow 1 và lịch sử chứng cứ Gate 0–3. Thực tế hiện hành đã chuyển sang quy trình biên soạn 5 bước (`/api/academic/flow/*`), ngừng 2 endpoint AI cũ (`POST /api/academic/curricula/{id}/generate-draft` và `POST /api/academic/questions/generate-drafts` trả `410 Gone`), đồng thời bổ sung phân hệ **Multi-Subject AI Interactive Builder** & **Student Interactive Runtime** (migration `006_interactive_activities.sql`). Xem tài liệu hiện hành tại [docs/interactive-builder/architecture.md](../interactive-builder/architecture.md) và [docs/interactive-builder/legacy-api-consumer-audit.md](../interactive-builder/legacy-api-consumer-audit.md).
+>
+> Trạng thái gốc: luồng Main Flow 1 đã được kiểm chứng trên một SQL Server nội bộ; chi tiết host/database, dữ liệu, tài khoản và runtime bị lược bỏ khỏi tài liệu public. Checkout public chưa kèm baseline SQL Server; xem `database/README.md` trước khi tích hợp DB.
 
 ## 1. Phân bổ module (giữ modular monolith 4 module)
 
