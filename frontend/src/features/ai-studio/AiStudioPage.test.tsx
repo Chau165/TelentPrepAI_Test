@@ -95,7 +95,8 @@ describe('GenerationJobPage lesson draft preview', () => {
 
     expect(await screen.findByText('Hàm số bậc hai và đồ thị parabol')).toBeInTheDocument();
     expect(screen.getByText(/Nội dung chi tiết về hàm số bậc hai/)).toBeInTheDocument();
-    expect(screen.getByRole('img', {name:'Biểu đồ dữ liệu'})).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Đồ thị hàm số bậc hai y = x²' })).toBeVisible();
+    expect(document.querySelector('path[data-chart-role="quadratic-curve"]')).toBeTruthy();
     expect(screen.getByText('Bản lịch sử · Chỉ đọc')).toBeInTheDocument();
     expect(screen.getByText(/Kiểm định học thuật/)).toBeInTheDocument();
     expect(screen.queryByText('Không dùng văn bản thay thế')).toBeNull();

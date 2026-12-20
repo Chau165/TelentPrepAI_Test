@@ -6,5 +6,10 @@
 .lesson-reading summary { cursor: pointer; color: #075985; }
 .lesson-reading :is(aside,blockquote,pre) { background: #f1f5f9; padding: .7rem; border-left: 3px solid #0284c7; }
 .lesson-reading pre { white-space: pre-wrap; max-height: 18rem; overflow: auto; }
-.lesson-reading figure svg { max-width: 100%; max-height: 28rem; }
+.lesson-reading figure svg { max-width: 100%; max-height: 28rem; height: auto; }
 .lesson-reading .katex-display { overflow-x: auto; overflow-y: hidden; }
+.lesson-chart-legend { display: flex; flex-wrap: wrap; gap: .75rem; font-size: .85rem; margin-bottom: .4rem; color: #1e293b; }
+.lesson-chart-legend-item { display: inline-flex; align-items: center; gap: .35rem; }
+.lesson-chart-swatch { display: inline-block; width: .75rem; height: .75rem; border-radius: 9999px; }
+.lesson-chart-note { font-size: .85rem; color: #334155; }
+.lesson-chart-alert { background: #fef2f2; border: 1px solid #fca5a5; border-left: 4px solid #dc2626; border-radius: .375rem; padding: .75rem 1rem; color: #7f1d1d; }

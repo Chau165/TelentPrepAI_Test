@@ -256,7 +256,7 @@ export function BlueprintPage() {
       (citation.status !== 'VERIFIED' || !!citation.evidence?.trim()));
   };
   const needsCitationReview = rows.some(lesson =>
-    (lesson.citationReviewRequired || lesson.blocks?.some(b => b.editedText != null)) && !reviewed(lesson));
+    (lesson.citationReviewRequired || lesson.blocks?.some(b => b.editedText != null || b.editedFigureContent != null)) && !reviewed(lesson));
   const canPublish = sourceReviewed && rows.length > 0 && rows.every(reviewed);
   const max = flow?.revision ? 4 : id ? 1 : 0;
 
@@ -784,12 +784,22 @@ export function BlueprintPage() {
                   <>
                     <details>
                       <summary>Chỉnh sửa cấu trúc và bài học</summary>
-                      {row.blocks?.map((block,i) => ['text','callout','section','markdown','user_note'].includes(block.type) &&
+                      {row.blocks?.map((block,i) => ['text','callout','section','markdown','user_note'].includes(block.type) ? (
                       <label key={block.id}>Nội dung khối {block.id}
                         <textarea rows={7} value={block.editedText ?? block.text ?? ''}
                           onChange={e => change({ blocks: row.blocks?.map((b,j) => i === j ?
                             { ...b, editedText: e.target.value === b.text ? null : e.target.value } : b) })} />
-                      </label>)}
+                      </label>
+                      ) : block.type === 'figure' && block.payload?.render_type === 'chartjs' ? (
+                      <label key={block.id}>Nội dung JSON biểu đồ khối {block.id}
+                        <textarea rows={7} value={block.editedFigureContent ?? String((block.payload?.code as Record<string, unknown> | undefined)?.content ?? '')}
+                          onChange={e => {
+                            const original = String((block.payload?.code as Record<string, unknown> | undefined)?.content ?? '');
+                            change({ blocks: row.blocks?.map((b,j) => i === j ?
+                              { ...b, editedFigureContent: e.target.value === original ? null : e.target.value } : b) });
+                          }} />
+                      </label>
+                      ) : null)}
                       {(Object.keys(fields) as Field[]).filter(k => !row.blocks?.length || k !== 'body').filter(k => !row.skillProposals?.length || !['skill', 'objective'].includes(k)).map((k) => (
                         <label key={k}>
                           {fields[k]}
