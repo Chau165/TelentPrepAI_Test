@@ -1,0 +1,13 @@
+{
+  "fixtureProvenance": "SYNTHETIC_SECURITY_AND_PEDAGOGY_NEGATIVE_CASES",
+  "cases": [
+    { "id": "xss-script", "expectedCode": "UNSAFE_CONTENT", "description": "Script injection inside instructions.goal" },
+    { "id": "proto-pollution", "expectedCode": "FORBIDDEN_KEY", "description": "__proto__ and onClick keys inside configuration" },
+    { "id": "unlicensed-asset", "expectedCode": "UNLICENSED_OR_UNSAFE_ASSET", "description": "COPYRIGHTED_UNLICENSED external image URL" },
+    { "id": "math-cropped-vertex", "expectedCode": "MATH_CROPPED_VERTEX", "description": "Parabola vertex outside yDomain viewport" },
+    { "id": "chem-unbalanced", "expectedCode": "CHEMISTRY_ATOMS_UNBALANCED", "description": "2Fe + 2O2 -> Fe3O4 violates Fe conservation" },
+    { "id": "phys-newton-mismatch", "expectedCode": "PHYSICS_EQUATION_MISMATCH", "description": "Answer key acceleration disagrees with a = F/m" },
+    { "id": "lit-single-llm-essay", "expectedCode": "LITERATURE_UNSAFE_AUTO_GRADING", "description": "Forbids opaque single-LLM essay grading mode" },
+    { "id": "hist-missing-citation", "expectedCode": "HISTORY_MISSING_CITATION", "description": "Historical event without source citation" }
+  ]
+}

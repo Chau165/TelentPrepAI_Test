@@ -372,6 +372,7 @@ public sealed class InteractiveBuilderPhase1Tests
         var tables = db.Model.GetEntityTypes()
             .Select(e => e.GetTableName())
             .Where(n => n is not null)
+            .Select(n => n!)
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToArray();
 

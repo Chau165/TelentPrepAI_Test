@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Domain;
 using TPAI.Module.ExamReadiness.Infrastructure;
+using TPAI.Module.ExamReadiness.Interactive;
 using static TPAI.Module.ExamReadiness.Academic.AcademicEndpointHelpers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -142,7 +143,8 @@ public static class BlueprintFlow
     {
         var flow = await Load(db, Actor(h), id, ct);
         if (flow == null) return NotFound("Hồ sơ");
-        if (!await BlueprintApply.Commit(db, staging, flow, body.Revision, publish, body.MaxScore, ct)) return Results.Ok(new { id });
+        var interactiveHook = h.RequestServices.GetService<IInteractiveApprovalHook>();
+        if (!await BlueprintApply.Commit(db, staging, flow, body.Revision, publish, body.MaxScore, ct, interactiveHook)) return Results.Ok(new { id });
         await AuditQuietlyAsync(auth, Actor(h), publish ? "BLUEPRINT_PUBLISHED" : "BLUEPRINT_APPROVED", "academic_flows", id, new { flow.Revision }, ct);
         return Results.Ok(new { id });
     }
@@ -241,6 +243,20 @@ public static class BlueprintFlow
         if (count != 1) return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản. Hãy tải lại.");
         await AuditQuietlyAsync(auth, actor, "BLUEPRINT_CITATIONS_REVIEWED", "academic_flows", id,
             new { body.Revision, CitationCount = decisions.Length }, ct);
+        if (flow.ApprovedAt != null)
+        {
+            var hook = h.RequestServices.GetService<IInteractiveApprovalHook>();
+            if (hook is not null)
+            {
+                var unitIds = rows.Select(r => r.Id).ToArray();
+                var lessonContentIds = await db.LessonContents.AsNoTracking()
+                    .Where(l => unitIds.Contains(l.CurriculumUnitId))
+                    .Select(l => l.Id)
+                    .ToListAsync(ct);
+                if (lessonContentIds.Count > 0)
+                    await hook.OnLessonSourceOrCitationsChangedAsync(lessonContentIds, "Trạng thái rà soát trích dẫn nguồn đã thay đổi sau khi duyệt.", CancellationToken.None);
+            }
+        }
         return Results.Ok(new { id, revision = body.Revision, citationsReviewed = decisions.Length });
     }
 
