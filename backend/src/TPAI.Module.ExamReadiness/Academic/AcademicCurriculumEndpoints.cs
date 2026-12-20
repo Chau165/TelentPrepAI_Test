@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Domain;
 using TPAI.Module.ExamReadiness.Infrastructure;
+using TPAI.Module.ExamReadiness.Interactive;
 using TPAI.Module.Learning.Infrastructure;
 using TPAI.Module.PlatformWorkspaces.Features;
 using TPAI.SharedKernel.Security;
@@ -660,6 +661,9 @@ public static class AcademicCurriculumEndpoints
             if (lesson.ContentJson is null && lesson.MediaUri is null) return Validation("Bài học cần contentJson hoặc mediaUri (CK_lesson_payload).");
             await db.SaveChangesAsync(ct);
             await AuditQuietlyAsync(auth, principal!.UserId, "LESSON_DRAFT_EDITED", "lesson_contents", lesson.Id, new { lesson.Title }, ct);
+            var hook = http.RequestServices.GetService<IInteractiveApprovalHook>();
+            if (hook is not null)
+                await hook.OnLessonSourceOrCitationsChangedAsync([lesson.Id], "Nội dung bài học đã được chỉnh sửa thủ công.", CancellationToken.None);
             return Results.Ok(new { lesson.Id, lesson.Title, lesson.ApprovalStatus, lesson.VersionNo });
         });
 

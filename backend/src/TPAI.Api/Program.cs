@@ -4,6 +4,7 @@ using TPAI.Module.CommerceScheduling;
 using TPAI.Module.ExamReadiness;
 using TPAI.Module.ExamReadiness.Academic;
 using TPAI.Module.ExamReadiness.Infrastructure;
+using TPAI.Module.ExamReadiness.Interactive;
 using TPAI.Module.Learning;
 using TPAI.Module.PlatformWorkspaces;
 using TPAI.Module.PlatformWorkspaces.Features;
@@ -117,6 +118,8 @@ if (!string.IsNullOrWhiteSpace(connectionString))
 {
     app.MapAcademicEndpoints();
     app.MapAcademicCurriculumEndpoints();
+    app.MapAcademicInteractiveEndpoints();
+    app.MapStudentInteractiveEndpoints();
     app.MapGet("/ready", async (IServiceProvider sp, CancellationToken ct) =>
     {
         try

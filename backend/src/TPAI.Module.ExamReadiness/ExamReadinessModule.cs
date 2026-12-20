@@ -36,6 +36,10 @@ public static class ExamReadinessModule
 
         // Separate Interactive Builder service/worker boundary (does not couple to DeepTutor book executor)
         services.AddScoped<IInteractiveActivityRepository, SqlInteractiveActivityRepository>();
+        services.AddScoped<ISourcePublicationGate, SqlSourcePublicationGate>();
+        services.AddScoped<ILearningEvidenceRecorder, SqlLearningEvidenceRecorder>();
+        services.AddScoped<IInteractivePrincipalResolver, SqlInteractivePrincipalResolver>();
+        services.AddSingleton<InteractiveRateLimiter>();
         services.AddTransient<IInteractiveSpecProvider, NineRouterInteractiveSpecProvider>();
         services.AddScoped<InteractiveOutboxService>();
         services.AddScoped<IInteractiveApprovalHook, InteractiveApprovalHook>();
