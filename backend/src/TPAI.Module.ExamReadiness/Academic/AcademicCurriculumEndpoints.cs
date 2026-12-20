@@ -737,14 +737,6 @@ public static class AcademicCurriculumEndpoints
         group.MapPost("/questions/{id:guid}/reject", async (Guid id, HttpContext http, ExamReadinessDbContext db, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
             await TransitionQuestionAsync(id, http, db, auth, tokens, ct, from: ["IN_REVIEW"], to: "REJECTED", action: "QUESTION_REJECTED"));
 
-        group.MapPost("/questions/generate-drafts", async (HttpContext http, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
-        {
-            var (_, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
-            // Honest BLOCKED: upstream question.py exposes WebSocket /ws/mimic (exam-paper mimic), not a verified generic REST generator,
-            // and KB indexing is blocked without an embedding provider. No fabricated questions are created.
-            return Error(503, "Sinh câu hỏi bằng DeepTutor hiện bị BLOCKED: chưa có route REST tổng quát đã chứng minh (question.py dùng WebSocket /ws/mimic cho đề thi mẫu) và KB/embedding chưa sẵn sàng. Hãy dùng tạo câu hỏi thủ công.", "BLOCKED");
-        });
-
         // ---- Provider readiness (server-side only; keys never leave the backend) ----
         // Ordinary call: cheap health probes only. ?deep=true additionally verifies embedding preflight for the
         // configured probe KB and the 9Router gateway — call it from an explicit button, not on every page load.
