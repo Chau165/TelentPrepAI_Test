@@ -302,7 +302,272 @@ public static class AcademicCurriculumEndpoints
             }
         });
 
-        // ---- Persisted job readers are shared by the new /flow authoring path and historic drafts ----
+        // ---- AI draft generation (human-supervised; DRAFT only) ----
+        group.MapPost("/curricula/{id:guid}/generate-draft", async (Guid id, HttpContext http, ExamReadinessDbContext db, LearningDbContext learning, SourceStagingService staging, IAcademicSourceIngestionPort ingestion, IAcademicContentGenerationPort generation, AcademicAuthService auth, SignedTokenService tokens, GenerateDraftRequest body, CancellationToken ct) =>
+        {
+            var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
+            var curriculum = await db.CurriculumVersions.FirstOrDefaultAsync(c => c.Id == id && c.CreatedBy == principal!.UserId, ct);
+            if (curriculum is null) return NotFound("Chương trình");
+            if (await BlueprintFlow.Managed(db, curriculum.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (curriculum.Status != "DRAFT") return Conflict("Chỉ sinh bản nháp AI vào chương trình DRAFT.");
+            var job = await staging.CreateJobAsync(id, principal!.UserId, body.IdempotencyKey, ct);
+            if (job.Status == "COMPLETED") return Results.Ok(PublicJob(job));
+            if (job.ExternalBookId != null)
+            {
+                var persisted = await ClassicDraftsAsync(db, job, ct);
+                if (persisted.Length > 0)
+                {
+                    job.Status = "COMPLETED"; job.Stage = "PERSISTED"; job.CreatedDraftUnits = persisted.Length; job.LastError = null;
+                    await staging.SaveJobAsync(job, ct);
+                    return Results.Ok(PublicJob(job));
+                }
+            }
+
+            // Authorize KBs: only KBs of sources that are truly INDEXED (verified via DeepTutor progress) may be used.
+            var allManifests = await staging.ListManifestsAsync(ct);
+            var indexedManifests = allManifests.Where(m => m.UploadedBy == principal!.UserId && m.FlowId == null && m.Status == "INDEXED" && !string.IsNullOrWhiteSpace(m.KnowledgeBaseName)).ToList();
+            var allowedByKb = indexedManifests.GroupBy(m => m.KnowledgeBaseName!, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var requestedMaterialIds = body.SourceMaterialIds ?? [];
+            var derived = new List<string>();
+            foreach (var materialId in requestedMaterialIds)
+            {
+                var m = indexedManifests.FirstOrDefault(x => x.LearningMaterialId == materialId);
+                if (m is null) return Validation("Nguồn không khả dụng.");
+                if (!derived.Contains(m.KnowledgeBaseName!)) derived.Add(m.KnowledgeBaseName!);
+            }
+            var supplied = (body.KnowledgeBaseNames ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+            List<string> kbNames;
+            if (supplied.Count > 0)
+            {
+                var unauthorized = supplied.Where(kb => !allowedByKb.ContainsKey(kb)).ToList();
+                if (unauthorized.Count > 0)
+                {
+                    job.Status = "FAILED";
+                    job.LastError = "Knowledge Base chưa được lập chỉ mục thành công trong TalentPrep hoặc không thuộc nguồn đã chọn: " + string.Join(",", unauthorized.Take(3));
+                    await staging.SaveJobAsync(job, ct);
+                    return Validation(job.LastError);
+                }
+                kbNames = supplied.Select(kb => allowedByKb[kb].KnowledgeBaseName!).Distinct().ToList();
+            }
+            else kbNames = derived;
+            if (requestedMaterialIds.Count > 0 && derived.Count == 0)
+            {
+                job.Status = "BLOCKED";
+                job.LastError = "Các nguồn đã chọn chưa có nguồn nào ở trạng thái INDEXED (đã xác minh qua tiến độ DeepTutor). Hãy lập chỉ mục trước.";
+                await staging.SaveJobAsync(job, ct);
+                return Error(503, job.LastError, "BLOCKED");
+            }
+            if (kbNames.Count == 0)
+            {
+                job.Status = "BLOCKED";
+                job.LastError = "Chưa chọn Knowledge Base đã lập chỉ mục nào. Hãy truyền sourceMaterialIds đã INDEXED.";
+                await staging.SaveJobAsync(job, ct);
+                return Error(503, job.LastError, "BLOCKED");
+            }
+
+            var kbHealth = await ingestion.GetKnowledgeHealthAsync(ct);
+            var bookHealth = await generation.GetBooksHealthAsync(ct);
+            if (!kbHealth.Healthy || !bookHealth.Healthy)
+            {
+                job.Status = "BLOCKED";
+                job.LastError = "DeepTutor Knowledge/Books chưa khỏe (health 2xx+JSON). Bản nháp AI bị chặn; soạn thảo thủ công vẫn hoạt động.";
+                await staging.SaveJobAsync(job, ct);
+                return Error(503, job.LastError, "BLOCKED");
+            }
+
+            job.Status = "RUNNING"; job.KnowledgeBaseName = kbNames[0];
+            if (string.IsNullOrWhiteSpace(job.Stage) || job.Stage == "QUEUED") job.Stage = "BOOK_CREATION_REQUESTED";
+            await staging.SaveJobAsync(job, ct);
+            try
+            {
+                JsonElement? created = null;
+                if (string.IsNullOrWhiteSpace(job.ExternalBookId) || job.Stage == "BOOK_CREATION_REQUESTED")
+                {
+                    created = await generation.CreateBookAsync(kbNames, body.UserIntent ?? $"Đề xuất cấu trúc và bài học chi tiết từ tài liệu nguồn cho chương trình {curriculum.Code} v{curriculum.VersionNo}, gồm mục tiêu đo được, giải thích, ví dụ và bài tập gốc kèm đáp án đã kiểm tra. Trích nguyên văn theo khối, không suy đoán số trang PDF. Tách hình khỏi lời giảng. Đánh dấu AI_ENRICHMENT cho phần bổ sung.", body.Language ?? "vi", ct);
+                    var createdBookId = ExtractString(created.Value, "id") ?? ExtractString(created.Value, "book_id") ?? ExtractString(created.Value, "bookId")
+                        ?? (created.Value.ValueKind == JsonValueKind.Object && created.Value.TryGetProperty("book", out var bookObj) ? ExtractString(bookObj, "id") : null);
+                    if (string.IsNullOrWhiteSpace(createdBookId)) { job.Status = "FAILED"; job.LastError = "DeepTutor không trả về book_id."; await staging.SaveJobAsync(job, ct); return Error(502, job.LastError, "GENERATION_FAILED"); }
+                    job.ExternalBookId = createdBookId; job.Stage = "BOOK_CREATED";
+                    await staging.SaveJobAsync(job, ct);
+                }
+                var bookId = job.ExternalBookId!;
+                if (job.Stage == "BOOK_CREATED")
+                {
+                    created ??= await generation.GetBookAsync(bookId, ct);
+                    var proposal = created is not null && created.Value.ValueKind == JsonValueKind.Object && created.Value.TryGetProperty("proposal", out var pp) ? pp.Clone() : (created?.Clone() ?? JsonDocument.Parse("{}").RootElement.Clone());
+                    await generation.ConfirmProposalAsync(bookId, proposal, ct);
+                    job.Stage = "PROPOSAL_CONFIRMED"; await staging.SaveJobAsync(job, ct);
+                }
+                JsonElement? spine = null;
+                if (job.Stage is "PROPOSAL_CONFIRMED" or "BOOK_CREATED")
+                {
+                    spine = await generation.ConfirmSpineAsync(bookId, null, ct);
+                    job.Stage = "SPINE_CONFIRMED"; await staging.SaveJobAsync(job, ct);
+                }
+                spine ??= await generation.GetSpineAsync(bookId, ct);
+                // Always fetch the spine object itself for the chapter id->title map (confirm-spine payload is pages only).
+                var spineObject = await generation.GetSpineAsync(bookId, ct);
+                if (spineObject is not null) spine = spineObject;
+                var bookNow = await generation.GetBookAsync(bookId, ct);
+
+                var pageRefs = new List<PageRef>();
+                if (spine is not null) pageRefs = BookContentExtractor.EnumeratePages(spine.Value).ToList();
+                if (pageRefs.Count == 0 && bookNow is not null) pageRefs = BookContentExtractor.EnumeratePages(bookNow.Value).ToList();
+                job.PageIds = pageRefs.Select(pg => pg.PageId).Take(50).ToList();
+
+                // Chapter id -> title map from the real spine (GET /books/{id}/spine returns {spine:{chapters:[...]}}).
+                var chapterMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (spine is not null)
+                {
+                    var spineRoot = spine.Value.ValueKind == JsonValueKind.Object && spine.Value.TryGetProperty("spine", out var spineObj) ? spineObj : spine.Value;
+                    if (spineRoot.ValueKind == JsonValueKind.Object && spineRoot.TryGetProperty("chapters", out var chapters) && chapters.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var ch in chapters.EnumerateArray())
+                        {
+                            var cid = ExtractString(ch, "id") ?? ExtractString(ch, "chapter_id");
+                            var ctitle = ExtractString(ch, "title") ?? ExtractString(ch, "name");
+                            if (!string.IsNullOrWhiteSpace(cid) && !string.IsNullOrWhiteSpace(ctitle)) chapterMap[cid] = ctitle;
+                        }
+                    }
+                }
+
+                var lessons = new List<(PageRef Ref, ExtractedLesson Lesson)>();
+                foreach (var pageRefRaw in pageRefs.Take(20))
+                {
+                    var pageRef = pageRefRaw.ChapterTitle is null && pageRefRaw.ChapterId is not null && chapterMap.TryGetValue(pageRefRaw.ChapterId, out var mappedTitle)
+                        ? pageRefRaw with { ChapterTitle = mappedTitle }
+                        : pageRefRaw;
+                    var pageJson = await generation.GetPageAsync(bookId, pageRef.PageId, ct);
+                    ExtractedLesson lesson;
+                    if (pageJson is not null)
+                    {
+                        lesson = BookContentExtractor.ExtractLessons(pageJson.Value)[0];
+                        if (string.IsNullOrWhiteSpace(lesson.Title) || lesson.Title == "Bài học") lesson = lesson with { Title = pageRef.Title };
+                        if (string.IsNullOrWhiteSpace(lesson.PageId)) lesson = lesson with { PageId = pageRef.PageId };
+                    }
+                    else if (spine is not null)
+                    {
+                        var fromSpine = BookContentExtractor.ExtractLessonsFromBook(spine.Value).FirstOrDefault(l => l.PageId == pageRef.PageId);
+                        lesson = fromSpine ?? new ExtractedLesson(pageRef.PageId, pageRef.Title, "", []);
+                    }
+                    else lesson = new ExtractedLesson(pageRef.PageId, pageRef.Title, "", []);
+
+                    if (lesson.BodyText.Length < 150)
+                    {
+                        // Page exists but is not compiled yet (live contract: confirm-spine compiles only the overview).
+                        try
+                        {
+                            var compiled = await generation.CompilePageAsync(bookId, pageRef.PageId, ct);
+                            var compiledLesson = BookContentExtractor.ExtractLessons(compiled)[0];
+                            if (compiledLesson.BodyText.Length > lesson.BodyText.Length)
+                                lesson = compiledLesson with { Title = string.IsNullOrWhiteSpace(compiledLesson.Title) || compiledLesson.Title == "Bài học" ? pageRef.Title : compiledLesson.Title, PageId = string.IsNullOrWhiteSpace(compiledLesson.PageId) ? pageRef.PageId : compiledLesson.PageId };
+                        }
+                        catch (Exception ex) when (ex is DeepTutorUpstreamException or HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+                        {
+                            // Leave this page empty; other pages may still yield a substantive draft, otherwise PARTIAL/FAILED below.
+                        }
+                    }
+                    lessons.Add((pageRef, lesson));
+                }
+                if (lessons.Count == 0 && bookNow is not null)
+                {
+                    foreach (var l in BookContentExtractor.ExtractLessonsFromBook(bookNow.Value).Take(20))
+                        lessons.Add((new PageRef(l.PageId, l.Title, null), l));
+                }
+                job.Stage = "CONTENT_RETRIEVED"; await staging.SaveJobAsync(job, ct);
+
+                var extracted = lessons.Select(x => x.Lesson).ToList();
+                if (!BookContentExtractor.IsSubstantive(extracted))
+                {
+                    var anyText = extracted.Any(l => l.BodyText.Length > 0);
+                    job.Status = anyText ? "PARTIAL" : "FAILED";
+                    job.LastError = anyText
+                        ? "DeepTutor trả về nội dung chưa đủ thực chất để tạo bài học (tổng văn bản ít hơn ngưỡng). Không chèn hàng SQL nào; hãy thử lại với tài liệu rõ hơn."
+                        : "DeepTutor không trả về nội dung bài học thực chất nào (chỉ có tiêu đề/cấu trúc). Không chèn hàng SQL nào.";
+                    await staging.SaveJobAsync(job, ct);
+                    return Results.Json(new { job = PublicJob(job), error = job.LastError, code = "INSUFFICIENT_CONTENT" }, statusCode: 422);
+                }
+
+                var sourceManifests = kbNames.Select(kb => allowedByKb[kb]).ToList();
+                var firstMaterialId = requestedMaterialIds.Count > 0 ? requestedMaterialIds[0] : sourceManifests.FirstOrDefault()?.LearningMaterialId;
+                var skillCodes = await learning.Skills.AsNoTracking().Where(s => s.IsActive).Select(s => new { s.Id, s.Code }).ToListAsync(ct);
+                var maxOrder = await db.CurriculumUnits.Where(u => u.CurriculumVersionId == id).Select(u => (int?)u.SortOrder).MaxAsync(ct) ?? 0;
+                var order = maxOrder;
+                var chapterUnits = new Dictionary<string, CurriculumUnit>(StringComparer.OrdinalIgnoreCase);
+                var createdLessons = 0;
+                foreach (var (pageRef, lesson) in lessons)
+                {
+                    if (lesson.BodyText.Length < 150) continue;
+                    CurriculumUnit? parent = null;
+                    if (!string.IsNullOrWhiteSpace(pageRef.ChapterTitle))
+                    {
+                        if (!chapterUnits.TryGetValue(pageRef.ChapterTitle!, out parent))
+                        {
+                            parent = new CurriculumUnit { Id = Guid.NewGuid(), CurriculumVersionId = id, UnitType = "CHAPTER", Title = pageRef.ChapterTitle![..Math.Min(500, pageRef.ChapterTitle!.Length)], SortOrder = ++order, IsActive = true };
+                            db.CurriculumUnits.Add(parent);
+                            chapterUnits[pageRef.ChapterTitle!] = parent;
+                        }
+                    }
+                    var haystack = lesson.Title + "\n" + lesson.BodyText;
+                    var matchedSkill = skillCodes.FirstOrDefault(s => haystack.Contains(s.Code, StringComparison.OrdinalIgnoreCase));
+                    var unitTitle = (string.IsNullOrWhiteSpace(lesson.Title) ? pageRef.Title : lesson.Title);
+                    unitTitle = unitTitle[..Math.Min(500, unitTitle.Length)];
+                    var unit = new CurriculumUnit { Id = Guid.NewGuid(), CurriculumVersionId = id, ParentUnitId = parent?.Id, SkillId = matchedSkill?.Id, UnitType = "LESSON", Title = unitTitle, SortOrder = ++order, EstimatedMinutes = 45, IsActive = true };
+                    db.CurriculumUnits.Add(unit);
+                    var citations = lesson.Citations.Select(c =>
+                    {
+                        var verified = sourceManifests.Any(m => c.Equals(m.OriginalFileName, StringComparison.OrdinalIgnoreCase)
+                            || c.Contains(Path.GetFileNameWithoutExtension(m.OriginalFileName), StringComparison.OrdinalIgnoreCase)
+                            || (m.KnowledgeBaseName is not null && c.Contains(m.KnowledgeBaseName, StringComparison.OrdinalIgnoreCase)));
+                        return new { value = c, status = verified ? "VERIFIED_SOURCE_MATCH" : "UNVERIFIED" };
+                    }).ToArray();
+                    var originalCitation = sourceManifests.FirstOrDefault()?.SourceCitation;
+                    var contentJson = JsonSerializer.Serialize(new
+                    {
+                        title = unitTitle,
+                        body = lesson.BodyText,
+                        schemaVersion = 1,
+                        blocks = JsonSerializer.SerializeToElement(lesson.Blocks, LessonQuality.Web),
+                        sourceAnchors = lesson.SourceAnchors,
+                        quality = JsonSerializer.SerializeToElement(LessonQuality.Check(lesson.BodyText, lesson.Blocks,
+                            true, kbNames.Count == 1 ? kbNames.First() : null), LessonQuality.Web),
+                        citations,
+                        sourceCitation = originalCitation,
+                        provenance = new { deepTutorBookId = bookId, pageId = pageRef.PageId, generationJobId = job.Id, knowledgeBases = kbNames, sourceMaterialIds = requestedMaterialIds },
+                        reviewNote = "Bản nháp do DeepTutor sinh từ nguồn đã lập chỉ mục; cần Quản lý học thuật xem trước, sửa và chỉ xuất bản bằng hành động tường minh."
+                    });
+                    db.LessonContents.Add(new LessonContent
+                    {
+                        Id = Guid.NewGuid(), CurriculumUnitId = unit.Id, SourceMaterialId = firstMaterialId, ContentType = "TEXT",
+                        Title = unitTitle, ContentJson = contentJson, VersionNo = 1, ApprovalStatus = "DRAFT", CreatedAt = DateTime.UtcNow
+                    });
+                    createdLessons++;
+                }
+                if (createdLessons == 0)
+                {
+                    job.Status = "PARTIAL";
+                    job.LastError = "Không đủ trang có nội dung thực chất (mỗi trang cần ít nhất 150 ký tự) để tạo bài học.";
+                    await staging.SaveJobAsync(job, ct);
+                    return Results.Json(new { job = PublicJob(job), error = job.LastError, code = "INSUFFICIENT_CONTENT" }, statusCode: 422);
+                }
+                await db.SaveChangesAsync(ct);
+                job.Status = "COMPLETED"; job.Stage = "PERSISTED"; job.CreatedDraftUnits = createdLessons; job.LastError = null;
+                await staging.SaveJobAsync(job, ct);
+                await AuditQuietlyAsync(auth, principal.UserId, "AI_DRAFT_GENERATED", "curriculum_versions", id, new { job.Id, bookId, LessonUnits = createdLessons }, ct);
+                return Results.Ok(PublicJob(job));
+            }
+            catch (DeepTutorUpstreamException ex)
+            {
+                job.Status = "FAILED"; job.LastError = DeepTutorClient.Redact(ex.Message); await staging.SaveJobAsync(job, ct);
+                return Error(502, job.LastError, "GENERATION_FAILED");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                job.Status = "BLOCKED"; job.LastError = "DeepTutor mất kết nối trong lúc sinh bản nháp (timeout/hủy). Giai đoạn đã lưu trong job để thử lại; không có dữ liệu giả được tạo."; await staging.SaveJobAsync(job, ct);
+                return Error(503, job.LastError, "BLOCKED");
+            }
+        });
+
         group.MapGet("/generation-jobs", async (HttpContext http, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
@@ -471,6 +736,14 @@ public static class AcademicCurriculumEndpoints
 
         group.MapPost("/questions/{id:guid}/reject", async (Guid id, HttpContext http, ExamReadinessDbContext db, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
             await TransitionQuestionAsync(id, http, db, auth, tokens, ct, from: ["IN_REVIEW"], to: "REJECTED", action: "QUESTION_REJECTED"));
+
+        group.MapPost("/questions/generate-drafts", async (HttpContext http, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
+        {
+            var (_, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
+            // Honest BLOCKED: upstream question.py exposes WebSocket /ws/mimic (exam-paper mimic), not a verified generic REST generator,
+            // and KB indexing is blocked without an embedding provider. No fabricated questions are created.
+            return Error(503, "Sinh câu hỏi bằng DeepTutor hiện bị BLOCKED: chưa có route REST tổng quát đã chứng minh (question.py dùng WebSocket /ws/mimic cho đề thi mẫu) và KB/embedding chưa sẵn sàng. Hãy dùng tạo câu hỏi thủ công.", "BLOCKED");
+        });
 
         // ---- Provider readiness (server-side only; keys never leave the backend) ----
         // Ordinary call: cheap health probes only. ?deep=true additionally verifies embedding preflight for the
@@ -668,6 +941,7 @@ public static class AcademicCurriculumEndpoints
     public sealed record CurriculumUnitRequest(Guid? ParentUnitId, Guid? SkillId, string UnitType, string Title, int? SortOrder, int? EstimatedMinutes, bool? IsActive);
     public sealed record CloneCurriculumRequest(string NewCode, string NewName, int? NewVersionNo);
     public sealed record LinkSourceRequest(Guid? SkillId, Guid? CurriculumUnitId, string? Title, string? MaterialType, string? SourceCitation);
+    public sealed record GenerateDraftRequest(IReadOnlyList<string>? KnowledgeBaseNames, IReadOnlyList<Guid>? SourceMaterialIds, string? UserIntent, string? Language, string? IdempotencyKey);
     public sealed record LessonPatchRequest(string? Title, string? ContentJson);
     public sealed record QuestionStepRequest(int StepNo, string PromptLatex, string AnswerKeyJson, decimal MaxPoints);
     public sealed record QuestionRequest(Guid SkillId, Guid? SourceMaterialId, string? QuestionCode, string? OriginType, string QuestionType, byte Difficulty, string PromptLatex, string AnswerKeyJson, string? RubricJson, string? StaticHintLatex, IReadOnlyList<QuestionStepRequest>? Steps);
