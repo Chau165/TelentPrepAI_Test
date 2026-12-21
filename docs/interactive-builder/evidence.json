@@ -1,0 +1,128 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAtUtc": "2026-12-20T12:28:00Z",
+  "repository": "https://github.com/Chau165/TelentPrepAI_Test.git",
+  "workingDirectory": "P:\\TelentPrepAI_Test",
+  "baseBranch": "main",
+  "baseSha": "9143c42e037b4cb3f04da6bb900438abff75d28b",
+  "featureBranch": "feat/interactive-builder-left-sidebar",
+  "verifiedCodeSha": "9ae3d52",
+  "verification": {
+    "backend": {
+      "restoreCommand": "dotnet restore backend/TalentPrepAI.sln",
+      "buildCommand": "dotnet build backend/TalentPrepAI.sln -c Release --no-restore",
+      "testCommand": "dotnet test backend/TalentPrepAI.sln -c Release --no-build --verbosity minimal",
+      "status": "PASS",
+      "warnings": 0,
+      "errors": 0,
+      "passed": 208,
+      "failed": 0,
+      "skipped": 7,
+      "total": 215,
+      "durationSeconds": 9,
+      "notes": "Debug configuration is locked by an existing user-owned TPAI.Api.exe (PID 4680); Release configuration built and tested cleanly without terminating user processes. 7 SQL-opt-in tests remain skipped per database safety policy."
+    },
+    "frontend": {
+      "installCommand": "npm ci (blocked by EPERM on running esbuild.exe PID 16856); restored via npm install --no-audit --no-fund with zero lockfile diff",
+      "testCommand": "npm test",
+      "buildCommand": "npm run build",
+      "status": "PASS",
+      "testFilesPassed": 13,
+      "testFilesTotal": 13,
+      "testsPassed": 127,
+      "testsFailed": 0,
+      "buildWarnings": 0,
+      "buildErrors": 0,
+      "buildDurationSeconds": 8.76,
+      "lazyRendererChunks": {
+        "AnatomyLabelerRenderer": "3.08 kB (gzip 1.45 kB)",
+        "SentenceBuilderRenderer": "3.57 kB (gzip 1.49 kB)",
+        "TextAnnotationRenderer": "2.90 kB (gzip 1.53 kB)",
+        "TimelineReconstructionRenderer": "4.14 kB (gzip 1.70 kB)",
+        "EquationBalancerRenderer": "4.84 kB (gzip 1.76 kB)",
+        "MotionExplorerRenderer": "5.62 kB (gzip 2.02 kB)",
+        "MapRegionExplorerRenderer": "5.36 kB (gzip 2.15 kB)",
+        "QuadraticExplorerRenderer": "6.69 kB (gzip 2.65 kB)",
+        "StudentPortalPages": "8.00 kB (gzip 2.81 kB)"
+      }
+    },
+    "sqlServerLiveMigrationAndCrud": {
+      "status": "BLOCKED",
+      "reason": "No explicitly authorized disposable LocalDB QA catalog in this session; existing LocalDB databases were not mutated per database safety rules."
+    },
+    "liveDeepTutorAnd9RouterE2E": {
+      "status": "BLOCKED",
+      "reason": "No separately authorized writable QA DeepTutor/9Router LLM instance; EnableLiveLlmGeneration remains false by default."
+    },
+    "browserE2EVideoAndScreenshots": {
+      "status": "BLOCKED",
+      "reason": "Playwright/Cypress is not installed in frontend/package.json and live SQL QA runtime for STUDENT role is not active; component and route behavior verified via Vitest + React Testing Library + jsdom."
+    }
+  },
+  "subjectMatrix": [
+    { "subject": "MATH", "activityType": "quadratic_explorer", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "ENGLISH", "activityType": "sentence_builder", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "VIETNAMESE_LITERATURE", "activityType": "text_annotation", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "PHYSICS", "activityType": "motion_explorer", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "CHEMISTRY", "activityType": "equation_balancer", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "BIOLOGY", "activityType": "anatomy_labeler", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "HISTORY", "activityType": "timeline_reconstruction", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" },
+    { "subject": "GEOGRAPHY", "activityType": "map_region_explorer", "fixtureProvenance": "synthetic", "unitAndValidator": "PASS", "grading": "PASS", "frontendRenderer": "PASS", "inMemoryHttpFlow": "PASS", "liveSqlAndLlmE2E": "BLOCKED", "overallStatus": "PARTIAL" }
+  ],
+  "uxBeforeAfter": {
+    "academicLeftSidebarPrimaryItemsBefore": 11,
+    "academicLeftSidebarPrimaryItemsAfter": 4,
+    "academicAdvancedCollapsibleGroupAdded": true,
+    "academicAdvancedDefaultCollapsed": true,
+    "topHeaderHorizontalPrimaryNavCount": 0,
+    "leftSidebarPreserved": true,
+    "studentDedicatedLeftSidebarItems": 3
+  },
+  "legacyApiDispositions": {
+    "retired410Gone": [
+      "POST /api/academic/curricula/{id}/generate-draft",
+      "POST /api/academic/questions/generate-drafts"
+    ],
+    "deprecatedWithHeaders": [
+      "GET /api/academic/sources",
+      "POST /api/academic/sources/{id}/link"
+    ],
+    "kept": [
+      "/api/academic/flow/*",
+      "/api/academic/sources/stage",
+      "/api/academic/sources/{id}/index",
+      "/api/academic/generation-jobs*",
+      "/api/academic/curricula*",
+      "/api/academic/questions*",
+      "/api/academic/schools",
+      "/api/academic/rulesets",
+      "/api/academic/tracks",
+      "/api/academic/subjects",
+      "/api/academic/domains",
+      "/api/academic/topics",
+      "/api/academic/skills",
+      "/api/academic/deeptutor/readiness"
+    ]
+  },
+  "artifacts": [
+    "docs/interactive-builder/architecture.md",
+    "docs/interactive-builder/canonical-lesson-contract.md",
+    "docs/interactive-builder/activity-spec-v1.schema.json",
+    "docs/interactive-builder/activity-types-matrix.md",
+    "docs/interactive-builder/jobs-lifecycle-and-security.md",
+    "docs/interactive-builder/ui-ux-left-sidebar-design.md",
+    "docs/interactive-builder/legacy-api-consumer-audit.md",
+    "docs/interactive-builder/implementation-report.md",
+    "docs/interactive-builder/validation-report.md",
+    "docs/interactive-builder/independent-review-packet.md",
+    "docs/interactive-builder/evidence.json",
+    "docs/testing/interactive-builder-multisubject-left-sidebar.tdd.md",
+    "docs/testing/fixtures/interactive-builder/eight-subjects-fixtures.json",
+    "docs/testing/fixtures/interactive-builder/validator-negative-fixtures.json"
+  ],
+  "readinessVerdicts": {
+    "demo": "READY_WITH_SYNTHETIC_AND_DETERMINISTIC_RUNTIME",
+    "qa": "READY_FOR_ISOLATED_SQL_MIGRATION_006_AND_PLAYWRIGHT_E2E",
+    "production": "NOT_READY_UNTIL_SQL_006_LIVE_QA_STUDENT_ROLE_AND_LIVE_LLM_GATES_PASS"
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "fixtureProvenance": "SYNTHETIC_APPROVED_SQL_FIXTURE",
+  "note": "Non-sensitive synthetic fixtures modeling approved SQL CanonicalLesson snapshots for all 8 Vietnamese school subjects. Clearly marked synthetic (not live DeepTutor capture).",
+  "subjects": [
+    {
+      "subjectCode": "MATH",
+      "subjectName": "Toán học",
+      "grade": 9,
+      "domain": "Hàm số và đồ thị",
+      "topic": "Hàm số bậc hai y = ax² + bx + c",
+      "activityType": "quadratic_explorer",
+      "expectedPassSubmission": { "a": 1, "b": -2, "c": -3, "vertexX": 1, "vertexY": -4, "opensUp": true, "sampleY": 0 },
+      "expectedFailSubmission": { "a": 1, "b": -2, "c": -3, "vertexX": -1, "vertexY": 4, "opensUp": false, "sampleY": 6 }
+    },
+    {
+      "subjectCode": "ENGLISH",
+      "subjectName": "Tiếng Anh",
+      "grade": 9,
+      "domain": "Grammar & Syntax",
+      "topic": "First Conditional Sentences",
+      "activityType": "sentence_builder",
+      "expectedPassSubmission": { "orderedTokenIds": ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"] },
+      "expectedFailSubmission": { "orderedTokenIds": ["t1", "t2", "d1", "t4", "t5", "t6", "t7", "t8", "t9"] }
+    },
+    {
+      "subjectCode": "LITERATURE",
+      "subjectName": "Ngữ văn",
+      "grade": 9,
+      "domain": "Đọc hiểu văn bản thơ hiện đại",
+      "topic": "Biện pháp tu từ và dẫn chứng nghệ thuật",
+      "activityType": "text_annotation",
+      "expectedPassSubmission": {
+        "annotations": [
+          { "segmentId": "seg-1", "deviceId": "so_sanh" },
+          { "segmentId": "seg-2", "deviceId": "nhan_hoa" }
+        ],
+        "reflection": "Hình ảnh so sánh 'như hòn lửa' và nhân hóa 'sóng cài then, đêm sập cửa' khắc họa thiên nhiên kỳ vĩ, gần gũi với người lao động."
+      },
+      "expectedFailSubmission": {
+        "annotations": [
+          { "segmentId": "seg-1", "deviceId": "diep_ngu" }
+        ],
+        "reflection": ""
+      }
+    },
+    {
+      "subjectCode": "PHYSICS",
+      "subjectName": "Vật lý",
+      "grade": 9,
+      "domain": "Cơ học",
+      "topic": "Định luật II Newton và chuyển động thẳng biến đổi đều",
+      "activityType": "motion_explorer",
+      "expectedPassSubmission": { "massKg": 4, "forceN": 12, "timeS": 5, "acceleration": 3, "finalVelocity": 15, "distance": 37.5 },
+      "expectedFailSubmission": { "massKg": 4, "forceN": 12, "timeS": 5, "acceleration": 48, "finalVelocity": 10, "distance": 20 }
+    },
+    {
+      "subjectCode": "CHEMISTRY",
+      "subjectName": "Hóa học",
+      "grade": 9,
+      "domain": "Phản ứng hóa học",
+      "topic": "Cân bằng phương trình hóa học theo bảo toàn nguyên tử",
+      "activityType": "equation_balancer",
+      "expectedPassSubmission": { "coefficients": [3, 2, 1] },
+      "expectedFailSubmission": { "coefficients": [2, 2, 1] },
+      "expectedNonMinimalSubmission": { "coefficients": [6, 4, 2] }
+    },
+    {
+      "subjectCode": "BIOLOGY",
+      "subjectName": "Sinh học",
+      "grade": 9,
+      "domain": "Tế bào học",
+      "topic": "Cấu tạo tế bào thực vật",
+      "activityType": "anatomy_labeler",
+      "expectedPassSubmission": { "mapping": { "h1": "nucleus", "h2": "chloroplast", "h3": "vacuole", "h4": "cell_wall" } },
+      "expectedFailSubmission": { "mapping": { "h1": "cell_wall", "h2": "nucleus", "h3": "chloroplast", "h4": "vacuole" } }
+    },
+    {
+      "subjectCode": "HISTORY",
+      "subjectName": "Lịch sử",
+      "grade": 9,
+      "domain": "Lịch sử Việt Nam hiện đại",
+      "topic": "Các mốc cách mạng 1930-1945",
+      "activityType": "timeline_reconstruction",
+      "expectedPassSubmission": { "orderedEventIds": ["ev-1930", "ev-1941", "ev-1945-08", "ev-1945-09"], "causalOptionId": "cause-a" },
+      "expectedFailSubmission": { "orderedEventIds": ["ev-1945-09", "ev-1945-08", "ev-1941", "ev-1930"], "causalOptionId": "cause-b" }
+    },
+    {
+      "subjectCode": "GEOGRAPHY",
+      "subjectName": "Địa lý",
+      "grade": 9,
+      "domain": "Địa lý tự nhiên Việt Nam",
+      "topic": "So sánh các miền khí hậu Việt Nam",
+      "activityType": "map_region_explorer",
+      "expectedPassSubmission": { "largestAmplitudeRegionId": "north", "highestRainfallRegionId": "central" },
+      "expectedFailSubmission": { "largestAmplitudeRegionId": "south", "highestRainfallRegionId": "north" }
+    }
+  ]
+}

@@ -10,6 +10,9 @@ public sealed record AcademicPrincipal(Guid UserId, string Email, string FullNam
     public bool IsAcademicManager =>
         Roles.Contains("ACADEMIC_MANAGER", StringComparer.OrdinalIgnoreCase) ||
         Roles.Contains("PLATFORM_ADMIN", StringComparer.OrdinalIgnoreCase);
+
+    public bool IsStudent =>
+        Roles.Contains("STUDENT", StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Identity/RBAC/audit operations for the Academic Manager slice, backed by users/roles/user_roles/audit_logs.</summary>

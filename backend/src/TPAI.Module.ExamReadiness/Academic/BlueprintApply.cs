@@ -5,6 +5,7 @@ using TPAI.Module.ExamReadiness.Domain;
 using TPAI.Module.ExamReadiness.Infrastructure;
 using static TPAI.Module.ExamReadiness.Academic.AcademicEndpointHelpers;
 using Microsoft.EntityFrameworkCore.Storage;
+using TPAI.Module.ExamReadiness.Interactive;
 using TPAI.Module.Learning.Domain;
 using TPAI.Module.Learning.Infrastructure;
 
@@ -15,7 +16,7 @@ public static class BlueprintApply
     private static string Code() => $"BP-{Guid.NewGuid():N}";
 
     public static async Task<bool> Commit(ExamReadinessDbContext db, SourceStagingService staging, FlowRow flow, int revision,
-        bool publish, decimal maxScore, CancellationToken ct)
+        bool publish, decimal maxScore, CancellationToken ct, IInteractiveApprovalHook? interactiveHook = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var current = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WITH (UPDLOCK) WHERE Id={flow.Id} AND OwnerId={flow.OwnerId}").SingleOrDefaultAsync(ct)
@@ -147,6 +148,8 @@ public static class BlueprintApply
         if (await db.ExamComponents.AnyAsync(c => c.ExamTrackId == track.Id && c.SubjectId == subject.Id, ct))
             throw new AcademicValidationException("Môn này đã có thành phần trong kỳ thi.");
         var skillIds = new Dictionary<Guid, Guid[]>();
+        var approvedSkillMeta = new Dictionary<Guid, CanonicalSkillRef[]>();
+        var approvedDomainTopic = new Dictionary<Guid, (Guid DomainId, string DomainName, Guid TopicId, string TopicName)>();
         foreach (var row in rows)
         {
             var domain = await learning.KnowledgeDomains.SingleOrDefaultAsync(d => d.SubjectId == subject.Id && d.Name == row.Domain, ct);
@@ -162,6 +165,7 @@ public static class BlueprintApply
                 learning.KnowledgeTopics.Add(topic);
             }
             var rowSkillIds = new List<Guid>();
+            var rowSkillRefs = new List<CanonicalSkillRef>();
             foreach (var proposal in BlueprintBook.SkillsForLesson(row))
             {
                 var skill = await learning.Skills.SingleOrDefaultAsync(s => s.TopicId == topic.Id && s.Name == proposal.Name.Trim() && s.GradeLevel == current.Grade, ct);
@@ -183,8 +187,11 @@ public static class BlueprintApply
                 }
                 if (!skill.IsActive) throw new AcademicValidationException("Một kỹ năng trong bản thiết kế đã ngừng hoạt động.");
                 rowSkillIds.Add(skill.Id);
+                rowSkillRefs.Add(new CanonicalSkillRef(skill.Id, skill.Code, skill.Name, skill.LearningObjective));
             }
             skillIds.Add(row.Id, rowSkillIds.ToArray());
+            approvedSkillMeta.Add(row.Id, rowSkillRefs.ToArray());
+            approvedDomainTopic.Add(row.Id, (domain.Id, domain.Name, topic.Id, topic.Name));
             await learning.SaveChangesAsync(ct);
         }
         var edges = (await learning.SkillPrerequisites.Select(e => new { e.SkillId, e.PrerequisiteSkillId }).ToListAsync(ct)).Select(e => (e.SkillId, e.PrerequisiteSkillId)).ToList();
@@ -241,8 +248,10 @@ public static class BlueprintApply
             });
         }
         await db.SaveChangesAsync(ct);
+        var createdLessons = new List<(BlueprintLesson Row, LessonContent Lesson)>(rows.Length);
         foreach (var row in rows)
-            db.LessonContents.Add(new LessonContent
+        {
+            var lessonEntity = new LessonContent
             {
                 Id = Guid.NewGuid(),
                 CurriculumUnitId = row.Id,
@@ -276,7 +285,10 @@ public static class BlueprintApply
                     citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = "UNVERIFIED" }),
                     provenance = new { deepTutorBookId = row.Book, pageId = row.Page, generationJobId = row.GenerationJobId, sourceId = row.SourceId, sha256 = row.Hash }
                 })
-            });
+            };
+            db.LessonContents.Add(lessonEntity);
+            createdLessons.Add((row, lessonEntity));
+        }
         await db.SaveChangesAsync(ct);
         await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET CurriculumId={curriculumId},ApprovedAt={now} WHERE Id={current.Id}", ct);
         await tx.CommitAsync(ct);
@@ -285,6 +297,46 @@ public static class BlueprintApply
         {
             try { await staging.SaveAsync(m, CancellationToken.None); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* repaired on read */ }
+        }
+        // Durable post-commit hook: asynchronously enqueue DRAFT interactive generation jobs without ever rolling back approval.
+        if (interactiveHook is not null)
+        {
+            try
+            {
+                var approvedSnapshots = createdLessons.Select(pair =>
+                {
+                    var dt = approvedDomainTopic[pair.Row.Id];
+                    return new ApprovedLessonSqlRecord(
+                        FlowId: current.Id,
+                        FlowRevision: current.Revision,
+                        FlowApprovedAt: now,
+                        FlowPublishedAt: null,
+                        AcademicOwnerId: actor,
+                        SchoolId: current.SchoolId,
+                        ExamTrackId: current.TrackId,
+                        CurriculumVersionId: curriculumId,
+                        CurriculumUnitId: pair.Lesson.CurriculumUnitId,
+                        LessonContentId: pair.Lesson.Id,
+                        LessonVersion: pair.Lesson.VersionNo,
+                        LessonTitle: pair.Lesson.Title,
+                        LessonApprovalStatus: pair.Lesson.ApprovalStatus,
+                        ContentJson: pair.Lesson.ContentJson,
+                        SubjectId: subject.Id,
+                        SubjectCode: subject.Code,
+                        SubjectName: subject.Name,
+                        Grade: current.Grade,
+                        DomainId: dt.DomainId,
+                        DomainName: dt.DomainName,
+                        TopicId: dt.TopicId,
+                        TopicName: dt.TopicName,
+                        Skills: approvedSkillMeta[pair.Row.Id]);
+                }).ToArray();
+                await interactiveHook.OnFlowApprovedAsync(approvedSnapshots, CancellationToken.None);
+            }
+            catch
+            {
+                // Interactive Builder enqueue failure never reverses a committed Academic approval.
+            }
         }
         return true;
     }
