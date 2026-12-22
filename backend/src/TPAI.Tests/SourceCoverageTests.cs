@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TPAI.Module.ExamReadiness.Academic;
 using Xunit;
 
@@ -5,6 +6,31 @@ namespace TPAI.Tests;
 
 public sealed class SourceCoverageTests
 {
+    public sealed record CoverageFixture(string Subject, string Requirement, string LessonText, string ExpectedState);
+
+    public static IEnumerable<object[]> EducationalDocumentFixtures =>
+        JsonSerializer.Deserialize<CoverageFixture[]>(
+            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "source-coverage-cases.json")),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!
+        .Select(fixture => new object[] { fixture });
+
+    [Theory]
+    [MemberData(nameof(EducationalDocumentFixtures))]
+    public void Educational_document_coverage_fixture_matches_expected_state(CoverageFixture fixture)
+    {
+        var target = new CoverageItem(1, fixture.Subject, fixture.Requirement, "MISSING", []);
+        var lesson = new BlueprintLesson(
+            Guid.NewGuid(), fixture.Subject, "Chủ đề", "Kỹ năng", fixture.Requirement, [],
+            "Chương", "Bài", fixture.LessonText, false, Guid.NewGuid(), "source.pdf", "hash", "book", "1", "source")
+        {
+            Blocks = [new LessonBlock("fixture-block", "text", "ready", "", default, [], fixture.LessonText, null)]
+        };
+
+        var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
+
+        Assert.Equal(fixture.ExpectedState, coverage.State);
+    }
+
     [Fact]
     public void Explicitly_negated_exact_requirement_is_not_reported_as_covered()
     {

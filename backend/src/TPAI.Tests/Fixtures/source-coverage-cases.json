@@ -1,0 +1,26 @@
+[
+  {
+    "subject": "Toán",
+    "requirement": "Học sinh xác định tọa độ đỉnh parabol",
+    "lessonText": "Học sinh xác định tọa độ đỉnh parabol và trục đối xứng.",
+    "expectedState": "COVERED"
+  },
+  {
+    "subject": "Khoa học",
+    "requirement": "Students explain how evaporation and condensation support the water cycle",
+    "lessonText": "Students explain how evaporation and condensation work in the water cycle.",
+    "expectedState": "PARTIAL"
+  },
+  {
+    "subject": "Lịch sử",
+    "requirement": "Phân tích nguyên nhân của sự kiện lịch sử",
+    "lessonText": "Bài học trình bày diễn biến và kết quả của sự kiện.",
+    "expectedState": "MISSING"
+  },
+  {
+    "subject": "Ngữ văn",
+    "requirement": "students identify the author's claim",
+    "lessonText": "Not required: students identify the author's claim.",
+    "expectedState": "MISSING"
+  }
+]

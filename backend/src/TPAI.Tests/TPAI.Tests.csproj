@@ -18,4 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\TPAI.Api\TPAI.Api.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Fixtures\source-coverage-cases.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
