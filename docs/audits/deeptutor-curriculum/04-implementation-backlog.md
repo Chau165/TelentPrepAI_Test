@@ -8,13 +8,13 @@
 - Tách source coverage toàn tài liệu khỏi lesson-level coverage. Bắt buộc hiển thị từng target, evidence, trạng thái và lý do trong academic review.
 - Thêm dataset đánh giá có tài liệu/đoạn nguồn và expected requirement/taxonomy/evidence được reviewer gán nhãn. Báo precision/recall và tỷ lệ abstain theo môn, không gộp một tỷ lệ duy nhất nếu corpus chưa cân bằng.
 
-## P1 — persistence và Interactive Builder
+## P1 — persistence và liên kết Interactive Builder
 
 - Thêm additive objective/evidence tables và Unit–Skill join; dual-write/read cùng reconciliation report.
 - Cho phép reviewer sửa taxonomy/objective/prerequisite mà giữ source version, reviewer, timestamp và lý do.
-- Gắn lesson, skill, objective, source evidence và activity spec vào cùng curriculum revision/hash. Chặn stale references.
+- Bổ sung objective/evidence IDs vào canonical snapshot và activity spec, liên kết từng claim/activity với nguồn cùng curriculum revision/hash. Chặn stale references.
 - Thêm UI xem source coverage, block/anchor, citations, taxonomy path và objective mapping trong academic review.
-- Thử nghiệm tích hợp bằng fixtures của nhiều môn; kiểm tra publication gate, authorization và compatibility của các activity renderer/grader.
+- Kiểm thử các activity renderer/grader hiện có bằng fixtures nhiều môn; kiểm tra publication gate, authorization và liên kết objective/evidence.
 
 ## P2 — đo lường và vận hành
 
@@ -30,4 +30,3 @@
 - Cùng một contract/evaluator chạy được cho nhiều subject, locale và độ tuổi mà không bật rule riêng cho một môn.
 - Publish chỉ xảy ra sau các phê duyệt học thuật và citation hiện hữu. Migration additive có test trên DB disposable, reconciliation và hướng rollback.
 - End-to-end acceptance phải chạy với credentials/service thật, output DeepTutor thật và DB test được phê duyệt. Các điều kiện này chưa được đáp ứng trong audit.
-

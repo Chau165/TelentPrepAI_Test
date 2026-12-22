@@ -28,4 +28,3 @@
 6. Giữ nguyên authorization, academic approval, citation reviewer/time/note, publication gate và giao dịch hiện hành.
 
 Không có database credentials hoặc disposable DB trong lần audit này. Migration chưa được tạo/chạy và không có tuyên bố rằng dữ liệu production đã được backfill.
-

@@ -22,6 +22,12 @@ Chọn phương án 3. Đây là khuyến nghị, chưa áp migration. Trước 
 
 Adapter chỉ được sinh taxonomy fallback có confidence thấp và cờ review. Không tự đổi tên/merge skill đang dùng. Dữ liệu hiện hữu được backfill theo quy tắc tái lập, với report số hàng/ngoại lệ trước commit. Duyệt học thuật vẫn là điều kiện publish. Nếu contract mới không có source hash hoặc anchor hợp lệ, không được ghi nhận claim là source-derived.
 
+## Tương thích với Interactive Builder hiện tại
+
+`CanonicalLessonAdapter` tạo snapshot bất biến từ lesson đã duyệt, gồm skill IDs, danh sách objective dạng chuỗi, citations, source hash và lesson hash. Snapshot phát hiện fallback taxonomy và buộc quản lý học thuật xác nhận skill mapping khi duyệt activity. `InteractiveActivitySpec` giữ snapshot/curriculum/lesson IDs, lesson hash, skill IDs, objective strings và danh sách citation. Validator đối chiếu IDs/hash với snapshot.
+
+Activity contract chưa có objective ID hoặc liên kết claim → objective → source anchor. Citation gate xác nhận source/curriculum/lesson được duyệt và citation có trạng thái review hợp lệ, nhưng không kết luận mỗi claim trong activity được đoạn nguồn hỗ trợ. Một số deterministic templates có nội dung minh họa dựng sẵn. Vì vậy contract mới cần giữ compatibility với các trường hiện hữu, thêm objective/evidence IDs theo version và buộc review nội dung template trước publish.
+
 ## Hợp đồng minh họa cho giai đoạn kế tiếp
 
 ```json
@@ -57,4 +63,3 @@ Adapter chỉ được sinh taxonomy fallback có confidence thấp và cờ rev
 ```
 
 Contract trên minh họa trường cần có, chưa phải schema API đã được chốt. Production cần quy định ID generation, giới hạn, locale, alias, trạng thái review, citation và migration version trước khi triển khai.
-
