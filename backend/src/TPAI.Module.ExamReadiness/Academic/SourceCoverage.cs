@@ -11,6 +11,10 @@ public record SourceMatch(string BlockId, int PdfPage, string Snippet);
 public sealed class SourceCoverage(string[] pages)
 {
     static string Compact(string s) => Regex.Replace(s.Normalize().ToLowerInvariant(), @"\s+", "");
+    static readonly HashSet<string> Negators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "không", "chưa", "chẳng", "not", "never", "no", "without", "cannot"
+    };
     readonly string[] index = pages.Select(Compact).ToArray();
 
     public static SourceCoverage Read(string file, CancellationToken ct)
@@ -74,17 +78,85 @@ public sealed class SourceCoverage(string[] pages)
 
     public static CoverageItem[] Evaluate(CoverageItem[] targets, IEnumerable<BlueprintLesson> lessons)
     {
-        var blocks = lessons.SelectMany(l => l.Blocks.Select(b => (Id: $"{l.Page}/{b.Id}", Text: Compact(b.EditedText ?? b.Text)))).ToArray();
+        var blocks = lessons.SelectMany(l => l.Blocks.Select(b =>
+        {
+            var text = (b.EditedText ?? b.Text).Normalize().ToLowerInvariant();
+            return (Id: $"{l.Page}/{b.Id}", RawText: text, Text: Compact(text));
+        })).ToArray();
         return targets.Select(t =>
         {
             if (t.Excerpt == "") return t;
-            var exact = blocks.Where(b => b.Text.Contains(Compact(t.Excerpt))).Select(b => b.Id).ToArray();
+            var excerpt = Compact(t.Excerpt);
+            var exact = blocks.Where(b => ContainsUnnegated(b.RawText, b.Text, excerpt)).Select(b => b.Id).ToArray();
             if (exact.Length > 0) return t with { State = "COVERED", Blocks = exact };
             var fragments = t.Excerpt.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var parts = Enumerable.Range(0,Math.Max(0,fragments.Length-5))
                 .Select(i => Compact(string.Join("",fragments.Skip(i).Take(6)))).Where(x => x.Length >= 16).ToArray();
-            var partial = blocks.Where(b => parts.Any(p => b.Text.Contains(p))).Select(b => b.Id).ToArray();
+            var partial = blocks.Where(b => parts.Any(p => ContainsUnnegated(b.RawText, b.Text, p))).Select(b => b.Id).ToArray();
             return t with { State = partial.Length > 0 ? "PARTIAL" : "MISSING", Blocks = partial };
         }).ToArray();
+    }
+
+    private static bool ContainsUnnegated(string rawText, string compactText, string phrase)
+    {
+        if (phrase.Length == 0) return false;
+        var at = compactText.IndexOf(phrase, StringComparison.Ordinal);
+        while (at >= 0)
+        {
+            var rawStart = RawOffset(rawText, at);
+            var rawEnd = RawOffset(rawText, at + phrase.Length - 1) + 1;
+            if (!HasNegationBefore(rawText, rawStart) && !HasNegationAfter(rawText, rawEnd)) return true;
+            at = compactText.IndexOf(phrase, at + 1, StringComparison.Ordinal);
+        }
+        return false;
+    }
+
+    private static int RawOffset(string rawText, int compactOffset)
+    {
+        var current = 0;
+        for (var i = 0; i < rawText.Length; i++)
+        {
+            if (char.IsWhiteSpace(rawText[i])) continue;
+            if (current++ == compactOffset) return i;
+        }
+        return rawText.Length;
+    }
+
+    private static bool HasNegationBefore(string text, int matchStart)
+    {
+        var boundary = text.LastIndexOfAny(['.', '!', '?', ';', '\r', '\n'], Math.Max(0, matchStart - 1));
+        var prefix = text[(boundary + 1)..matchStart];
+        var words = Regex.Matches(prefix, @"[\p{L}\p{N}]+")
+            .Select(match => match.Value)
+            .ToArray();
+        var first = Math.Max(0, words.Length - 8);
+        for (var i = first; i < words.Length; i++)
+        {
+            if (!Negators.Contains(words[i])) continue;
+            var next = i + 1 < words.Length ? words[i + 1] : "";
+            if (words[i].Equals("không", StringComparison.OrdinalIgnoreCase) && next.Equals("chỉ", StringComparison.OrdinalIgnoreCase)) continue;
+            if (words[i].Equals("not", StringComparison.OrdinalIgnoreCase) && next.Equals("only", StringComparison.OrdinalIgnoreCase)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool HasNegationAfter(string text, int matchEnd)
+    {
+        var boundary = text.IndexOfAny(['.', '!', '?', ';', '\r', '\n'], matchEnd);
+        var suffix = text[matchEnd..(boundary < 0 ? text.Length : boundary)];
+        var words = Regex.Matches(suffix, @"[\p{L}\p{N}]+")
+            .Select(match => match.Value)
+            .Take(8)
+            .ToArray();
+        for (var i = 0; i < words.Length; i++)
+        {
+            if (!Negators.Contains(words[i])) continue;
+            var next = i + 1 < words.Length ? words[i + 1] : "";
+            if (words[i].Equals("không", StringComparison.OrdinalIgnoreCase) && next.Equals("chỉ", StringComparison.OrdinalIgnoreCase)) continue;
+            if (words[i].Equals("not", StringComparison.OrdinalIgnoreCase) && next.Equals("only", StringComparison.OrdinalIgnoreCase)) continue;
+            return true;
+        }
+        return false;
     }
 }

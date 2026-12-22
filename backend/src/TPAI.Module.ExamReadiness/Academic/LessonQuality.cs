@@ -12,10 +12,29 @@ public record AcademicResolution(Guid Reviewer, DateTime ReviewedAt, string Note
 public static class LessonQuality
 {
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    public static QualityReport Review(BlueprintLesson row) =>
-        Check(row.Body, row.Blocks, row.GradeNineMath, row.Kb,
+    public static QualityReport Review(BlueprintLesson row)
+    {
+        var report = Check(row.Body, row.Blocks, row.GradeNineMath, row.Kb,
             BlueprintBook.SkillsForLesson(row).Select(s => s.Name).ToArray(), row.Matches, row.Coverage,
             row.Domain, row.Topic);
+        var conflated = BlueprintBook.SkillsForLesson(row)
+            .Where(skill => skill.Objectives is { Length: 1 } objectives &&
+                string.Equals(NormalizedLabel(skill.Name), NormalizedLabel(objectives[0]), StringComparison.OrdinalIgnoreCase))
+            .Select(skill => skill.Name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (conflated.Length == 0) return report;
+
+        var issue = new QualityIssue("SKILL_OBJECTIVE_CONFLATION", "REVIEW", "lesson",
+            $"Xác nhận ranh giới giữa kỹ năng và mục tiêu cho: {string.Join(", ", conflated)}");
+        return report with
+        {
+            State = report.State == "BLOCKED" ? "BLOCKED" : "NEEDS_REVIEW",
+            Issues = [.. report.Issues, issue]
+        };
+    }
+
+    private static string NormalizedLabel(string? value) => Regex.Replace(value ?? "", @"\s+", " ").Trim();
 
     public static void RequireReview(BlueprintLesson row)
     {

@@ -6,6 +6,38 @@ namespace TPAI.Tests;
 
 public class LessonQualityTests
 {
+    [Fact]
+    public void Skill_that_duplicates_its_only_objective_requires_academic_review()
+    {
+        var skill = "Identify the main claim";
+        var row = Row() with
+        {
+            GradeNineMath = false,
+            SkillProposals = [new BlueprintSkillProposal(skill, [skill])],
+            Resolution = null
+        };
+
+        var report = LessonQuality.Review(row);
+
+        Assert.Equal("NEEDS_REVIEW", report.State);
+        Assert.Contains(report.Issues, issue => issue.Code == "SKILL_OBJECTIVE_CONFLATION" && issue.Severity == "REVIEW");
+    }
+
+    [Fact]
+    public void Distinct_skill_and_objective_do_not_trigger_conflation_review()
+    {
+        var row = Row() with
+        {
+            GradeNineMath = false,
+            SkillProposals = [new BlueprintSkillProposal("Parabola features", ["Identify the vertex and axis of symmetry"])],
+            Resolution = null
+        };
+
+        var report = LessonQuality.Review(row);
+
+        Assert.DoesNotContain(report.Issues, issue => issue.Code == "SKILL_OBJECTIVE_CONFLATION");
+    }
+
     [Theory]
     [InlineData("figure", "{\"type\":\"line\",\"data\":{\"datasets\":[]}}")]
     [InlineData("interactive", "<script>alert(1)</script>")]
