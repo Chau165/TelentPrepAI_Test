@@ -30,6 +30,16 @@ dotnet test backend/src/TPAI.Tests/TPAI.Tests.csproj --no-restore --logger 'cons
 
 Kết quả focused cuối là 11 passed, 0 failed. Kết quả full suite cuối trên baseline hiện hành là 219 passed, 0 failed, 7 skipped.
 
+## Frontend
+
+```powershell
+npm ci --no-audit --no-fund
+npm test -- --reporter=dot
+npm run build
+```
+
+`npm ci` cài theo lockfile. Vitest đạt 13 test files, 127 passed. TypeScript check và Vite production build thành công, 1.935 modules transformed. npm có cảnh báo install script của `esbuild` đang chờ approval theo cấu hình, dù test và build đều hoàn tất thành công. `node_modules` và `dist` là output local bị ignore, không nằm trong commit.
+
 ## Giới hạn kiểm chứng
 
 Coverage hiện tại vẫn dựa vào chuỗi nguyên văn/đoạn sáu từ, target parser vẫn dựa vào pattern dòng, và heuristic phủ định không phân tích cú pháp. Fixture tổng hợp kiểm tra logic regression, không đo độ bao phủ tài liệu gốc. PDF thật được dùng để kiểm tra trích xuất thủ công, không có output sinh hiện hành để tính source coverage/taxonomy precision.
