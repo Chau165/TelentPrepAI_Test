@@ -186,12 +186,12 @@ public static class BlueprintBook
         var compactText = CompactComparison(trimmed);
         var hasSourceMatch = matches.Any(match => CompactComparison(match.Snippet) is { Length: > 0 } snippet &&
             compactText.Contains(snippet, StringComparison.Ordinal));
-        var hasAnchor = block != null && block.SourceAnchors.Any(anchor =>
+        var hasSupportingAnchor = block != null && block.SourceAnchors.Any(anchor =>
             LessonBlock.Field(anchor, "kind") == "kb" && (lesson.Kb is null || LessonBlock.Field(anchor, "kb_name") == lesson.Kb) &&
-            CompactComparison(LessonBlock.Field(anchor, "snippet")) is { Length: > 0 });
-        if (edited && (matches.Length > 0 || hasAnchor)) return "SOURCE_PARAPHRASED";
-        if (hasSourceMatch) return "SOURCE_DERIVED";
-        if (hasAnchor) return "SOURCE_DERIVED";
+            CompactComparison(LessonBlock.Field(anchor, "snippet")) is { Length: > 0 } snippet &&
+            compactText.Contains(snippet, StringComparison.Ordinal));
+        if (edited && (matches.Length > 0 || hasSupportingAnchor)) return "SOURCE_PARAPHRASED";
+        if (hasSourceMatch || hasSupportingAnchor) return "SOURCE_DERIVED";
         return "UNVERIFIED";
     }
 
