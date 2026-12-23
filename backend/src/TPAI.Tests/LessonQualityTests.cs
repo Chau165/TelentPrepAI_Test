@@ -318,10 +318,24 @@ public class LessonQualityTests
     {
         var original = Row();
         var match = new CoverageItem(1,"A",original.Blocks[0].Text,"MISSING",[]);
-        Assert.Equal("COVERED",SourceCoverage.Evaluate([match],[original])[0].State);
-        Assert.Equal("PARTIAL",SourceCoverage.Evaluate([match with { Excerpt = match.Excerpt+" câu hỏi khác" }],[original])[0].State);
+        Assert.Equal("NEEDS_REVIEW",SourceCoverage.Evaluate([match],[original])[0].State);
+        Assert.Equal("NEEDS_REVIEW",SourceCoverage.Evaluate([match with { Excerpt = match.Excerpt+" câu hỏi khác" }],[original])[0].State);
         Assert.Equal("NOT_VERIFIABLE",new SourceCoverage([]).Targets()[0].State);
         var header = JsonSerializer.SerializeToElement(new { blocks = new[] { new { type="text",payload=new { body="# "+new string('x',350) } } } });
         Assert.False(BookContentExtractor.IsSubstantive(BookContentExtractor.ExtractLessons(header)));
+    }
+
+    [Fact]
+    public void Unassessed_coverage_cannot_be_overridden_by_a_generic_review_note()
+    {
+        var row = Row() with
+        {
+            Coverage = [new CoverageItem(1, "Phương trình", "Giải phương trình bậc hai", "NEEDS_REVIEW", [])]
+        };
+
+        var report = LessonQuality.Review(row);
+
+        Assert.Equal("BLOCKED", report.State);
+        Assert.Contains(report.Issues, issue => issue.Code == "COVERAGE_ASSESSMENT" && issue.Severity == "BLOCKER");
     }
 }
