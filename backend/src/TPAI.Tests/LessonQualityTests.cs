@@ -14,13 +14,14 @@ public class LessonQualityTests
         {
             GradeNineMath = false,
             SkillProposals = [new BlueprintSkillProposal(skill, [skill])],
-            Resolution = null
+            Resolution = new(Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122"), DateTime.UtcNow, "Đã xem xét.")
         };
 
         var report = LessonQuality.Review(row);
 
-        Assert.Equal("NEEDS_REVIEW", report.State);
-        Assert.Contains(report.Issues, issue => issue.Code == "SKILL_OBJECTIVE_CONFLATION" && issue.Severity == "REVIEW");
+        Assert.Equal("BLOCKED", report.State);
+        Assert.Contains(report.Issues, issue => issue.Code == "SKILL_OBJECTIVE_CONFLATION" && issue.Severity == "BLOCKER");
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(row));
     }
 
     [Fact]
