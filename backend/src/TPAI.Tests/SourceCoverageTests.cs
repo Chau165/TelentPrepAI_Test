@@ -6,6 +6,8 @@ namespace TPAI.Tests;
 
 public sealed class SourceCoverageTests
 {
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
     public sealed record CoverageFixture(string Subject, string Requirement, string LessonText, string ExpectedState);
 
     public static IEnumerable<object[]> EducationalDocumentFixtures =>
@@ -28,7 +30,15 @@ public sealed class SourceCoverageTests
 
         var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
 
-        Assert.Equal(fixture.ExpectedState, coverage.State);
+        using var assessment = JsonDocument.Parse(JsonSerializer.Serialize(coverage, WebJson));
+        var expectedTextMatch = fixture.ExpectedState switch
+        {
+            "COVERED" => "EXACT",
+            "PARTIAL" => "PARTIAL",
+            _ => "NONE"
+        };
+        Assert.Equal(expectedTextMatch, assessment.RootElement.GetProperty("textMatch").GetString());
+        Assert.Equal(fixture.Requirement.Length == 0 ? "NOT_VERIFIABLE" : "NEEDS_REVIEW", coverage.State);
     }
 
     [Fact]
@@ -47,7 +57,8 @@ public sealed class SourceCoverageTests
         var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
 
         Assert.Equal("NEEDS_REVIEW", coverage.State);
-        Assert.Equal("EXACT", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("textMatch").GetString());
+        using var assessment = JsonDocument.Parse(JsonSerializer.Serialize(coverage, WebJson));
+        Assert.Equal("EXACT", assessment.RootElement.GetProperty("textMatch").GetString());
         Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("sourceAlignment").GetString());
         Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("instructionalCoverage").GetString());
         Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("academicCorrectness").GetString());
@@ -68,7 +79,8 @@ public sealed class SourceCoverageTests
         var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
 
         Assert.Equal("NEEDS_REVIEW", coverage.State);
-        Assert.Equal("NONE", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("textMatch").GetString());
+        using var assessment = JsonDocument.Parse(JsonSerializer.Serialize(coverage, WebJson));
+        Assert.Equal("NONE", assessment.RootElement.GetProperty("textMatch").GetString());
     }
 
     [Fact]
@@ -156,7 +168,7 @@ public sealed class SourceCoverageTests
 
         var coverage = SourceCoverage.Evaluate([sourceRequirement], [lesson]).Single();
 
-        Assert.Equal("MISSING", coverage.State);
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
         Assert.Empty(coverage.Blocks);
     }
 
@@ -184,7 +196,7 @@ public sealed class SourceCoverageTests
 
         var coverage = SourceCoverage.Evaluate([sourceRequirement], [lesson]).Single();
 
-        Assert.Equal("MISSING", coverage.State);
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
         Assert.Empty(coverage.Blocks);
     }
 
@@ -203,7 +215,7 @@ public sealed class SourceCoverageTests
 
         var coverage = SourceCoverage.Evaluate([sourceRequirement], [lesson]).Single();
 
-        Assert.Equal("MISSING", coverage.State);
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
         Assert.Empty(coverage.Blocks);
     }
 
@@ -222,7 +234,8 @@ public sealed class SourceCoverageTests
 
         var coverage = SourceCoverage.Evaluate([sourceRequirement], [lesson]).Single();
 
-        Assert.Equal("COVERED", coverage.State);
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
+        Assert.Equal("EXACT", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("textMatch").GetString());
         Assert.Equal(["1/block-1"], coverage.Blocks);
     }
 
@@ -250,7 +263,7 @@ public sealed class SourceCoverageTests
 
         var coverage = SourceCoverage.Evaluate([sourceRequirement], [lesson]).Single();
 
-        Assert.Equal("MISSING", coverage.State);
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
         Assert.Empty(coverage.Blocks);
     }
 }
