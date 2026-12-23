@@ -441,8 +441,7 @@ public static class BlueprintBook
             .Concat(ArrayItems(page, "blocks").SelectMany(block => ArrayItems(block, "source_anchors")))
             .Where(anchor => Field(anchor, "kind") == "kb").ToArray();
         if (anchors.Any(anchor =>
-            (Field(anchor, "kb_name") is { Length: > 0 } name && name != kb) ||
-            (Field(anchor, "ref") is var reference && reference.StartsWith("tpai-", StringComparison.Ordinal) && reference != kb)))
+            Field(anchor, "kb_name") is { Length: > 0 } name && name != kb))
             throw new AcademicValidationException("Trang hoặc chương tham chiếu KB ngoài tài liệu đã chọn.");
 
         // Never repair a partial explicit proposal by guessing its missing fields.
