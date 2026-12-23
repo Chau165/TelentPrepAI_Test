@@ -25,11 +25,11 @@ public static class LessonQuality
             .ToArray();
         if (conflated.Length == 0) return report;
 
-        var issue = new QualityIssue("SKILL_OBJECTIVE_CONFLATION", "REVIEW", "lesson",
-            $"Xác nhận ranh giới giữa kỹ năng và mục tiêu cho: {string.Join(", ", conflated)}");
+        var issue = new QualityIssue("SKILL_OBJECTIVE_CONFLATION", "BLOCKER", "lesson",
+            $"Skill và learning objective phải được phân tách trước khi phê duyệt: {string.Join(", ", conflated)}");
         return report with
         {
-            State = report.State == "BLOCKED" ? "BLOCKED" : "NEEDS_REVIEW",
+            State = "BLOCKED",
             Issues = [.. report.Issues, issue]
         };
     }
