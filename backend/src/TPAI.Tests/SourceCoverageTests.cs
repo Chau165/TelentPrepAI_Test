@@ -103,6 +103,36 @@ public sealed class SourceCoverageTests
     }
 
     [Fact]
+    public void Coverage_requires_audited_source_instructional_and_correctness_assessments()
+    {
+        const string sourceExcerpt = "Xác định đỉnh của đồ thị y = x² - 4x + 1 bằng công thức x = -b/(2a).";
+        var target = JsonSerializer.Deserialize<CoverageItem>(JsonSerializer.Serialize(new
+        {
+            PdfPage = 1,
+            Label = "Hàm số bậc hai",
+            Excerpt = sourceExcerpt,
+            State = "NEEDS_REVIEW",
+            Blocks = new[] { "1/block-1" },
+            SourceAlignment = "SUPPORTED",
+            InstructionalCoverage = "COVERED",
+            AcademicCorrectness = "CORRECT",
+            ReviewedBy = Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122"),
+            ReviewedAt = new DateTime(2026, 12, 18, 8, 0, 0, DateTimeKind.Utc),
+            ReviewNote = "Đã đối chiếu nội dung, cách dạy và phép tính."
+        }), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var lesson = new BlueprintLesson(
+            Guid.NewGuid(), "Đại số", "Hàm số", "Tìm tọa độ đỉnh", "Xác định tọa độ đỉnh", [],
+            "Chương 1", "Bài 1", sourceExcerpt, false, Guid.NewGuid(), "source.pdf", "hash", "book", "1", "source")
+        {
+            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [], sourceExcerpt, null)]
+        };
+
+        var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
+
+        Assert.Equal("COVERED", coverage.State);
+    }
+
+    [Fact]
     public void Explicitly_negated_exact_requirement_is_not_reported_as_covered()
     {
         var sourceRequirement = new CoverageItem(
