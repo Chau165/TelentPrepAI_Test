@@ -89,4 +89,27 @@ public sealed class AcademicVerificationTests
 
         Assert.Equal(AcademicVerificationStatus.INCORRECT, record.Status);
     }
+
+    [Fact]
+    public void Oversized_claim_and_evidence_are_rejected_before_hashing()
+    {
+        var oversizedClaim = Numeric() with { Claim = new string('x', 100_001) };
+        var oversizedEvidence = Numeric(evidenceReference: new string('x', 2_001));
+
+        Assert.Throws<ArgumentException>(() =>
+            AcademicVerificationEngine.Verify(oversizedClaim, "numeric-v1", VerifiedAt));
+        Assert.Throws<ArgumentException>(() =>
+            AcademicVerificationEngine.Verify(oversizedEvidence, "numeric-v1", VerifiedAt));
+    }
+
+    [Fact]
+    public void Unparseable_values_remain_inconclusive_and_verifier_version_invalidates_the_hash()
+    {
+        var invalid = AcademicVerificationEngine.Verify(Numeric(claimed: "Infinity"), "numeric-v1", VerifiedAt);
+        var first = AcademicVerificationEngine.Verify(Numeric(), "numeric-v1", VerifiedAt);
+        var second = AcademicVerificationEngine.Verify(Numeric(), "numeric-v2", VerifiedAt);
+
+        Assert.Equal(AcademicVerificationStatus.INCONCLUSIVE, invalid.Status);
+        Assert.NotEqual(first.ContentHash, second.ContentHash);
+    }
 }
