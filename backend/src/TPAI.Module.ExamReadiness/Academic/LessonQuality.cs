@@ -24,6 +24,9 @@ public static class LessonQuality
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var issues = report.Issues.ToList();
+        foreach (var issue in row.ContractIssues)
+            if (!issues.Any(existing => existing.Code == issue.Code && existing.BlockId == issue.BlockId))
+                issues.Add(issue);
         var approvedTaxonomyHasAudit = row.TaxonomyStatus == "APPROVED" && row.TaxonomyReviewedBy is not null &&
             row.TaxonomyReviewedBy != Guid.Empty && row.TaxonomyReviewedAt is not null &&
             !string.IsNullOrWhiteSpace(row.TaxonomyReviewNote);

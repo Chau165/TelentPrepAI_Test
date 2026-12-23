@@ -18,6 +18,8 @@ public sealed class NativeDeepTutorTests
         public string KnowledgeBase = kb;
         public string Mode = "ready";
         public string UserIntent = "";
+        public bool? AutoCompile;
+        public bool ChangeContentOnRepair;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -37,20 +39,26 @@ public sealed class NativeDeepTutorTests
                     case var readiness when readiness == $"/api/knowledge-bases/{KnowledgeBase}/indexing-readiness":
                         return new { embedding_configured = true };
                     case "/api/books": Created++; return new { id = "bk_a", proposal = new { title = Topic } };
-                    case "/api/books/confirm-proposal" or "/api/books/confirm-spine": Confirmed++; return new { };
+                    case "/api/books/confirm-proposal": Confirmed++; return new { };
+                    case "/api/books/confirm-spine":
+                        Confirmed++;
+                        using (var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync(ct).GetAwaiter().GetResult()))
+                            AutoCompile = body.RootElement.GetProperty("auto_compile").GetBoolean();
+                        return new { };
                     case "/api/books/bk_a/spine":
                         return new { spine = new { book_id = "bk_a", chapters = new[] {
                             new { id = "ch_a", title = Topic, content_type = "concept",
-                                learning_objectives = new[] { Objective }, page_ids = new[] { "pg_a" } }
+                                learning_objectives = Mode == "incident-empty-objectives" ? Array.Empty<string>() : new[] { Objective }, page_ids = new[] { "pg_a" } }
                         } } };
                     case "/api/books/compile-page": Compiled++; goto case "/api/books/bk_a/pages/pg_a";
                     case "/api/books/bk_a/pages/pg_a":
                         return new { page = new {
                             id = Mode == "wrong" ? "pg_b" : "pg_a", book_id = "bk_a", chapter_id = "ch_a",
                             title = Topic, status = "ready", content_type = "concept",
-                            learning_objectives = Mode == "missing" ? Array.Empty<string>() : new[] { Mode == "unsupported" ? "Mục tiêu ngoài chương" : Objective },
+                            learning_objectives = Mode is "missing" or "incident-empty-objectives" ? Array.Empty<string>() : new[] { Mode == "unsupported" ? "Mục tiêu ngoài chương" : Objective },
                             blocks = new object[] { new { id="intro", type = "section", status = "ready",
-                                payload = new { intro = Evidence + " Khi a dương, parabol mở lên. Khi a âm, parabol mở xuống. Hãy xác định chiều mở khi a bằng hai." },
+                                payload = new { intro = Evidence + " Khi a dương, parabol mở lên. Khi a âm, parabol mở xuống. Hãy xác định chiều mở khi a bằng hai." +
+                                    (ChangeContentOnRepair ? " Phần nội dung mới từ DeepTutor." : "") },
                                 source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : KnowledgeBase,
                                     @ref = Mode == "segment-ref" ? "tpai-document-segment-17" : null,
                                     snippet = Mode == "empty" ? "" : Evidence } }
@@ -68,11 +76,7 @@ public sealed class NativeDeepTutorTests
     }
 
     [Theory]
-    [InlineData("missing")]
-    [InlineData("foreign")]
     [InlineData("wrong")]
-    [InlineData("empty")]
-    [InlineData("unsupported")]
     [InlineData("unavailable")]
     [InlineData("segment-ref")]
     public async Task Native_page_requires_evidence_and_resumes_same_book(string mode)
@@ -120,6 +124,95 @@ public sealed class NativeDeepTutorTests
             Assert.Equal((1, 2, 0), (books.Created, books.Confirmed, books.Compiled));
             var completed = Assert.Single(await staging.ListJobsAsync(default));
             Assert.Equal((failed.Id, "COMPLETED", 1), (completed.Id, completed.Status, completed.CreatedDraftUnits));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("missing", "PAGE_OBJECTIVES_MISSING")]
+    [InlineData("foreign", "SOURCE_ANCHOR_INVALID")]
+    [InlineData("empty", "SOURCE_ANCHOR_INVALID")]
+    [InlineData("unsupported", "OBJECTIVE_ALIGNMENT_UNRESOLVED")]
+    public async Task Academic_contract_gaps_keep_a_blocked_draft_without_inference(string mode, string issueCode)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            var books = new Books(source.KnowledgeBaseName) { Mode = mode };
+            using var http = new HttpClient(books);
+            var client = new DeepTutorClient(http, new DeepTutorOptions { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+
+            var row = Assert.Single(await BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null), staging, client, client, default));
+
+            Assert.Contains(row.ContractIssues, issue => issue.Code == issueCode);
+            Assert.Equal("BLOCKED", row.Quality!.State);
+            Assert.False(books.AutoCompile);
+            Assert.Equal(0, books.Compiled);
+            Assert.Equal("COMPLETED", Assert.Single(await staging.ListJobsAsync(default)).Status);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Incident_empty_objectives_keep_content_as_blocked_review_draft()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            var books = new Books(source.KnowledgeBaseName) { Mode = "incident-empty-objectives" };
+            using var http = new HttpClient(books);
+            var client = new DeepTutorClient(http, new DeepTutorOptions { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+
+            var rows = await BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null), staging, client, client, default);
+            var row = Assert.Single(rows);
+
+            Assert.Equal("UNRESOLVED", row.TaxonomyStatus);
+            Assert.Empty(row.Objective);
+            Assert.Contains(row.Quality!.Issues, issue => issue.Code == "PAGE_OBJECTIVES_MISSING");
+            Assert.Contains(row.Quality.Issues, issue => issue.Code == "CHAPTER_OBJECTIVES_MISSING");
+            Assert.Equal("BLOCKED", row.Quality.State);
+            Assert.False(books.AutoCompile);
+            Assert.Equal(0, books.Compiled);
+            var job = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal(("COMPLETED", 1), (job.Status, job.CreatedDraftUnits));
+
+            books.Mode = "ready";
+            books.ChangeContentOnRepair = true;
+            var repairedFlow = flow with { Revision = 1 };
+            await Assert.ThrowsAsync<AcademicValidationException>(() => BlueprintBook.Generate(repairedFlow,
+                [row with { Locked = true }],
+                new(1, source.Id, null, null, null, "REPAIR_METADATA", GenerationJobId: job.Id),
+                staging, client, client, default));
+            Assert.Equal("COMPLETED", Assert.Single(await staging.ListJobsAsync(default)).Status);
+            var repaired = Assert.Single(await BlueprintBook.Generate(repairedFlow, rows,
+                new(1, source.Id, null, null, null, "REPAIR_METADATA", GenerationJobId: job.Id), staging, client, client, default));
+            Assert.Equal(row.Id, repaired.Id);
+            Assert.Equal(row.Body, repaired.Body);
+            Assert.DoesNotContain(repaired.ContractIssues, issue => issue.Code is "PAGE_OBJECTIVES_MISSING" or "CHAPTER_OBJECTIVES_MISSING");
+            Assert.NotEqual(row.DeepTutorProvenance!.PageResponseSha256, repaired.DeepTutorProvenance!.PageResponseSha256);
+            Assert.Equal(row.DeepTutorProvenance.PageResponseSha256, repaired.DeepTutorProvenance.ContentPageResponseSha256);
+            var updatedJob = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal(job.Id, updatedJob.Id);
+            Assert.Equal(2, Assert.Single(updatedJob.BlueprintPageCheckpoints).BlueprintRevision);
+            Assert.Equal(row.Body, Assert.Single(updatedJob.BlueprintPageCheckpoints).Lesson.Body);
         }
         finally { root.Delete(true); }
     }

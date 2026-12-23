@@ -93,7 +93,6 @@ public static class SchoolDirectory
     internal static async Task<IResult> Search(ExamReadinessDbContext db, string? q, string? province, string? level, CancellationToken ct)
     {
         var profiles = await db.Database.SqlQuery<Profile>($"SELECT * FROM dbo.school_directory_profiles").ToDictionaryAsync(p => p.SchoolId, ct);
-        var used = profiles.Values.Select(p => p.SourceId).Where(id => id != null).ToHashSet(StringComparer.Ordinal);
         var local = await db.Schools.AsNoTracking().Where(s => s.IsActive).ToListAsync(ct);
         var entries = local.Select(s =>
         {
@@ -104,7 +103,7 @@ public static class SchoolDirectory
                 p?.SourceUpdatedAt?.ToString("yyyy-MM-dd") ?? source?.Updated, p?.LevelCode ?? "OTHER",
                 p?.SourceUrl ?? source?.Url, p?.Verification ?? "UNVERIFIED", p?.SourceProvider ?? source?.Provider,
                 p?.SourceId ?? source?.ProviderId ?? source?.Id, p?.SourceVersion ?? source?.Version, source?.Sources);
-        }).Concat(Schools.Where(s => !used.Contains(s.Id) && !used.Contains(s.ProviderId ?? s.Id)));
+        });
         return Results.Ok(entries.Where(s => (string.IsNullOrEmpty(province) || s.Province == province)
             && (string.IsNullOrEmpty(level) || s.Level == level) && Matches(s.Name + " " + s.Area + " " + s.Id, q ?? ""))
             .OrderBy(s => s.Name).Take(60));

@@ -20,5 +20,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Update="Fixtures\source-coverage-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\deeptutor-objectives-incident-20261223.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

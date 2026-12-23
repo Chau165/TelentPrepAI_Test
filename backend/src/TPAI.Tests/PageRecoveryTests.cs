@@ -54,7 +54,7 @@ public sealed class PageRecoveryTests : IDisposable
     {
         engine.States.Enqueue(status);
         engine.Failure = failure;
-        var error = await Assert.ThrowsAsync<AcademicValidationException>(() => Run());
+        var error = await Assert.ThrowsAnyAsync<AcademicValidationException>(() => Run());
         Assert.Contains(expected, error.Message);
         var job = Job();
         Assert.Equal("FAILED", job.Status);
@@ -74,7 +74,8 @@ public sealed class PageRecoveryTests : IDisposable
     {
         engine.Failure = "rate_limit";
         engine.States = new(["partial", "partial", "ready"]);
-        await Assert.ThrowsAsync<AcademicValidationException>(() => Run());
+        await Assert.ThrowsAnyAsync<AcademicValidationException>(() => Run());
+        Assert.Equal("TRANSIENT_PROVIDER", Job().LastFailureKind);
         engine.BookStatus = "ready";
         Assert.Single(await Run());
         Assert.Equal(1, engine.Compiles);
@@ -82,11 +83,37 @@ public sealed class PageRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task Resume_checkpoint_keeps_completed_page_and_reuses_stable_lesson_id()
+    {
+        engine.TwoPages = true;
+        engine.Failure = "rate_limit";
+        engine.FailingPage = "page2";
+        engine.BookStatus = "ready";
+
+        await Assert.ThrowsAnyAsync<AcademicValidationException>(() => Run());
+        var checkpointed = Job();
+        Assert.Equal(1, checkpointed.CreatedDraftUnits);
+        Assert.Equal("page", Assert.Single(checkpointed.BlueprintPageCheckpoints).PageId);
+        var stableId = Assert.Single(checkpointed.BlueprintPageCheckpoints).Lesson.Id;
+
+        engine.Failure = null;
+        edit = edit! with { GenerationMode = "RESUME_CHECKPOINT" };
+        var resumed = await Run();
+
+        Assert.Equal(2, resumed.Length);
+        Assert.Equal(stableId, resumed.Single(row => row.Page == "page").Id);
+        Assert.Equal(1, engine.PageReads["page"]);
+        Assert.Equal(2, engine.PageReads["page2"]);
+        Assert.Equal(1, engine.Creates);
+        Assert.Equal(2, Job().CreatedDraftUnits);
+    }
+
+    [Fact]
     public async Task Paused_book_is_not_restarted()
     {
         engine.States.Enqueue("pending");
         engine.BookStatus = "paused";
-        await Assert.ThrowsAsync<AcademicValidationException>(() => Run());
+        await Assert.ThrowsAnyAsync<AcademicValidationException>(() => Run());
         Assert.Contains("đã dừng", Job().LastError);
         Assert.Equal(0, engine.Compiles);
     }
@@ -108,7 +135,7 @@ public sealed class PageRecoveryTests : IDisposable
     {
         engine.TimeoutSeconds = 1;
         engine.States.Enqueue("generating");
-        await Assert.ThrowsAsync<AcademicValidationException>(() => Run());
+        await Assert.ThrowsAnyAsync<AcademicValidationException>(() => Run());
         Assert.Contains("Quá thời gian", Job().LastError);
         Assert.Equal(0, engine.Compiles);
         Assert.Single(await Run());
@@ -136,6 +163,9 @@ public sealed class PageRecoveryTests : IDisposable
         public int Creates, Compiles;
         public int TimeoutSeconds = 30;
         public HttpStatusCode? PageError;
+        public bool TwoPages;
+        public string? FailingPage;
+        public Dictionary<string, int> PageReads = new(StringComparer.Ordinal);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -149,19 +179,27 @@ public sealed class PageRecoveryTests : IDisposable
                 "health" or "confirm-proposal" or "confirm-spine" => new { },
                 "books" => new { id = "book", proposal = new { count = ++Creates } },
                 "book" => new { book = new { status = BookStatus }, generation = new { working = BookStatus == "compiling" } },
-                "spine" => new { spine = new { chapters = new[] { new { id = "ch", title = "Đại số", page_ids = new[] { "page" } } } } },
+                "spine" => new { spine = new { chapters = new[] { new { id = "ch", title = "Đại số", page_ids = TwoPages ? new[] { "page", "page2" } : new[] { "page" } } } } },
                 "compile-page" => new { count = ++Compiles },
-                "page" => new { page = new {
-                    id = "page", chapter_id = "ch", book_id = "book", title = "Hàm số",
-                    status = States.TryDequeue(out var state) ? state : "ready",
-                    domain = "Toán", topic = "Đại số", skills = new[] { new { name = "Vẽ", objectives = new[] { "Vẽ đồ thị" } } },
-                    blocks = new[] { new { id = "block", status = Failure == null ? "ready" : "error",
-                        error = Failure == null ? "" : "private", metadata = new { failure = Failure == null ? null : new { kind = Failure } },
-                        payload = new { text = new string('a', 250) } } }
-                } },
+                var page when page.StartsWith("page", StringComparison.Ordinal) => new { page = Page(page) },
                 _ => throw new InvalidOperationException()
             };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) });
+
+            object Page(string page)
+            {
+                PageReads[page] = PageReads.GetValueOrDefault(page) + 1;
+                var failed = Failure != null && (FailingPage == null || page == FailingPage);
+                return new
+                {
+                    id = page, chapter_id = "ch", book_id = "book", title = "Hàm số",
+                    status = States.TryDequeue(out var state) ? state : failed ? "partial" : "ready",
+                    domain = "Toán", topic = "Đại số", skills = new[] { new { name = "Vẽ", objectives = new[] { "Vẽ đồ thị" } } },
+                    blocks = new[] { new { id = "block", status = failed ? "error" : "ready",
+                        error = failed ? "private" : "", metadata = new { failure = failed ? new { kind = Failure } : null },
+                        payload = new { text = new string('a', 250) } } }
+                };
+            }
         }
     }
 }

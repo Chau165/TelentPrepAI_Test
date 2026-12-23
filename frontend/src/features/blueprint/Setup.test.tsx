@@ -29,7 +29,7 @@ it('chỉ gợi ý mã địa giới sau khi chọn địa điểm và yêu cầ
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(<QueryClientProvider client={client}><Setup create={create} /></QueryClientProvider>);
 
-  await user.click(screen.getByRole('button', { name: '+ Thêm trường còn thiếu' }));
+  await user.click(screen.getByRole('button', { name: '+ Thêm trường mới' }));
   await user.type(screen.getByLabelText('Tên trường và khu vực'), 'THPT A');
   await user.click(screen.getByRole('button', { name: 'Tìm trên Google Maps' }));
   await user.click(await screen.findByRole('button', { name: /THPT A/ }));
@@ -45,11 +45,10 @@ it('chỉ gợi ý mã địa giới sau khi chọn địa điểm và yêu cầ
   await user.click(screen.getByRole('checkbox', { name: /đã đối chiếu độc lập/ }));
   await user.type(screen.getByPlaceholderText('Tuyển sinh lớp 10'), 'Kỳ thi');
   await user.type(screen.getByPlaceholderText('Toán'), 'Toán');
-  await user.type(screen.getByPlaceholderText('Số văn bản hoặc đường dẫn công bố'), 'Quyết định 1');
-  fireEvent.submit(screen.getByRole('button', { name: /Lưu hồ sơ nháp/ }).closest('form')!);
+  await user.click(screen.getByRole('button', { name: /Lưu hồ sơ nháp/ }));
 
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
-    province: '31', ward: '10525', address: 'Địa chỉ đối chiếu độc lập', confirmSchoolData: true
+    province: '31', ward: '10525', address: 'Địa chỉ đối chiếu độc lập', confirmSchoolData: true, reference: ''
   }));
 });
 
@@ -69,7 +68,7 @@ it('hiển thị xã/phường ngay cả khi chưa chọn tỉnh, lọc theo ô 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Setup create={create} /></QueryClientProvider>);
 
-  await user.click(screen.getByRole('button', { name: '+ Thêm trường còn thiếu' }));
+  await user.click(screen.getByRole('button', { name: '+ Thêm trường mới' }));
 
   const wardTrigger = screen.getByRole('combobox', { name: 'Xã, phường' });
   expect(screen.queryByRole('searchbox', { name: 'Tìm xã, phường' })).toBeNull();
@@ -100,4 +99,37 @@ it('hiển thị xã/phường ngay cả khi chưa chọn tỉnh, lọc theo ô 
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
     province: '31', ward: '10525', address: 'Số 1 Phố Test', confirmSchoolData: true
   }));
+});
+
+it('tìm không dấu và chọn trường DB bằng bàn phím mà không yêu cầu xác minh tạo mới', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn();
+  const schoolId = 'f32827bc-cbdd-420f-9113-79e3e07a64e1';
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    const data = url.pathname.endsWith('/wards')
+      ? [{ province: '79', city: 'Thành phố Hồ Chí Minh', code: '76001', name: 'Phường Bến Nghé' }]
+      : [{ id: schoolId, name: 'Trường THPT Nguyễn Thị Minh Khai', address: 'Địa chỉ nội bộ', area: '', province: '79', level: 'THPT', url: '', updated: '', status: 'VERIFIED' }];
+    return new Response(JSON.stringify(data), { status: 200 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Setup create={create} /></QueryClientProvider>);
+
+  const search = screen.getByRole('combobox', { name: 'Tìm trường đã có trong hệ thống theo tên hoặc mã' });
+  await user.type(search, 'Nguyen Thi Minh Khai');
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Lọc trường theo tỉnh, thành phố' }), '79');
+  expect(await screen.findByText('Trường THPT Nguyễn Thị Minh Khai')).toBeInTheDocument();
+
+  search.focus();
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(screen.getByText('ĐÃ CHỌN TRONG HỆ THỐNG')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Địa chỉ đã xác nhận')).toBeNull();
+  expect(screen.queryByRole('listbox', { name: 'Kết quả tìm trường' })).toBeNull();
+  await user.type(screen.getByPlaceholderText('Tuyển sinh lớp 10'), 'Thi tuyển sinh');
+  await user.type(screen.getByPlaceholderText('Toán'), 'Toán');
+  await user.type(screen.getByPlaceholderText('Số văn bản hoặc đường dẫn công bố'), 'QĐ nội bộ');
+  fireEvent.submit(screen.getByRole('button', { name: /Lưu hồ sơ nháp/ }).closest('form')!);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ schoolId, name: 'Trường THPT Nguyễn Thị Minh Khai', confirmSchoolData: false }));
+  expect(fetchMock).toHaveBeenCalled();
 });

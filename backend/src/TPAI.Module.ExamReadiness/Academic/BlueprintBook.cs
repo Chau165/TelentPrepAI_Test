@@ -29,6 +29,8 @@ public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill
     public string? TaxonomyReviewNote { get; init; }
     public BlueprintSkillPrerequisiteProposal[] SkillPrerequisiteProposals { get; init; } = [];
     public BlueprintClaimEvidence[] ClaimEvidence { get; init; } = [];
+    public QualityIssue[] ContractIssues { get; init; } = [];
+    public DeepTutorPageProvenance? DeepTutorProvenance { get; init; }
 }
 public sealed record BlueprintSkillProposal(string Name, string[] Objectives);
 public sealed record BlueprintSkillPrerequisiteProposal(string SkillName, Guid PrerequisiteLessonId,
@@ -50,9 +52,13 @@ public sealed record BlueprintTaxonomyProposal(string Domain, string Topic, Blue
     public string[] Evidence { get; init; } = [];
     public string[] DomainCandidates { get; init; } = [];
     public string[] TopicCandidates { get; init; } = [];
+    public DeepTutorContractIssue[] ValidationIssues { get; init; } = [];
+    public string ContractVersion { get; init; } = "";
+    public string PageResponseSha256 { get; init; } = "";
 }
 public record BlueprintRevision(string Note, BlueprintLesson[] Lessons);
-public record BlueprintEdit(int Revision, Guid SourceId, Guid? Target, string? Feedback, BlueprintLesson[]? Lessons);
+public record BlueprintEdit(int Revision, Guid SourceId, Guid? Target, string? Feedback, BlueprintLesson[]? Lessons,
+    string GenerationMode = "AUTO", string? GenerationRequestId = null, Guid? GenerationJobId = null);
 public record FlowRow(Guid Id, Guid OwnerId, Guid SchoolId, Guid TrackId, Guid? CurriculumId, string Subject, byte Grade, short AcademicYear,
     int Revision, string History, DateTime CreatedAt, DateTime? ApprovedAt, DateTime? PublishedAt);
 
@@ -116,7 +122,9 @@ public static class BlueprintBook
         if (rows.Length is 0 or > 100 || rows.Any(r => r is null || r.Id == Guid.Empty || r.Requires == null ||
             r.TaxonomyStatus is not ("UNRESOLVED" or "PROPOSED" or "APPROVED" or "LEGACY_REVIEW") ||
             r.TaxonomyStatus != "UNRESOLVED" && (!NonEmpty(r.Domain, 150) || !NonEmpty(r.Topic, 150)) ||
-            r.TaxonomyStatus == "APPROVED" && !NonEmpty(r.Skill, 200) || !NonEmpty(r.Objective, 1000) ||
+            r.TaxonomyStatus == "APPROVED" && !NonEmpty(r.Skill, 200) || r.ContractIssues is null ||
+            !NonEmpty(r.Objective, 1000) && !((r.TaxonomyStatus == "UNRESOLVED" || r.TaxonomyStatus == "PROPOSED") &&
+                r.ContractIssues.Any(issue => issue.Code is "PAGE_OBJECTIVES_MISSING" or "PAGE_OBJECTIVES_MALFORMED")) ||
             !NonEmpty(r.Chapter, 500) || !NonEmpty(r.Title, 250) || !NonEmpty(r.Body, 100000) || r.Body.Trim().Length < 150 ||
             r.SkillPrerequisiteProposals is null || r.ClaimEvidence is null || !NonEmpty(r.Book, 256) ||
             !NonEmpty(r.Page, 256) || r.SourceId == Guid.Empty))
@@ -421,8 +429,49 @@ public static class BlueprintBook
 
     private static string Field(JsonElement el, string name) =>
         el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    private static Guid StablePageId(Guid jobId, string pageId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"blueprint-page:{jobId:N}:{pageId}")).AsSpan(0, 16));
+    private static BlueprintLesson RefreshContractMetadata(BlueprintLesson existing, BlueprintLesson refreshed)
+    {
+        var objectives = refreshed.OriginalTaxonomy?.Objectives ?? [];
+        var objective = string.IsNullOrWhiteSpace(existing.Objective) ? string.Join("\n", objectives) : existing.Objective;
+        var issues = (refreshed.ContractIssues ?? []).ToList();
+        var existingObjectives = existing.Objective.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (existingObjectives.Length > 0 && objectives.Length > 0 &&
+            existingObjectives.Any(value => !objectives.Contains(value, StringComparer.Ordinal)) &&
+            !issues.Any(issue => issue.Code == "OBJECTIVE_ALIGNMENT_UNRESOLVED"))
+            issues.Add(new QualityIssue("OBJECTIVE_ALIGNMENT_UNRESOLVED", "BLOCKER", "lesson",
+                "Mục tiêu hiện có không trùng mục tiêu trang DeepTutor vừa trả. Cần Quản lý học thuật đối chiếu."));
+
+        var taxonomyUpdated = existing.TaxonomyStatus == "UNRESOLVED" && refreshed.TaxonomyStatus == "PROPOSED";
+        var oldProvenance = existing.DeepTutorProvenance;
+        var newProvenance = refreshed.DeepTutorProvenance;
+        return existing with
+        {
+            Domain = taxonomyUpdated ? refreshed.Domain : existing.Domain,
+            Topic = taxonomyUpdated ? refreshed.Topic : existing.Topic,
+            Skill = taxonomyUpdated ? refreshed.Skill : existing.Skill,
+            Objective = objective,
+            OriginalTaxonomy = existing.TaxonomyStatus == "APPROVED" ? existing.OriginalTaxonomy : refreshed.OriginalTaxonomy,
+            SkillProposals = taxonomyUpdated ? refreshed.SkillProposals : existing.SkillProposals,
+            TaxonomyStatus = taxonomyUpdated ? "PROPOSED" : existing.TaxonomyStatus,
+            TaxonomyReviewedBy = taxonomyUpdated ? null : existing.TaxonomyReviewedBy,
+            TaxonomyReviewedAt = taxonomyUpdated ? null : existing.TaxonomyReviewedAt,
+            TaxonomyReviewNote = taxonomyUpdated ? null : existing.TaxonomyReviewNote,
+            ContractIssues = issues.ToArray(),
+            DeepTutorProvenance = newProvenance is null ? oldProvenance : newProvenance with
+            {
+                ContentSpineResponseSha256 = oldProvenance?.ContentSpineResponseSha256 is { Length: > 0 } contentSpine
+                    ? contentSpine : oldProvenance?.SpineResponseSha256 ?? "",
+                ContentPageResponseSha256 = oldProvenance?.ContentPageResponseSha256 is { Length: > 0 } contentPage
+                    ? contentPage : oldProvenance?.PageResponseSha256 ?? ""
+            },
+            Quality = null
+        };
+    }
     private static string[] Strings(JsonElement el, string name) =>
-        el.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().Select(x => x.GetString()!).ToArray() : [];
+        el.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array &&
+        list.EnumerateArray().All(x => x.ValueKind == JsonValueKind.String) ? list.EnumerateArray().Select(x => x.GetString()!).ToArray() : [];
     private static BlueprintSkillProposal[] SkillProposals(JsonElement page, JsonElement taxonomy)
     {
         var container = taxonomy.TryGetProperty("skills", out var list) ? list : page.TryGetProperty("skills", out var direct) ? direct : default;
@@ -436,32 +485,22 @@ public static class BlueprintBook
 
     private static BlueprintTaxonomyProposal PageTaxonomy(JsonElement page, JsonElement chapter, string subject, string kb)
     {
-        var anchors = ArrayItems(chapter, "source_anchors")
-            .Concat(ArrayItems(page, "source_anchors"))
-            .Concat(ArrayItems(page, "blocks").SelectMany(block => ArrayItems(block, "source_anchors")))
-            .Where(anchor => Field(anchor, "kind") == "kb").ToArray();
-        if (anchors.Any(anchor =>
-            Field(anchor, "kb_name") is { Length: > 0 } name && name != kb))
-            throw new AcademicValidationException("Trang hoặc chương tham chiếu KB ngoài tài liệu đã chọn.");
-
-        // Never repair a partial explicit proposal by guessing its missing fields.
-        if (page.EnumerateObject().Any(p => p.Name is "taxonomy" or "domain" or "knowledge_domain" or "topic" or "knowledge_topic" or "skills"))
-            return ParseTaxonomy(page, chapter);
-
-        // Native DeepTutor supplies objectives, not an independently classified taxonomy.
-        // Preserve them for review without turning subject, chapter or objective labels into canonical entities.
-        var objectives = Strings(page, "learning_objectives");
-        var chapterObjectives = Strings(chapter, "learning_objectives");
-        if (!anchors.Any(a => (Field(a, "kb_name") == kb || Field(a, "ref") == kb) && !string.IsNullOrWhiteSpace(Field(a, "snippet"))) ||
-            objectives.Length == 0 || objectives.Any(o => !NonEmpty(o, 200) || !chapterObjectives.Contains(o)) ||
-            !NonEmpty(Field(page, "title"), 250) || !NonEmpty(Field(chapter, "title"), 150))
-            throw new AcademicValidationException($"Trang {Field(page, "id")} thiếu căn cứ cho kỹ năng hoặc mục tiêu. Cần rà soát trang và nguồn trước khi thử lại.");
-
-        return new BlueprintTaxonomyProposal("", "", [], objectives)
+        _ = subject; // Không dùng môn học để tự gán Domain.
+        var chapterContract = DeepTutorContractNormalizer.NormalizeChapter(chapter);
+        var contract = DeepTutorContractNormalizer.NormalizePage(page, chapterContract,
+            Field(page, "id"), Field(page, "book_id"), kb);
+        var issues = contract.Issues;
+        return new BlueprintTaxonomyProposal(contract.Taxonomy.Domain, contract.Taxonomy.Topic,
+            contract.Taxonomy.Skills.Select(skill => new BlueprintSkillProposal(skill.Name, skill.Objectives)).ToArray(),
+            contract.LearningObjectives.Values.Select(objective => objective.Text).ToArray())
         {
-            ResolutionStatus = "UNRESOLVED",
-            Evidence = anchors.Select(anchor => Field(anchor, "snippet"))
-                .Where(text => !string.IsNullOrWhiteSpace(text)).Distinct(StringComparer.Ordinal).ToArray()
+            ResolutionStatus = contract.Taxonomy.Resolved ? "PROPOSED" : "UNRESOLVED",
+            Evidence = contract.SourceAnchors.Where(anchor => Field(anchor, "kind") == "kb" && Field(anchor, "kb_name") == kb)
+                .Select(anchor => Field(anchor, "snippet")).Where(text => !string.IsNullOrWhiteSpace(text))
+                .Distinct(StringComparer.Ordinal).ToArray(),
+            ValidationIssues = issues,
+            ContractVersion = contract.ContractVersion,
+            PageResponseSha256 = contract.ResponseSha256
         };
     }
 
@@ -474,8 +513,6 @@ public static class BlueprintBook
         if (topic.Length == 0) topic = Field(taxonomy, "knowledge_topic");
         var skills = SkillProposals(payload, taxonomy);
         var objectives = Strings(payload, "learning_objectives");
-        if (objectives.Length == 0) objectives = Strings(chapter, "learning_objectives");
-        if (objectives.Length == 0) objectives = skills.SelectMany(skill => skill.Objectives).ToArray();
         if (!NonEmpty(domain, 150) || !NonEmpty(topic, 150) || skills.Length == 0 ||
             skills.Any(skill => !NonEmpty(skill.Name, 200) || skill.Objectives.Length == 0) ||
             objectives.Length == 0 || objectives.Any(objective => !NonEmpty(objective, 1000)))
@@ -541,7 +578,7 @@ public static class BlueprintBook
                 token.ThrowIfCancellationRequested();
                 var json = await ai.GetPageAsync(book, page, token)
                     ?? throw new AcademicValidationException($"Không tìm thấy trang DeepTutor {page}.");
-                var payload = json.TryGetProperty("page", out var inner) ? inner : json;
+                var payload = DeepTutorContractNormalizer.UnwrapPage(json);
                 ValidatePageIdentity(payload, page, book, chapter);
                 var status = Field(payload, "status");
                 var failed = status is "partial" or "error";
@@ -550,16 +587,19 @@ public static class BlueprintBook
                     var issue = PageFailure(payload);
                     if (issue.Message == "") return json;
                     if (!failed || !retry || requested || !issue.Retry)
-                        throw new AcademicValidationException($"Trang {page}: {issue.Message}. " +
-                            (failed && issue.Retry ? "Thử lại sau khi dịch vụ phục hồi." : "Kiểm tra trang trong DeepTutor."));
+                        throw new DeepTutorPageFailureException($"Trang {page}: {issue.Message}. " +
+                            (failed && issue.Retry ? "Thử lại sau khi dịch vụ phục hồi." : "Kiểm tra trang trong DeepTutor."), issue.Retry);
                 }
                 else if (status is not ("planning" or "generating" or "pending"))
                     throw new AcademicValidationException($"Trạng thái trang {page} không hợp lệ.");
 
-                // confirm-spine schedules every page. Never race the book worker or override a pause.
+                // Tôn trọng tiến trình của sách, không gửi compile trùng hoặc bỏ qua trạng thái tạm dừng.
                 var snapshot = await ai.GetBookAsync(book, token)
                     ?? throw new AcademicValidationException("Không đọc được trạng thái sách DeepTutor.");
-                var info = snapshot.TryGetProperty("book", out var nested) ? nested : snapshot;
+                var bookContract = DeepTutorContractNormalizer.NormalizeBook(snapshot);
+                if (bookContract.Id.Length > 0 && bookContract.Id != book)
+                    throw new AcademicValidationException("Trạng thái DeepTutor không khớp sách hiện tại.");
+                var info = bookContract.Payload;
                 var state = Field(info, "status");
                 snapshot.TryGetProperty("generation", out var progress);
                 if (state is "paused" or "error" or "archived" || Field(progress, "pause_reason") != "")
@@ -580,7 +620,7 @@ public static class BlueprintBook
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new AcademicValidationException($"Quá thời gian chờ trang {page}. Thử lại để tiếp tục sách hiện tại.");
+            throw new DeepTutorPageFailureException($"Quá thời gian chờ trang {page}. Thử lại để tiếp tục sách hiện tại.", true);
         }
     }
 
@@ -590,7 +630,14 @@ public static class BlueprintBook
         var target = previous.FirstOrDefault(x => x.Id == change.Target);
         if (change.Target != null && (target == null || target.Locked || !NonEmpty(change.Feedback, 2000)))
             throw new AcademicValidationException("Chọn bài chưa khóa và nhập yêu cầu chỉnh sửa.");
-        if (target == null && previous.Any(x => x.SourceId == change.SourceId))
+        var mode = (change.GenerationMode ?? "AUTO").Trim().ToUpperInvariant();
+        if (mode is not ("AUTO" or "RETRY_TRANSIENT" or "RESUME_CHECKPOINT" or "REPAIR_METADATA" or "REGENERATE_NEW_VERSION"))
+            throw new AcademicValidationException("Hành động khôi phục không được hỗ trợ.");
+        if (mode == "REGENERATE_NEW_VERSION" && string.IsNullOrWhiteSpace(change.GenerationRequestId))
+            throw new AcademicValidationException("Tạo phiên bản mới cần mã yêu cầu idempotent.");
+        if (change.GenerationJobId.HasValue && mode != "REPAIR_METADATA")
+            throw new AcademicValidationException("Mã tác vụ gốc chỉ dùng khi rà lại metadata.");
+        if (target == null && mode != "REPAIR_METADATA" && previous.Any(x => x.SourceId == change.SourceId))
             throw new AcademicValidationException("Nguồn này đã có trong bản thiết kế.");
         var m = await Source(staging, target?.SourceId ?? change.SourceId, flow.OwnerId, ct);
         if (m.FlowId != flow.Id) throw new AcademicValidationException("Nguồn không thuộc hồ sơ.");
@@ -605,19 +652,55 @@ public static class BlueprintBook
             throw new AcademicValidationException("Bài đã rà soát. Hãy sửa thủ công từng khối để giữ phần đã xác nhận.");
         if (target != null) prompt += " Các lỗi cần sửa: " + string.Join(", ", LessonQuality.Review(target).Issues.Select(i => i.BlockId + "/" + i.Code).Take(12));
         if (target != null) prompt += $" Chỉ viết lại đúng bài {target.Title} trong chương {target.Chapter}, thuộc trang nguồn {target.Page}. Giữ nguyên tiêu đề và chương. Nội dung hiện tại: {target.Body[..Math.Min(4000, target.Body.Length)]}. Yêu cầu: {change.Feedback}";
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{flow.Revision}/{target?.Id}/{m.Id}/{prompt}")));
-        var job = await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct, blueprint: true);
-        if (job.CreatedBy != flow.OwnerId || (job.KnowledgeBaseName != null && job.KnowledgeBaseName != m.KnowledgeBaseName))
+        var keyInput = $"{flow.Revision}/{target?.Id}/{m.Id}/{prompt}";
+        if (mode == "REGENERATE_NEW_VERSION") keyInput += $"/new-version/{change.GenerationRequestId}";
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyInput)));
+        GenerationJobManifest? job = null;
+        if (mode == "REPAIR_METADATA")
+        {
+            Guid[] priorJobIds = change.GenerationJobId.HasValue
+                ? [change.GenerationJobId.Value]
+                : previous.Where(row => row.SourceId == m.Id && row.GenerationJobId.HasValue)
+                    .Select(row => row.GenerationJobId!.Value).Distinct().ToArray();
+            if (priorJobIds.Length != 1)
+                throw new AcademicValidationException("Không xác định duy nhất tác vụ DeepTutor cần rà lại metadata.");
+            job = await staging.GetJobAsync(priorJobIds[0], ct);
+            if (job is null)
+                throw new AcademicValidationException("Không tìm thấy tác vụ DeepTutor gốc để rà lại metadata.");
+        }
+        job ??= await staging.CreateJobAsync(flow.Id, flow.OwnerId, key, ct, blueprint: true);
+        if (job.CurriculumVersionId != flow.Id || job.Blueprint != true || job.CreatedBy != flow.OwnerId ||
+            (job.KnowledgeBaseName != null && job.KnowledgeBaseName != m.KnowledgeBaseName))
             throw new AcademicValidationException("Tác vụ không khớp người tạo hoặc nguồn tài liệu.");
+        if (job.ExternalBookId != null && job.SourceHash is { Length: > 0 } oldHash && oldHash != m.Sha256)
+            throw new AcademicValidationException("Nguồn đã thay đổi so với sách hiện tại. Hãy tạo phiên bản mới để tránh nối nội dung cũ với tài liệu mới.");
+        if (mode == "REPAIR_METADATA")
+        {
+            var existingRows = previous.Where(row => row.SourceId == m.Id).ToArray();
+            if (existingRows.Any(row => row.GenerationJobId != job.Id || row.Book != job.ExternalBookId || row.Locked) ||
+                existingRows.GroupBy(row => row.Page, StringComparer.Ordinal).Any(group => group.Count() != 1) ||
+                existingRows.DistinctBy(row => row.Id).Count() != existingRows.Length)
+                throw new AcademicValidationException("Bản nháp hiện tại đã khóa hoặc không khớp generation job cần rà lại metadata.");
+        }
+        if (mode == "RETRY_TRANSIENT" && (job.Status != "FAILED" || job.LastFailureKind != "TRANSIENT_PROVIDER"))
+            throw new AcademicValidationException("Chỉ có thể thử lại lỗi nhà cung cấp tạm thời.");
+        if (mode == "RESUME_CHECKPOINT" && !(job.BlueprintPageCheckpoints?.Any(checkpoint =>
+                checkpoint.FlowId == flow.Id && checkpoint.CreatedBy == flow.OwnerId &&
+                checkpoint.BlueprintRevision == flow.Revision + 1 && checkpoint.SourceHash == m.Sha256 &&
+                checkpoint.BookId == job.ExternalBookId) == true))
+            throw new AcademicValidationException("Không có checkpoint hợp lệ để tiếp tục.");
+        if (mode == "REPAIR_METADATA" && (job.ExternalBookId == null || job.Stage is not ("SPINE_CONFIRMED" or "COMPILING_PAGES" or "CONTENT_RETRIEVED" or "COMPLETED")))
+            throw new AcademicValidationException("Không tìm thấy sách đã xác nhận để rà soát metadata.");
         try
         {
             if (target != null && ++job.RepairAttempts > staging.MaxRepairAttempts)
                 throw new AcademicValidationException("Đã hết số lần thử sửa. Cần kiểm tra thủ công.");
-            var retry = job.Status == "FAILED" && job.Stage == "COMPILING_PAGES";
+            var retry = job.Status == "FAILED" && job.Stage == "COMPILING_PAGES" &&
+                (job.LastFailureKind == "TRANSIENT_PROVIDER" || string.IsNullOrWhiteSpace(job.LastFailureKind));
             job.BlueprintRevision = flow.Revision + 1;
             job.SourceId = m.Id;
             job.SourceHash = m.Sha256;
-            job.Status = "RUNNING"; job.LastError = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
+            job.Status = "RUNNING"; job.LastError = null; job.LastFailureKind = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
             await staging.SaveJobAsync(job, ct);
             if (!(await ingestion.GetKnowledgeHealthAsync(ct)).Healthy || !(await ai.GetBooksHealthAsync(ct)).Healthy)
                 throw new AcademicValidationException("DeepTutor chưa sẵn sàng. Kiểm tra dịch vụ rồi thử lại.");
@@ -642,14 +725,18 @@ public static class BlueprintBook
             }
             if (job.Stage == "PROPOSAL_CONFIRMED")
             {
-                await ai.ConfirmSpineAsync(book, null, ct);
+                var proposed = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("DeepTutor chưa trả đề cương để rà soát.");
+                var proposedSpine = DeepTutorContractNormalizer.NormalizeSpine(proposed, book);
+                if (proposedSpine.ChaptersState != DeepTutorFieldState.Populated || proposedSpine.Chapters.Length == 0)
+                    throw new AcademicValidationException("DeepTutor trả cấu trúc chương không hợp lệ. Chưa xác nhận hoặc biên dịch sách.");
+                // API đã ghim chỉ xếp trang chạy nền khi auto_compile=true.
+                await ai.ConfirmSpineAsync(book, proposedSpine.Payload, ct, autoCompile: false);
                 job.Stage = "SPINE_CONFIRMED"; await staging.SaveJobAsync(job, ct);
             }
             var spine = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("Chưa có cấu trúc sách.");
             // The engine inserts a reading guide ahead of the substantive chapters.
-            var structure = spine.GetProperty("spine");
-            if (Field(structure, "book_id") is { Length: > 0 } spineBook && spineBook != book)
-                throw new AcademicValidationException("Cấu trúc không khớp sách DeepTutor.");
+            var normalizedSpine = DeepTutorContractNormalizer.NormalizeSpine(spine, book);
+            var structure = normalizedSpine.Payload;
             var chapters = structure.GetProperty("chapters").EnumerateArray()
                 .Where(ch => Field(ch, "content_type") != "overview").ToArray();
             if (chapters.Length == 0) throw new AcademicValidationException("Chưa có chương học ngoài trang hướng dẫn.");
@@ -667,16 +754,45 @@ public static class BlueprintBook
                 throw new AcademicValidationException("Danh sách trang DeepTutor bị trùng hoặc đã thay đổi. Cần rà soát trước khi tiếp tục.");
             job.PageIds = pageIds;
             job.Stage = "COMPILING_PAGES";
-            job.CreatedDraftUnits = 0;
+            job.BlueprintPageCheckpoints ??= [];
+            var boundCheckpoints = mode == "REPAIR_METADATA" ? [] :
+                job.BlueprintPageCheckpoints.Where(checkpoint => pageIds.Contains(checkpoint.PageId)).ToArray();
+            if (boundCheckpoints.Any(checkpoint => checkpoint.FlowId != flow.Id || checkpoint.CreatedBy != flow.OwnerId ||
+                    checkpoint.BlueprintRevision != job.BlueprintRevision || checkpoint.SourceId != m.Id ||
+                    checkpoint.SourceHash != m.Sha256 || checkpoint.BookId != book ||
+                    checkpoint.SpineResponseSha256 != normalizedSpine.ResponseSha256))
+                throw new AcademicValidationException("Checkpoint thuộc nguồn, đề cương hoặc phiên bản khác. Hãy tạo phiên bản mới để không nối dữ liệu cũ.");
+            if (boundCheckpoints.GroupBy(checkpoint => checkpoint.PageId, StringComparer.Ordinal).Any(group => group.Count() != 1))
+                throw new AcademicValidationException("Checkpoint trang bị trùng. Cần rà soát tác vụ trước khi tiếp tục.");
+            job.CreatedDraftUnits = mode == "REPAIR_METADATA" ? job.BlueprintPageCheckpoints.Count : boundCheckpoints.Length;
             await staging.SaveJobAsync(job, ct);
-            var ids = pages.ToDictionary(x => x.page, _ => Guid.NewGuid());
+            var metadataRows = mode == "REPAIR_METADATA"
+                ? previous.Where(row => row.SourceId == m.Id).ToArray()
+                : [];
+            if (metadataRows.Any(row => row.GenerationJobId != job.Id || row.Book != book || row.Locked) ||
+                metadataRows.GroupBy(row => row.Page, StringComparer.Ordinal).Any(group => group.Count() != 1))
+                throw new AcademicValidationException("Bản nháp hiện tại đã khóa hoặc không khớp generation job cần rà lại metadata.");
+            var metadataRowsByPage = metadataRows.ToDictionary(row => row.Page, StringComparer.Ordinal);
+            var ids = pages.ToDictionary(x => x.page, x => metadataRowsByPage.TryGetValue(x.page, out var existing)
+                ? existing.Id : StablePageId(job.Id, x.page));
             var pdf = SourceCoverage.Read(staging.GetStoredFilePath(m), ct);
             var targets = pdf.Targets();
             var rows = new List<BlueprintLesson>();
+            var checkpoints = boundCheckpoints.ToDictionary(checkpoint => checkpoint.PageId, StringComparer.Ordinal);
             foreach (var (ch, page) in pages)
             {
+                if (checkpoints.TryGetValue(page, out var checkpoint))
+                {
+                    var saved = checkpoint.Lesson;
+                    if (saved.Id != ids[page] || saved.Page != page || saved.Book != book || saved.SourceId != m.Id ||
+                        saved.Hash != m.Sha256 || saved.GenerationJobId != job.Id || saved.ContractIssues is null ||
+                        saved.Body.Trim().Length < 150)
+                        throw new AcademicValidationException("Checkpoint bài học không khớp tác vụ hiện tại. Cần tạo phiên bản mới.");
+                    rows.Add(saved);
+                    continue;
+                }
                 var json = await ReadyPage(ai, book, page, Field(ch, "id"), retry, ct);
-                var payload = json.TryGetProperty("page", out var inner) ? inner : json;
+                var payload = DeepTutorContractNormalizer.UnwrapPage(json);
                 var lesson = BookContentExtractor.ExtractLessons(json).First();
                 if (!lesson.Complete || lesson.BodyText.Split('\n').Where(x => !x.TrimStart().StartsWith('#')).Sum(x => x.Length) < 150)
                     throw new AcademicValidationException($"Trang {page} thiếu nội dung hoặc có khối lỗi.");
@@ -706,15 +822,27 @@ public static class BlueprintBook
                     SourceAnchors = [.. lesson.SourceAnchors, .. LessonBlock.Items(ch, "source_anchors")],
                     Matches = pdf.Match(lesson.Blocks, m.KnowledgeBaseName!, staging.MinimumEvidenceLength), Coverage = targets,
                     OriginalTaxonomy = taxonomy, SkillProposals = taxonomy.Skills,
-                    TaxonomyStatus = taxonomy.ResolutionStatus
+                    TaxonomyStatus = taxonomy.ResolutionStatus,
+                    ContractIssues = taxonomy.ValidationIssues.Select(issue =>
+                        new QualityIssue(issue.Code, "BLOCKER", "lesson", issue.Message)).ToArray(),
+                    DeepTutorProvenance = new DeepTutorPageProvenance(taxonomy.ContractVersion,
+                        normalizedSpine.ResponseSha256, taxonomy.PageResponseSha256,
+                        normalizedSpine.ResponseSha256, taxonomy.PageResponseSha256)
                 };
                 row = row with { ClaimEvidence = ClaimsForReview(row) };
+                if (mode == "REPAIR_METADATA" && metadataRowsByPage.TryGetValue(page, out var existing))
+                    row = RefreshContractMetadata(existing, row);
                 rows.Add(row);
-                job.CreatedDraftUnits = rows.Count;
-                await staging.SaveJobAsync(job, ct);
+                await staging.SaveBlueprintPageCheckpointAsync(job,
+                    new BlueprintPageCheckpoint(flow.Id, flow.OwnerId, page, book, normalizedSpine.ResponseSha256,
+                        m.Id, m.Sha256, job.BlueprintRevision ?? flow.Revision + 1, row), ct,
+                    allowRevisionAdvance: mode == "REPAIR_METADATA");
             }
             BlueprintLesson[] result;
-            if (target == null) result = [.. previous, .. rows];
+            if (target == null && mode == "REPAIR_METADATA")
+                result = [.. previous.Where(old => old.SourceId != m.Id || old.GenerationJobId != job.Id ||
+                    !pages.Any(page => old.Book == book && old.Page == page.page)), .. rows];
+            else if (target == null) result = [.. previous, .. rows];
             else
             {
                 var proposal = SelectTargetProposal(target, rows);
@@ -741,7 +869,7 @@ public static class BlueprintBook
             if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))
                 throw new AcademicValidationException("Vượt giới hạn trích dẫn. Hãy chia nhỏ nguồn hoặc rút ngắn đoạn dẫn.");
             Validate(result);
-            job.CreatedDraftUnits = rows.Count;
+            job.CreatedDraftUnits = job.BlueprintPageCheckpoints?.Count ?? rows.Count;
             job.Stage = "CONTENT_RETRIEVED"; job.Status = "COMPLETED"; await staging.SaveJobAsync(job, ct);
             return result;
         }
@@ -750,6 +878,7 @@ public static class BlueprintBook
             job.Status = ex is DeepTutorConfigurationException ? "BLOCKED" : "FAILED";
             job.LastError = ex switch
             {
+                DeepTutorPageFailureException => ex.Message,
                 AcademicValidationException => ex.Message,
                 OperationCanceledException when ct.IsCancellationRequested => "Đã hủy chờ DeepTutor. Có thể thử lại để tiếp tục.",
                 OperationCanceledException => "Quá thời gian chờ DeepTutor. Thử lại để tiếp tục.",
@@ -758,6 +887,17 @@ public static class BlueprintBook
                 DeepTutorUpstreamException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
                     => "DeepTutor giới hạn yêu cầu. Thử lại sau.",
                 _ => "DeepTutor chưa cung cấp đủ nội dung hợp lệ."
+            };
+            job.LastFailureKind = ex switch
+            {
+                DeepTutorConfigurationException => "CONFIGURATION",
+                DeepTutorPageFailureException { Retryable: true } => "TRANSIENT_PROVIDER",
+                DeepTutorUpstreamException { StatusCode: System.Net.HttpStatusCode.TooManyRequests or
+                    System.Net.HttpStatusCode.ServiceUnavailable or System.Net.HttpStatusCode.BadGateway or
+                    System.Net.HttpStatusCode.GatewayTimeout } => "TRANSIENT_PROVIDER",
+                OperationCanceledException => "TRANSIENT_PROVIDER",
+                AcademicValidationException or DeepTutorContractException => "ACADEMIC_VALIDATION",
+                _ => "UNKNOWN"
             };
             await staging.SaveJobAsync(job, CancellationToken.None);
             throw;

@@ -15,6 +15,8 @@ public sealed class BlueprintTaxonomyResolverTests
         using var page = JsonDocument.Parse("""
         {
           "id":"page-1",
+          "book_id":"book-1",
+          "chapter_id":"chapter-1",
           "title":"Tính giá trị hàm số",
           "learning_objectives":["Tính giá trị của hàm số y = ax² + bx + c"],
           "blocks":[{"source_anchors":[{"kind":"kb","kb_name":"kb-1","snippet":"Tính giá trị hàm số bậc hai"}]}]

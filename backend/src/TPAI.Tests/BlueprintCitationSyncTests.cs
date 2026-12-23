@@ -325,6 +325,18 @@ public sealed class BlueprintCitationSyncTests
 
     [SqlServerCrudFact]
     [Trait("Category", "SqlServerCrud")]
+    public async Task SqlServer_Setup_AllowsMissingOfficialRuleReference()
+    {
+        await using var qa = new SqlBlueprintHarness(GetRequiredLocalDbCrudConnectionString());
+        await qa.InitializeAsync();
+
+        var flowId = await qa.CreateMathFlowAsync(reference: "");
+
+        Assert.NotEqual(Guid.Empty, flowId);
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
     public async Task SqlServer_Publish_SynchronizesMultiSubjectCitations_IsIdempotent_AndPersistsToSql()
     {
         var cs = GetRequiredLocalDbCrudConnectionString();
@@ -826,12 +838,12 @@ public sealed class BlueprintCitationSyncTests
         public Guid UserId { get; private set; }
         public IReadOnlyCollection<Guid> AllLessonIds => _lessonIds;
 
-        public async Task<Guid> CreateMathFlowAsync()
+        public async Task<Guid> CreateMathFlowAsync(string reference = "Quyết định 123/QĐ-SGDĐT")
         {
             var subject = $"Toán_{Suffix}";
             var response = await Client.PostAsJsonAsync("/api/academic/flow/",
                 new BlueprintFlow.Setup(_schoolId.ToString(),"","","","","",$"Kỳ thi Test {Suffix}",
-                    2027,"Quyết định 123/QĐ-SGDĐT",subject,9));
+                    2027,reference,subject,9));
             response.EnsureSuccessStatusCode();
             var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
             _flowIds.Add(id);

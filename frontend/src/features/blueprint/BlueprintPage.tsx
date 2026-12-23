@@ -28,6 +28,8 @@ type Lesson = Record<Field, string> & LessonReview & {
   citation: string;
   citationReviews?: CitationReview[];
   citationReviewRequired?: boolean;
+  generationJobId?: string;
+  kb?: string;
   skillProposals?: { name: string; objectives: string[] }[];
   skillPrerequisiteProposals?: SkillPrerequisiteProposal[];
   taxonomyStatus?: string;
@@ -813,6 +815,25 @@ export function BlueprintPage() {
               ))}
               <LessonPreview body={row.body} blocks={row.blocks} />
               <ReviewPanel row={row} />
+              {!row.locked && row.generationJobId && row.quality?.issues.some(issue =>
+                ['PAGE_OBJECTIVES_MISSING', 'PAGE_OBJECTIVES_MALFORMED', 'CHAPTER_OBJECTIVES_MISSING',
+                  'CHAPTER_OBJECTIVES_MALFORMED', 'OBJECTIVE_ALIGNMENT_UNRESOLVED'].includes(issue.code)
+              ) && (
+                <Button
+                  variant="secondary"
+                  disabled={!!flow.approvedAt || !!flow.publishedAt || !!busy || !!edits || !!feedback.trim()}
+                  onClick={() => mutate(id + '/revisions', {
+                    sourceId: row.sourceId,
+                    target: null,
+                    feedback: null,
+                    lessons: null,
+                    generationMode: 'REPAIR_METADATA',
+                    generationJobId: row.generationJobId
+                  }, 2, 'Đang rà lại metadata DeepTutor…', row.kb)}
+                >
+                  Rà lại metadata từ DeepTutor
+                </Button>
+              )}
               <small>
                 Nguồn: {row.file} · Trang DeepTutor {row.page}
               </small>

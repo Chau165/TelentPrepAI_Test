@@ -265,6 +265,44 @@ it('hiện trạng thái chờ khi sinh nội dung và cho phép thử lại sau
   expect(attempts).toBe(2);
 });
 
+it('đọc lại metadata DeepTutor trên sách gốc khi mục tiêu học tập đang chặn', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'metadata-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 1, approvedAt: null, publishedAt: null, history: [{ lessons: [{
+      id: 'lesson-1', domain: '', topic: '', skill: '', objective: '', title: 'Bài parabol', chapter: 'Chương I',
+      body: 'Nội dung bài học có đủ độ dài để giữ lại làm bản nháp rà soát.', requires: [], page: 'pg-1',
+      file: 'Toán.pdf', sourceId: 'source-1', generationJobId: 'job-original', kb: 'tpai-source', citation: '', locked: false,
+      quality: { state: 'BLOCKED', issues: [{ blockId: 'lesson', code: 'PAGE_OBJECTIVES_MISSING', severity: 'BLOCKER', evidence: 'DeepTutor trả mảng mục tiêu rỗng.' }], claims: [] }
+    }] }]
+  };
+  let postedBody: Record<string, unknown> | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST' && path === 'metadata-flow/revisions') {
+      postedBody = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ id: flow.id }), { status: 200 });
+    }
+    const data = path === '' ? [flow] : path === 'metadata-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'metadata-flow');
+  await user.click(await screen.findByRole('button', { name: /Rà soát nội dung/ }));
+
+  await user.click(await screen.findByRole('button', { name: 'Rà lại metadata từ DeepTutor' }));
+
+  await waitFor(() => expect(postedBody).toMatchObject({
+    sourceId: 'source-1',
+    generationMode: 'REPAIR_METADATA',
+    generationJobId: 'job-original',
+    target: null,
+    lessons: null
+  }));
+});
+
 it('cho phép xóa tài liệu chưa đưa vào bản thiết kế và ẩn nút xóa với tài liệu đã dùng', async () => {
   const user = userEvent.setup();
   const flow = {

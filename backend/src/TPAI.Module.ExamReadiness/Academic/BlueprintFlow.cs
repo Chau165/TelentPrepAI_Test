@@ -19,7 +19,7 @@ namespace TPAI.Module.ExamReadiness.Academic;
 public static class BlueprintFlow
 {
     public record Setup(string? SchoolId, string Name, string Address, string Province, string Ward, string Level,
-        string Exam, short Year, string Reference, string Subject, byte Grade)
+        string Exam, short Year, string? Reference, string Subject, byte Grade)
     {
         public bool ConfirmSchoolData { get; init; }
     }
@@ -289,8 +289,10 @@ public static class BlueprintFlow
 
     private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
     {
-        if (!NonEmpty(body.Exam, 200) || !NonEmpty(body.Subject, 150) || !NonEmpty(body.Reference, 1000) || body.Grade is < 1 or > 12 || body.Year is < 2020 or > 2100)
-            return Validation("Kiểm tra kỳ thi, môn, lớp, năm và nguồn quy chế.");
+        if (!NonEmpty(body.Exam, 200) || !NonEmpty(body.Subject, 150) ||
+            (!string.IsNullOrWhiteSpace(body.Reference) && !NonEmpty(body.Reference, 1000)) ||
+            body.Grade is < 1 or > 12 || body.Year is < 2020 or > 2100)
+            return Validation("Kiểm tra kỳ thi, môn, lớp và năm.");
         var actor = Actor(h);
         var now = DateTime.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
@@ -322,7 +324,7 @@ public static class BlueprintFlow
 
         var subject = body.Subject.Trim();
         var exam = body.Exam.Trim();
-        var reference = body.Reference.Trim();
+        string? reference = string.IsNullOrWhiteSpace(body.Reference) ? null : body.Reference.Trim();
         var existing = await (from offering in db.SchoolExamOfferings
                               join candidateTrack in db.ExamTracks on offering.ExamTrackId equals candidateTrack.Id
                               join candidateRule in db.AdmissionRuleSets on candidateTrack.RuleSetId equals candidateRule.Id

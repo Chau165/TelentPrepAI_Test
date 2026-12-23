@@ -34,7 +34,7 @@ public interface IAcademicContentGenerationPort
     Task<DeepTutorHealth> GetBooksHealthAsync(CancellationToken ct);
     Task<JsonElement> CreateBookAsync(IReadOnlyList<string> knowledgeBases, string userIntent, string language, CancellationToken ct);
     Task<JsonElement> ConfirmProposalAsync(string bookId, JsonElement proposal, CancellationToken ct);
-    Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct);
+    Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false);
     Task<JsonElement?> GetBookAsync(string bookId, CancellationToken ct);
     Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct);
     Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct);
@@ -184,9 +184,9 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
         return await ReadJsonOrThrowAsync(response, ct);
     }
 
-    public async Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct)
+    public async Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false)
     {
-        var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, spine, auto_compile = true });
+        var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, spine, auto_compile = autoCompile });
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/confirm-spine", ct, generation: true);
         return await ReadJsonOrThrowAsync(response, ct);
     }

@@ -215,6 +215,39 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
         await WriteManifestAsync(Path.Combine(JobsDir, $"{job.Id:N}.json"), job, ct);
     }
 
+    public async Task SaveBlueprintPageCheckpointAsync(GenerationJobManifest job, BlueprintPageCheckpoint checkpoint,
+        CancellationToken ct, bool allowRevisionAdvance = false)
+    {
+        if (job.Blueprint != true || job.Id == Guid.Empty || job.CreatedBy == Guid.Empty ||
+            checkpoint.FlowId != job.CurriculumVersionId || checkpoint.CreatedBy != job.CreatedBy ||
+            checkpoint.BlueprintRevision != job.BlueprintRevision || checkpoint.SourceId != job.SourceId ||
+            checkpoint.SourceHash != job.SourceHash || checkpoint.BookId != job.ExternalBookId ||
+            checkpoint.SpineResponseSha256 != checkpoint.Lesson.DeepTutorProvenance?.SpineResponseSha256 ||
+            checkpoint.PageId != checkpoint.Lesson.Page || checkpoint.BookId != checkpoint.Lesson.Book ||
+            checkpoint.SourceId != checkpoint.Lesson.SourceId || checkpoint.SourceHash != checkpoint.Lesson.Hash ||
+            checkpoint.Lesson.GenerationJobId != job.Id)
+            throw new AcademicValidationException("Checkpoint bài học không khớp tác vụ, nguồn hoặc phiên bản.");
+
+        job.BlueprintPageCheckpoints ??= [];
+        var existingIndex = job.BlueprintPageCheckpoints.FindIndex(item => item.PageId == checkpoint.PageId);
+        if (existingIndex >= 0)
+        {
+            var existing = job.BlueprintPageCheckpoints[existingIndex];
+            if (existing.FlowId != checkpoint.FlowId || existing.CreatedBy != checkpoint.CreatedBy ||
+                (existing.BlueprintRevision != checkpoint.BlueprintRevision && !allowRevisionAdvance) || existing.SourceId != checkpoint.SourceId ||
+                existing.SourceHash != checkpoint.SourceHash || existing.BookId != checkpoint.BookId)
+                throw new AcademicValidationException("Checkpoint cũ thuộc nguồn hoặc phiên bản khác. Hãy tạo phiên bản mới.");
+            job.BlueprintPageCheckpoints[existingIndex] = checkpoint;
+        }
+        else
+        {
+            job.BlueprintPageCheckpoints.Add(checkpoint);
+        }
+
+        job.CreatedDraftUnits = job.BlueprintPageCheckpoints.Count;
+        await SaveJobAsync(job, ct);
+    }
+
     private async Task<GenerationJobManifest?> TryReadJobAsync(string path, CancellationToken ct)
     {
         if (!File.Exists(path)) return null;
@@ -272,9 +305,22 @@ public sealed class GenerationJobManifest
     public List<string> PageIds { get; set; } = [];
     public int RepairAttempts { get; set; }
     public int CreatedDraftUnits { get; set; }
+    public string? LastFailureKind { get; set; }
+    public List<BlueprintPageCheckpoint> BlueprintPageCheckpoints { get; set; } = [];
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-public sealed class AcademicValidationException(string message) : Exception(message);
+public sealed record BlueprintPageCheckpoint(
+    Guid FlowId,
+    Guid CreatedBy,
+    string PageId,
+    string BookId,
+    string SpineResponseSha256,
+    Guid SourceId,
+    string SourceHash,
+    int BlueprintRevision,
+    BlueprintLesson Lesson);
+
+public class AcademicValidationException(string message) : Exception(message);
