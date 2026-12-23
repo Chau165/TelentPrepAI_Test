@@ -37,7 +37,7 @@ public static class BlueprintPublicationPolicy
         ValidateRuleSource(source, schoolName, provinceCode, year);
         if (citations.Count == 0)
             throw new AcademicValidationException("Bản thiết kế chưa có trích dẫn để rà soát.");
-        foreach (var citation in citations) ValidateCitation(citation);
+        foreach (var citation in citations) ValidateCitationForPublication(citation);
     }
 
     public static void ValidateRuleSource(BlueprintRuleSourceEvidence source, string schoolName, string? provinceCode, short year)
@@ -85,6 +85,33 @@ public static class BlueprintPublicationPolicy
 
         if (citation.Status == "VERIFIED" && !Has(citation.Evidence, 2000))
             throw new AcademicValidationException("Trích dẫn đã xác minh cần bằng chứng đối chiếu.");
+    }
+
+    public static void ValidateCitationForPublication(BlueprintCitationEvidence citation)
+    {
+        ValidateCitation(citation);
+        if (citation.Status != "VERIFIED")
+            throw new AcademicValidationException("Trích dẫn ACCEPTED_UNRESOLVED còn chưa xác minh và không đủ điều kiện xuất bản.");
+    }
+
+    public static void ValidateClaimReview(BlueprintClaimEvidence claim)
+    {
+        if (!Has(claim.BlockId, 200) || !Has(claim.ClaimText, 100000) || claim.SourceId == Guid.Empty ||
+            claim.MachineResult != "NOT_RUN" || claim.ReviewerDecision is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
+            claim.ReviewedBy is null || claim.ReviewedBy == Guid.Empty || claim.ReviewedAt is null ||
+            claim.ReviewedAt > DateTime.UtcNow.AddMinutes(1) || !Has(claim.Note, 2000))
+            throw new AcademicValidationException("Claim cần mã block, nội dung, kết quả người duyệt và dấu vết kiểm toán riêng.");
+
+        if (claim.ReviewerDecision == "SUPPORTED" &&
+            (!Has(claim.SourceReference, 1000) || !Has(claim.SourcePage, 200) || !Has(claim.SourceExcerpt, 4000)))
+            throw new AcademicValidationException("Claim SUPPORTED cần nguồn, trang hoặc đoạn và nội dung evidence.");
+    }
+
+    public static void ValidateClaimForPublication(BlueprintClaimEvidence claim)
+    {
+        ValidateClaimReview(claim);
+        if (claim.ReviewerDecision != "SUPPORTED")
+            throw new AcademicValidationException("Không thể xuất bản khi claim còn mâu thuẫn, thiếu bằng chứng hoặc chưa xác minh.");
     }
 
     private static bool Has(string? value, int max) => !string.IsNullOrWhiteSpace(value) && value.Trim().Length <= max;

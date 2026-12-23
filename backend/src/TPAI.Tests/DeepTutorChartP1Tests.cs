@@ -58,16 +58,26 @@ public sealed class DeepTutorChartP1Tests
             [JsonSerializer.SerializeToElement(new { snippet = "fig-1" })],
             "", null);
         var blocks = new[] { textBlock, figureBlock };
+        var sourceId = Guid.NewGuid();
         return new BlueprintLesson(
             Guid.NewGuid(), "Đại số", "Hàm số bậc hai", "Vẽ đồ thị hàm số bậc hai",
             "Kiểm chứng tọa độ điểm và đồ thị parabol.", [], "Chương IV",
-            "Hàm số bậc hai", LessonBlock.Body(blocks), false, Guid.NewGuid(),
+            "Hàm số bậc hai", LessonBlock.Body(blocks), false, sourceId,
             "math9-synthetic.pdf", "hash-p1", "bk_p1", "pg_p1", "text-1 • fig-1")
         {
             Blocks = blocks,
             SchemaVersion = 1,
             GradeNineMath = true,
             Resolution = new AcademicResolution(Guid.NewGuid(), DateTime.UtcNow, "Đã kiểm tra dữ liệu gốc"),
+            TaxonomyStatus = "APPROVED",
+            TaxonomyReviewedBy = Guid.NewGuid(),
+            TaxonomyReviewedAt = DateTime.UtcNow,
+            TaxonomyReviewNote = "Đã xác nhận taxonomy trong fixture kiểm thử biểu đồ.",
+            ClaimEvidence =
+            [
+                new BlueprintClaimEvidence("text-1", prose, "NOT_RUN", "SUPPORTED", sourceId,
+                    "math9-synthetic.pdf", "12", prose, Guid.NewGuid(), DateTime.UtcNow, "Khớp nội dung fixture.")
+            ],
             CitationReviews = blocks.Select(b =>
                 new BlueprintCitationEvidence(b.Id, "VERIFIED", "proof", Guid.NewGuid(), DateTime.UtcNow, "ok")).ToArray()
         };

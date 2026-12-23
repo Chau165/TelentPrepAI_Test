@@ -59,6 +59,56 @@ public class LessonQualityTests
         Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(row));
     }
 
+    [Fact]
+    public void Legacy_taxonomy_stays_reviewable_but_requires_an_audited_manager_decision()
+    {
+        var legacy = Row() with
+        {
+            TaxonomyStatus = "LEGACY_REVIEW",
+            TaxonomyReviewedBy = null,
+            TaxonomyReviewedAt = null,
+            TaxonomyReviewNote = null,
+            Resolution = null
+        };
+
+        Assert.Equal("NEEDS_REVIEW", LessonQuality.Review(legacy).State);
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(legacy));
+
+        var manager = Guid.NewGuid();
+        var reviewed = BlueprintBook.Merge([legacy], [legacy with { ReviewNote = "Đã rà soát taxonomy." }], manager).Single();
+        Assert.Equal(manager, reviewed.Resolution!.Reviewer);
+        LessonQuality.RequireReview(reviewed);
+    }
+
+    [Fact]
+    public void New_taxonomy_proposals_require_the_explicit_taxonomy_review_path()
+    {
+        var row = Row() with { TaxonomyStatus = "PROPOSED", Resolution = new(Guid.NewGuid(), DateTime.UtcNow, "Đã xem.") };
+
+        Assert.Equal("BLOCKED", LessonQuality.Review(row).State);
+        Assert.Contains(LessonQuality.Review(row).Issues,
+            issue => issue.Code == "TAXONOMY_UNRESOLVED" && issue.Severity == "BLOCKER");
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(row));
+    }
+
+    [Fact]
+    public void Unreviewed_skill_prerequisites_block_blueprint_approval()
+    {
+        var prerequisiteId = Guid.NewGuid();
+        var row = Row() with
+        {
+            Requires = [prerequisiteId],
+            SkillPrerequisiteProposals = [new("Xác định chiều mở", prerequisiteId, "Năng lực tiên quyết", "Nguồn nêu quan hệ.")],
+            Resolution = new(Guid.NewGuid(), DateTime.UtcNow, "Đã xem xét.")
+        };
+
+        var report = LessonQuality.Review(row);
+
+        Assert.Equal("BLOCKED", report.State);
+        Assert.Contains(report.Issues, issue => issue.Code == "SKILL_PREREQUISITE_REVIEW" && issue.Severity == "BLOCKER");
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(row));
+    }
+
     [Theory]
     [InlineData("figure", "{\"type\":\"line\",\"data\":{\"datasets\":[]}}")]
     [InlineData("interactive", "<script>alert(1)</script>")]
@@ -172,10 +222,15 @@ public class LessonQualityTests
         var text = string.Join(" ", Enumerable.Repeat("Xác định chiều mở của parabol.", 6));
         var blocks = new[] { "a", "b" }.Select(id => new LessonBlock(id, "text", "ready", "",
             JsonSerializer.SerializeToElement(new { body = text }), [JsonSerializer.SerializeToElement(new { snippet = id })], text, null)).ToArray();
+        var sourceId = Guid.NewGuid();
         return new BlueprintLesson(Guid.NewGuid(), "Đại số","Hàm số","Xác định chiều mở","Mục tiêu",[],
-            "I","Đồ thị",LessonBlock.Body(blocks),false,Guid.NewGuid(),"file.pdf","hash","book","pg","a • b")
+            "I","Đồ thị",LessonBlock.Body(blocks),false,sourceId,"file.pdf","hash","book","pg","a • b")
         {
             Blocks = blocks, SchemaVersion = 1, GradeNineMath = true,
+            TaxonomyStatus = "APPROVED", TaxonomyReviewedBy = Guid.NewGuid(),
+            TaxonomyReviewedAt = DateTime.UtcNow, TaxonomyReviewNote = "Đã xác nhận taxonomy.",
+            ClaimEvidence = blocks.Select(block => new BlueprintClaimEvidence(block.Id, block.Text, "NOT_RUN", "SUPPORTED",
+                sourceId, "Sách giáo khoa", "Trang 12", block.Text, Guid.NewGuid(), DateTime.UtcNow, "Đã đối chiếu.")).ToArray(),
             CitationReviews = blocks.Select(b => new BlueprintCitationEvidence(b.Id,"VERIFIED","proof",Guid.NewGuid(),DateTime.UtcNow,"ok")).ToArray()
         };
     }

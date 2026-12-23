@@ -23,9 +23,34 @@ public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill
     public string? ReviewNote { get; init; }
     public BlueprintCitationEvidence[]? CitationReviews { get; init; }
     public BlueprintSkillProposal[]? SkillProposals { get; init; }
+    public string TaxonomyStatus { get; init; } = "LEGACY_REVIEW";
+    public Guid? TaxonomyReviewedBy { get; init; }
+    public DateTime? TaxonomyReviewedAt { get; init; }
+    public string? TaxonomyReviewNote { get; init; }
+    public BlueprintSkillPrerequisiteProposal[] SkillPrerequisiteProposals { get; init; } = [];
+    public BlueprintClaimEvidence[] ClaimEvidence { get; init; } = [];
 }
 public sealed record BlueprintSkillProposal(string Name, string[] Objectives);
-public sealed record BlueprintTaxonomyProposal(string Domain, string Topic, BlueprintSkillProposal[] Skills, string[] Objectives);
+public sealed record BlueprintSkillPrerequisiteProposal(string SkillName, Guid PrerequisiteLessonId,
+    string PrerequisiteSkillName, string Evidence)
+{
+    public string Status { get; init; } = "PROPOSED";
+    public Guid? ReviewedBy { get; init; }
+    public DateTime? ReviewedAt { get; init; }
+    public string? Note { get; init; }
+}
+public sealed record BlueprintLearningObjective(Guid Id, string Text, Guid[] SkillIds, string? AssessmentCriteria,
+    Guid LessonId, int Revision, JsonElement[] SourceEvidence);
+public sealed record BlueprintClaimEvidence(string BlockId, string ClaimText, string MachineResult, string ReviewerDecision,
+    Guid SourceId, string? SourceReference, string? SourcePage, string? SourceExcerpt, Guid? ReviewedBy,
+    DateTime? ReviewedAt, string? Note);
+public sealed record BlueprintTaxonomyProposal(string Domain, string Topic, BlueprintSkillProposal[] Skills, string[] Objectives)
+{
+    public string ResolutionStatus { get; init; } = "PROPOSED";
+    public string[] Evidence { get; init; } = [];
+    public string[] DomainCandidates { get; init; } = [];
+    public string[] TopicCandidates { get; init; } = [];
+}
 public record BlueprintRevision(string Note, BlueprintLesson[] Lessons);
 public record BlueprintEdit(int Revision, Guid SourceId, Guid? Target, string? Feedback, BlueprintLesson[]? Lessons);
 public record FlowRow(Guid Id, Guid OwnerId, Guid SchoolId, Guid TrackId, Guid? CurriculumId, string Subject, byte Grade, short AcademicYear,
@@ -36,7 +61,7 @@ public static class BlueprintBook
     public static BlueprintSkillProposal[] SkillsForLesson(BlueprintLesson lesson) =>
         lesson.SkillProposals is { Length: > 0 } proposals
             ? proposals
-            : [new BlueprintSkillProposal(lesson.Skill, [lesson.Objective])];
+            : lesson.TaxonomyStatus == "UNRESOLVED" ? [] : [new BlueprintSkillProposal(lesson.Skill, [lesson.Objective])];
 
     public static BlueprintCitationEvidence[] CitationsForReview(BlueprintLesson lesson) =>
         lesson.CitationReviews is { Length: > 0 } reviews
@@ -44,22 +69,87 @@ public static class BlueprintBook
             : lesson.Citation.Split('•', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Select(text => new BlueprintCitationEvidence(text, "UNVERIFIED", null, null, null, null)).ToArray();
 
+    public static BlueprintLearningObjective[] LearningObjectivesForLesson(BlueprintLesson lesson, Guid[] skillIds, int revision)
+    {
+        var skills = SkillsForLesson(lesson);
+        if (skills.Length != skillIds.Length || revision < 1)
+            throw new AcademicValidationException("Objective cần danh sách skill và revision khớp bản thiết kế.");
+
+        var candidates = new List<(string Text, Guid[] SkillIds)>();
+        if (NonEmpty(lesson.Objective, 1000)) candidates.Add((lesson.Objective.Trim(), skillIds.Distinct().ToArray()));
+        for (var index = 0; index < skills.Length; index++)
+            foreach (var objective in skills[index].Objectives)
+                if (NonEmpty(objective, 1000)) candidates.Add((objective.Trim(), [skillIds[index]]));
+
+        var evidence = lesson.SourceAnchors.Concat(lesson.Blocks.SelectMany(block => block.SourceAnchors))
+            .GroupBy(anchor => JsonSerializer.Serialize(anchor), StringComparer.Ordinal)
+            .Select(group => group.First()).ToArray();
+        return candidates.GroupBy(candidate => candidate.Text, StringComparer.OrdinalIgnoreCase)
+            .Select(group =>
+            {
+                var text = group.First().Text;
+                var stableIdInput = Encoding.UTF8.GetBytes($"learning-objective:{lesson.Id:N}:{text}");
+                var id = new Guid(SHA256.HashData(stableIdInput).AsSpan(0, 16));
+                return new BlueprintLearningObjective(id, text, group.SelectMany(candidate => candidate.SkillIds).Distinct().ToArray(),
+                    null, lesson.Id, revision, evidence);
+            }).ToArray();
+    }
+
+    public static BlueprintClaimEvidence[] ClaimsForReview(BlueprintLesson lesson)
+    {
+        var expected = lesson.Blocks.Where(block => !string.IsNullOrWhiteSpace(block.EditedText ?? block.Text))
+            .Select(block => new BlueprintClaimEvidence(block.Id, (block.EditedText ?? block.Text).Trim(), "NOT_RUN", "UNREVIEWED",
+                lesson.SourceId, null, null, null, null, null, null)).ToArray();
+        if (expected.Length == 0 && NonEmpty(lesson.Body, 100000))
+            expected = [new BlueprintClaimEvidence("$lesson", lesson.Body.Trim(), "NOT_RUN", "UNREVIEWED",
+                lesson.SourceId, null, null, null, null, null, null)];
+
+        var existing = (lesson.ClaimEvidence ?? []).ToDictionary(claim => claim.BlockId, StringComparer.Ordinal);
+        return expected.Select(claim => existing.TryGetValue(claim.BlockId, out var prior) &&
+                prior.ClaimText == claim.ClaimText && prior.SourceId == claim.SourceId
+            ? prior
+            : claim).ToArray();
+    }
+
     public static void Validate(BlueprintLesson[] rows)
     {
         if (rows.Length is 0 or > 100 || rows.Any(r => r is null || r.Id == Guid.Empty || r.Requires == null ||
-            !NonEmpty(r.Domain, 150) || !NonEmpty(r.Topic, 150) || !NonEmpty(r.Skill, 200) || !NonEmpty(r.Objective, 1000) ||
+            r.TaxonomyStatus is not ("UNRESOLVED" or "PROPOSED" or "APPROVED" or "LEGACY_REVIEW") ||
+            r.TaxonomyStatus != "UNRESOLVED" && (!NonEmpty(r.Domain, 150) || !NonEmpty(r.Topic, 150)) ||
+            r.TaxonomyStatus == "APPROVED" && !NonEmpty(r.Skill, 200) || !NonEmpty(r.Objective, 1000) ||
             !NonEmpty(r.Chapter, 500) || !NonEmpty(r.Title, 250) || !NonEmpty(r.Body, 100000) || r.Body.Trim().Length < 150 ||
-            !NonEmpty(r.Book, 256) || !NonEmpty(r.Page, 256) || r.SourceId == Guid.Empty))
+            r.SkillPrerequisiteProposals is null || r.ClaimEvidence is null || !NonEmpty(r.Book, 256) ||
+            !NonEmpty(r.Page, 256) || r.SourceId == Guid.Empty))
             throw new AcademicValidationException("Cần 1–100 bài đủ thông tin, mỗi bài tối thiểu 150 ký tự.");
         if (rows.DistinctBy(x => x.Id).Count() != rows.Length)
             throw new AcademicValidationException("Mã bài bị trùng.");
         foreach (var row in rows)
         {
             var skills = SkillsForLesson(row);
+            if (row.TaxonomyStatus == "UNRESOLVED" && skills.Length == 0) continue;
             if (skills.Length is 0 or > 20 || skills.Any(skill => skill == null || !NonEmpty(skill.Name, 200) ||
                     skill.Objectives is null or { Length: 0 } or { Length: > 20 } || skill.Objectives.Any(objective => !NonEmpty(objective, 1000))) ||
                 skills.Select(skill => skill.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != skills.Length)
                 throw new AcademicValidationException("Mỗi bài cần các kỹ năng duy nhất và mục tiêu học tập rõ ràng.");
+        }
+        foreach (var row in rows)
+        {
+            var skills = SkillsForLesson(row);
+            var prerequisiteProposals = row.SkillPrerequisiteProposals;
+            if (prerequisiteProposals.Any(proposal => proposal == null || proposal.PrerequisiteLessonId == Guid.Empty ||
+                    !row.Requires.Contains(proposal.PrerequisiteLessonId) ||
+                    !NonEmpty(proposal.SkillName, 200) || !NonEmpty(proposal.PrerequisiteSkillName, 200) ||
+                    !NonEmpty(proposal.Evidence, 2000) || proposal.Status is not ("PROPOSED" or "APPROVED") ||
+                    !skills.Any(skill => string.Equals(skill.Name.Trim(), proposal.SkillName.Trim(), StringComparison.OrdinalIgnoreCase))))
+                throw new AcademicValidationException("Skill prerequisite phải nêu rõ kỹ năng, bài tiên quyết và căn cứ.");
+            if (prerequisiteProposals.Any(proposal =>
+                    !rows.Any(parent => parent.Id == proposal.PrerequisiteLessonId && SkillsForLesson(parent).Any(skill =>
+                        string.Equals(skill.Name.Trim(), proposal.PrerequisiteSkillName.Trim(), StringComparison.OrdinalIgnoreCase)))))
+                throw new AcademicValidationException("Skill prerequisite tham chiếu bài hoặc kỹ năng không tồn tại.");
+            var keys = prerequisiteProposals.Select(proposal =>
+                $"{proposal.SkillName.Trim()}\n{proposal.PrerequisiteLessonId:D}\n{proposal.PrerequisiteSkillName.Trim()}");
+            if (keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != prerequisiteProposals.Length)
+                throw new AcademicValidationException("Skill prerequisite bị trùng.");
         }
         var edges = new List<(Guid, Guid)>();
         foreach (var r in rows)
@@ -74,6 +164,8 @@ public static class BlueprintBook
     public static BlueprintLesson[] Merge(BlueprintLesson[] before, BlueprintLesson[] edits, Guid? reviewer = null)
     {
         if (before.Length != edits.Length) throw new AcademicValidationException("Danh sách bài đã thay đổi.");
+        var invalidatedCoverageSources = new HashSet<Guid>();
+        var coverageReviewSources = new HashSet<Guid>();
         var result = before.Zip(edits, (old, next) =>
         {
             if (next == null || old.Id != next.Id) throw new AcademicValidationException("Sai mã bài.");
@@ -118,16 +210,31 @@ public static class BlueprintBook
             }
             var contentChanged = old.Domain != next.Domain || old.Topic != next.Topic || old.Skill != next.Skill ||
                 old.Objective != next.Objective || old.Chapter != next.Chapter || old.Title != next.Title || old.Body != next.Body ||
-                !SameSkills(old, next) || !old.Requires.SequenceEqual(next.Requires);
+                old.TaxonomyStatus != next.TaxonomyStatus || !SameSkills(old, next) || !old.Requires.SequenceEqual(next.Requires) ||
+                !old.SkillPrerequisiteProposals.SequenceEqual(next.SkillPrerequisiteProposals);
+            var taxonomyValuesChanged = old.Domain != next.Domain || old.Topic != next.Topic || old.Skill != next.Skill ||
+                !SameSkills(old, next);
+            var taxonomyReviewRequested = next.TaxonomyStatus == "APPROVED" &&
+                (old.TaxonomyStatus != "APPROVED" || taxonomyValuesChanged);
+            if (taxonomyReviewRequested && (!reviewer.HasValue || reviewer == Guid.Empty || !NonEmpty(next.ReviewNote, 1500) ||
+                    !NonEmpty(next.Domain, 150) || !NonEmpty(next.Topic, 150) || SkillsForLesson(next).Length == 0))
+                throw new AcademicValidationException("Taxonomy cần Domain, Topic, Skill và xác nhận của Quản lý học thuật.");
+            var skillPrerequisiteValuesChanged = !old.SkillPrerequisiteProposals.SequenceEqual(next.SkillPrerequisiteProposals);
+            var skillPrerequisiteReviewRequested = skillPrerequisiteValuesChanged && next.SkillPrerequisiteProposals.Any(proposal =>
+                proposal.Status == "APPROVED" && !old.SkillPrerequisiteProposals.Contains(proposal));
+            if (skillPrerequisiteReviewRequested && (!reviewer.HasValue || reviewer == Guid.Empty || !NonEmpty(next.ReviewNote, 1500)))
+                throw new AcademicValidationException("Skill prerequisite cần người duyệt và ghi chú xác nhận.");
             var coverageEdit = next.Coverage is { Length: > 0 } && !SameCoverageReview(old.Coverage, next.Coverage);
             if (coverageEdit)
             {
                 if (!reviewer.HasValue || reviewer == Guid.Empty || !NonEmpty(next.ReviewNote, 1500) ||
                     contentChanged || changed.Count > 0 || !SameCoverageScope(old.Coverage, next.Coverage))
                     throw new AcademicValidationException("Đánh giá coverage cần người duyệt, ghi chú và cùng phiên bản nội dung.");
-                ValidateCoverageReview(next, reviewer.Value);
+                coverageReviewSources.Add(old.SourceId);
+                ValidateCoverageReview(next, reviewer.Value, before.Where(row => row.SourceId == old.SourceId));
             }
             var invalidate = contentChanged || changed.Count > 0;
+            if (invalidate) invalidatedCoverageSources.Add(old.SourceId);
             var unaffected = changed.Count > 0 && !contentChanged
                 ? IndependentCitations(old, changed) : [];
             var updated = old with
@@ -141,9 +248,27 @@ public static class BlueprintBook
                 Title = next.Title.Trim(),
                 Body = blocks.Length == 0 ? next.Body : LessonBlock.Body(blocks),
                 Blocks = blocks,
+                ClaimEvidence = ClaimsForReview(old with
+                {
+                    Body = blocks.Length == 0 ? next.Body : LessonBlock.Body(blocks),
+                    Blocks = blocks
+                }),
                 Resolution = contentChanged || changed.Count > 0 || coverageEdit ? null : old.Resolution,
                 Locked = next.Locked,
                 SkillProposals = next.SkillProposals,
+                TaxonomyStatus = taxonomyReviewRequested ? "APPROVED" : taxonomyValuesChanged ? "PROPOSED" : next.TaxonomyStatus,
+                TaxonomyReviewedBy = taxonomyReviewRequested ? reviewer : taxonomyValuesChanged ? null : old.TaxonomyReviewedBy,
+                TaxonomyReviewedAt = taxonomyReviewRequested ? DateTime.UtcNow : taxonomyValuesChanged ? null : old.TaxonomyReviewedAt,
+                TaxonomyReviewNote = taxonomyReviewRequested ? next.ReviewNote!.Trim() : taxonomyValuesChanged ? null : old.TaxonomyReviewNote,
+                SkillPrerequisiteProposals = skillPrerequisiteValuesChanged
+                    ? next.SkillPrerequisiteProposals.Select(proposal =>
+                    {
+                        if (proposal.Status != "APPROVED")
+                            return proposal with { Status = "PROPOSED", ReviewedBy = null, ReviewedAt = null, Note = null };
+                        if (old.SkillPrerequisiteProposals.Contains(proposal)) return proposal;
+                        return proposal with { Status = "APPROVED", ReviewedBy = reviewer, ReviewedAt = DateTime.UtcNow, Note = next.ReviewNote!.Trim() };
+                    }).ToArray()
+                    : old.SkillPrerequisiteProposals,
                 Coverage = invalidate
                     ? ReopenCoverage(old.Coverage)
                     : coverageEdit
@@ -160,7 +285,8 @@ public static class BlueprintBook
                     ? CitationsForReview(old).Select(c => unaffected.Contains(c.Text) ? c : c with { Status = "UNVERIFIED", Evidence = null, ReviewedBy = null, ReviewedAt = null, Note = null }).ToArray()
                     : old.CitationReviews
             };
-            if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote) && !coverageEdit)
+            if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote) && !coverageEdit &&
+                !taxonomyReviewRequested && !skillPrerequisiteReviewRequested)
             {
                 if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || LessonQuality.Review(updated).State == "BLOCKED")
                     throw new AcademicValidationException("Lưu sửa đổi và xử lý lỗi chặn trước khi ghi nhận rà soát.");
@@ -168,6 +294,12 @@ public static class BlueprintBook
             }
             return updated;
         }).ToArray();
+        if (coverageReviewSources.Overlaps(invalidatedCoverageSources))
+            throw new AcademicValidationException("Lưu thay đổi nội dung trước, sau đó rà soát lại coverage của toàn bộ tài liệu.");
+        if (invalidatedCoverageSources.Count > 0)
+            result = result.Select(row => invalidatedCoverageSources.Contains(row.SourceId)
+                ? row with { Coverage = ReopenCoverage(row.Coverage) }
+                : row).ToArray();
         result = ReviewRows(result);
         Validate(result);
         return result;
@@ -234,9 +366,10 @@ public static class BlueprintBook
             pair.First.AcademicCorrectness == pair.Second.AcademicCorrectness &&
             pair.First.Blocks.SequenceEqual(pair.Second.Blocks, StringComparer.Ordinal));
 
-    private static void ValidateCoverageReview(BlueprintLesson row, Guid reviewer)
+    private static void ValidateCoverageReview(BlueprintLesson row, Guid reviewer, IEnumerable<BlueprintLesson> sourceRows)
     {
-        var availableBlocks = row.Blocks.Select(block => $"{row.Page}/{block.Id}").ToHashSet(StringComparer.Ordinal);
+        var availableBlocks = sourceRows.SelectMany(sourceRow => sourceRow.Blocks
+            .Select(block => $"{sourceRow.Page}/{block.Id}")).ToHashSet(StringComparer.Ordinal);
         foreach (var item in row.Coverage)
         {
             if (item.SourceAlignment is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
@@ -316,8 +449,8 @@ public static class BlueprintBook
         if (page.EnumerateObject().Any(p => p.Name is "taxonomy" or "domain" or "knowledge_domain" or "topic" or "knowledge_topic" or "skills"))
             return ParseTaxonomy(page, chapter);
 
-        // Native DeepTutor supplies action objectives, not a separate skills list.
-        // Keep the provider's wording verbatim and require chapter and source evidence.
+        // Native DeepTutor supplies objectives, not an independently classified taxonomy.
+        // Preserve them for review without turning subject, chapter or objective labels into canonical entities.
         var objectives = Strings(page, "learning_objectives");
         var chapterObjectives = Strings(chapter, "learning_objectives");
         if (!anchors.Any(a => (Field(a, "kb_name") == kb || Field(a, "ref") == kb) && !string.IsNullOrWhiteSpace(Field(a, "snippet"))) ||
@@ -325,11 +458,12 @@ public static class BlueprintBook
             !NonEmpty(Field(page, "title"), 250) || !NonEmpty(Field(chapter, "title"), 150))
             throw new AcademicValidationException($"Trang {Field(page, "id")} thiếu căn cứ cho kỹ năng hoặc mục tiêu. Cần rà soát trang và nguồn trước khi thử lại.");
 
-        return ParseTaxonomy(JsonSerializer.SerializeToElement(new
+        return new BlueprintTaxonomyProposal("", "", [], objectives)
         {
-            domain = subject, topic = Field(chapter, "title"),
-            skills = objectives.Distinct(StringComparer.OrdinalIgnoreCase).Select(name => new { name, objectives = new[] { name } })
-        }), page);
+            ResolutionStatus = "UNRESOLVED",
+            Evidence = anchors.Select(anchor => Field(anchor, "snippet"))
+                .Where(text => !string.IsNullOrWhiteSpace(text)).Distinct(StringComparer.Ordinal).ToArray()
+        };
     }
 
     public static BlueprintTaxonomyProposal ParseTaxonomy(JsonElement payload, JsonElement chapter)
@@ -562,7 +696,7 @@ public static class BlueprintBook
                 var citations = citationValues.ToArray();
                 if (citations.Length == 0) citations = ["Chỉ xác định được tài liệu và trang sách AI, chưa xác minh số trang gốc."];
                 var citation = string.Join(" • ", citations);
-                var skill = taxonomy.Skills[0].Name;
+                var skill = taxonomy.Skills.FirstOrDefault()?.Name ?? "";
                 var row = new BlueprintLesson(ids[page], taxonomy.Domain, taxonomy.Topic, skill, objective,
                     requires, chapter, lesson.Title, lesson.BodyText, false, m.Id, m.OriginalFileName, m.Sha256, book, page, citation)
                 {
@@ -570,8 +704,10 @@ public static class BlueprintBook
                     GenerationJobId = job.Id, SchemaVersion = 1, Blocks = lesson.Blocks, Kb = m.KnowledgeBaseName, GradeNineMath = math,
                     SourceAnchors = [.. lesson.SourceAnchors, .. LessonBlock.Items(ch, "source_anchors")],
                     Matches = pdf.Match(lesson.Blocks, m.KnowledgeBaseName!, staging.MinimumEvidenceLength), Coverage = targets,
-                    OriginalTaxonomy = taxonomy, SkillProposals = taxonomy.Skills
+                    OriginalTaxonomy = taxonomy, SkillProposals = taxonomy.Skills,
+                    TaxonomyStatus = taxonomy.ResolutionStatus
                 };
+                row = row with { ClaimEvidence = ClaimsForReview(row) };
                 rows.Add(row);
                 job.CreatedDraftUnits = rows.Count;
                 await staging.SaveJobAsync(job, ct);
@@ -589,6 +725,10 @@ public static class BlueprintBook
                     Topic = target.Topic,
                     Skill = target.Skill,
                     SkillProposals = target.SkillProposals,
+                    TaxonomyStatus = target.TaxonomyStatus,
+                    TaxonomyReviewedBy = target.TaxonomyReviewedBy,
+                    TaxonomyReviewedAt = target.TaxonomyReviewedAt,
+                    TaxonomyReviewNote = target.TaxonomyReviewNote,
                     Objective = target.Objective,
                     Requires = target.Requires,
                     Chapter = target.Chapter,

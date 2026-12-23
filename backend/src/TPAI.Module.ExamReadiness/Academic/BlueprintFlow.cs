@@ -26,7 +26,9 @@ public static class BlueprintFlow
     public record Decision(int Revision, decimal MaxScore);
     public record RuleSourceReviewRequest(int Revision, string SourceType, string? Evidence, string Decision, string? Note);
     public record CitationReviewDecision(Guid LessonId, string Text, string Decision, string? Evidence, string? Note);
-    public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations);
+    public record ClaimReviewDecision(Guid LessonId, string BlockId, string Decision, string? SourceReference,
+        string? SourcePage, string? SourceExcerpt, string? Note);
+    public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
     {
@@ -214,7 +216,8 @@ public static class BlueprintFlow
         if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
 
         var history = BlueprintHistory.Read(flow.History, flow.Revision).ToList();
-        if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500)
+        if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500 ||
+            body.Claims is null || body.Claims.Length > 500)
             return Validation("Danh sách trích dẫn không hợp lệ.");
         var index = flow.Revision - 1;
         var rows = history[index].Lessons;
@@ -224,7 +227,14 @@ public static class BlueprintFlow
             required.Except(decisions).Any() || decisions.Except(required).Any())
             return Validation("Rà soát phải bao gồm chính xác từng trích dẫn đang hiển thị.");
 
+        var requiredClaims = rows.SelectMany(row => BlueprintBook.ClaimsForReview(row).Select(claim => (row.Id, claim.BlockId))).ToArray();
+        var claimDecisions = body.Claims.Select(claim => (claim.LessonId, claim.BlockId)).ToArray();
+        if (claimDecisions.Distinct().Count() != claimDecisions.Length || claimDecisions.Length != requiredClaims.Length ||
+            requiredClaims.Except(claimDecisions).Any() || claimDecisions.Except(requiredClaims).Any())
+            return Validation("Rà soát phải bao gồm chính xác từng claim/block đang hiển thị.");
+
         var byCitation = body.Citations.ToDictionary(c => (c.LessonId, c.Text));
+        var byClaim = body.Claims.ToDictionary(c => (c.LessonId, c.BlockId));
         var now = DateTime.UtcNow;
         var reviewed = rows.Select(row => row with
         {
@@ -235,8 +245,25 @@ public static class BlueprintFlow
                     actor, now, decision.Note);
                 BlueprintPublicationPolicy.ValidateCitation(result);
                 return result;
+            }).ToArray(),
+            ClaimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim =>
+            {
+                var decision = byClaim[(row.Id, claim.BlockId)];
+                var result = claim with
+                {
+                    ReviewerDecision = decision.Decision,
+                    SourceReference = decision.SourceReference?.Trim(),
+                    SourcePage = decision.SourcePage?.Trim(),
+                    SourceExcerpt = decision.SourceExcerpt?.Trim(),
+                    ReviewedBy = actor,
+                    ReviewedAt = now,
+                    Note = decision.Note?.Trim()
+                };
+                BlueprintPublicationPolicy.ValidateClaimReview(result);
+                return result;
             }).ToArray()
         }).ToArray();
+        reviewed = reviewed.Select(row => row with { Quality = LessonQuality.Review(row) }).ToArray();
         history[index] = history[index] with { Lessons = reviewed };
         var json = BlueprintHistory.Write(history);
         var count = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET History={json} WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND PublishedAt IS NULL AND History={flow.History}", ct);

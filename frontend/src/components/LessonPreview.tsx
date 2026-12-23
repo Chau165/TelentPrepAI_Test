@@ -21,7 +21,11 @@ export type LessonReview = {
     issues: { blockId: string; code: string; severity: string; evidence: string }[];
     claims: { blockId: string; origin: string; evidence: { pdfPage: number; snippet: string }[] }[];
   };
-  coverage?: { label: string; pdfPage: number | null; state: string; blocks: string[]; excerpt: string }[];
+  coverage?: {
+    label: string; pdfPage: number | null; state: string; blocks: string[]; excerpt: string;
+    textMatch?: string; sourceAlignment?: string; instructionalCoverage?: string; academicCorrectness?: string;
+    reviewedBy?: string | null; reviewedAt?: string | null; reviewNote?: string | null;
+  }[];
   resolution?: { reviewer: string; reviewedAt: string; note: string };
   reviewNote?: string;
 };
@@ -106,9 +110,11 @@ export function ReviewPanel({ row }: { row: LessonReview }) {
       {claim.evidence.map((e,j) => <blockquote key={j}>PDF trang {e.pdfPage} · {e.snippet}</blockquote>)}</div>)}
     {row.resolution && <p>Đã rà soát · {row.resolution.reviewer} · {new Date(row.resolution.reviewedAt).toLocaleString('vi-VN')} · {row.resolution.note}</p>}
     {!!row.coverage?.length && <details><summary>Độ phủ tài liệu gốc</summary>
-      <table><thead><tr><th>Trang PDF</th><th>Mục gốc</th><th>Đối chiếu</th><th>Trang AI / khối</th></tr></thead>
+      <table><thead><tr><th>Trang PDF</th><th>Mục gốc</th><th>Đối chiếu</th><th>Nguồn</th><th>Giảng dạy</th><th>Tính đúng</th><th>Trang AI / khối</th></tr></thead>
         <tbody>{row.coverage.map((c,i) => <tr key={i}><td>{c.pdfPage ?? '—'}</td>
-          <td><details><summary>{c.label}</summary>{c.excerpt}</details></td><td>{c.state}</td><td>{c.blocks.join(', ')}</td></tr>)}</tbody></table>
+          <td><details><summary>{c.label}</summary>{c.excerpt}</details></td><td>{c.state}</td>
+          <td>{c.sourceAlignment ?? 'UNASSESSED'}</td><td>{c.instructionalCoverage ?? 'UNASSESSED'}</td>
+          <td>{c.academicCorrectness ?? 'UNASSESSED'}</td><td>{c.blocks.join(', ')}</td></tr>)}</tbody></table>
     </details>}
   </div>;
 }

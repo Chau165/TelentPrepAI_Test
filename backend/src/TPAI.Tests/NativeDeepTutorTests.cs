@@ -92,11 +92,11 @@ public sealed class NativeDeepTutorTests
             Assert.Equal("bk_a", failed.ExternalBookId);
             books.Mode = "ready";
             var row = Assert.Single(await Generate());
-            Assert.Equal(("Toán", Topic, "bk_a", "pg_a", source.Id, source.Sha256),
+            Assert.Equal(("", "", "bk_a", "pg_a", source.Id, source.Sha256),
                 (row.Domain, row.Topic, row.Book, row.Page, row.SourceId, row.Hash));
-            var skill = Assert.Single(BlueprintBook.SkillsForLesson(row));
-            Assert.Equal(Objective, skill.Name);
-            Assert.Equal(Objective, Assert.Single(skill.Objectives));
+            Assert.Equal("UNRESOLVED", row.TaxonomyStatus);
+            Assert.Empty(BlueprintBook.SkillsForLesson(row));
+            Assert.Equal(Objective, row.Objective);
             Assert.Contains(Evidence, row.Citation);
             Assert.All(BlueprintBook.CitationsForReview(row), c => Assert.Equal("UNVERIFIED", c.Status));
             Assert.Equal((1, 2, 0), (books.Created, books.Confirmed, books.Compiled));

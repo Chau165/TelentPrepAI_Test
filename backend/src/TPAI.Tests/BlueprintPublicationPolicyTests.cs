@@ -100,12 +100,14 @@ public sealed class BlueprintPublicationPolicyTests
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
             citation with { Note = " " }));
 
-        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(citation with
+        var unresolved = citation with
         {
             Status = "ACCEPTED_UNRESOLVED",
             Evidence = null,
             Note = "Không truy xuất được bản in, người duyệt chấp nhận có ghi nhận."
-        }));
+        };
+        BlueprintPublicationPolicy.ValidateCitation(unresolved);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitationForPublication(unresolved));
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
             citation with { Status = "ACCEPTED_UNRESOLVED", Evidence = null, Note = null }));
     }
@@ -128,6 +130,22 @@ public sealed class BlueprintPublicationPolicyTests
 
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidatePublication(
             RuleSource(), "Trường A", "01", 2027, citations, flowCount: 3, approvedFlowCount: 3));
+    }
+
+    [Fact]
+    public void Claim_evidence_is_separate_from_automated_result_and_requires_source_details_to_publish()
+    {
+        var claim = new BlueprintClaimEvidence("block-1", "Giải phương trình có hai nghiệm.", "NOT_RUN", "SUPPORTED",
+            Guid.NewGuid(), "Sách giáo khoa Toán 9", "Trang in 42", "Phần hướng dẫn giải và kết quả x=2, x=3.",
+            Manager, ReviewedAt, "Đã đối chiếu từng bước giải với nguồn.");
+
+        BlueprintPublicationPolicy.ValidateClaimReview(claim);
+        BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
+        BlueprintPublicationPolicy.ValidateClaimReview(claim with { ReviewerDecision = "CONTRADICTED" });
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(
+            claim with { ReviewerDecision = "CONTRADICTED" }));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(
+            claim with { SourceExcerpt = null }));
     }
 
     [Fact]

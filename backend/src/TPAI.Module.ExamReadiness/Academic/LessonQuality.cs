@@ -23,14 +23,37 @@ public static class LessonQuality
             .Select(skill => skill.Name.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (conflated.Length == 0) return report;
-
-        var issue = new QualityIssue("SKILL_OBJECTIVE_CONFLATION", "BLOCKER", "lesson",
-            $"Skill và learning objective phải được phân tách trước khi phê duyệt: {string.Join(", ", conflated)}");
+        var issues = report.Issues.ToList();
+        var approvedTaxonomyHasAudit = row.TaxonomyStatus == "APPROVED" && row.TaxonomyReviewedBy is not null &&
+            row.TaxonomyReviewedBy != Guid.Empty && row.TaxonomyReviewedAt is not null &&
+            !string.IsNullOrWhiteSpace(row.TaxonomyReviewNote);
+        if (row.SchemaVersion > 0 && (row.TaxonomyStatus is "UNRESOLVED" or "PROPOSED" ||
+            row.TaxonomyStatus == "APPROVED" && !approvedTaxonomyHasAudit))
+            issues.Add(new("TAXONOMY_UNRESOLVED", "BLOCKER", "lesson",
+                $"Cần Quản lý học thuật xác nhận Domain, Topic và Skill. Trạng thái hiện tại: {row.TaxonomyStatus}."));
+        else if (row.SchemaVersion > 0 && row.TaxonomyStatus == "LEGACY_REVIEW")
+            issues.Add(new("TAXONOMY_LEGACY_REVIEW", "REVIEW", "lesson",
+                "Bản cũ chưa có dấu vết duyệt taxonomy; cần người quản lý xác nhận trước khi tiếp tục."));
+        if (row.SkillPrerequisiteProposals.Any(proposal => proposal.Status != "APPROVED" || proposal.ReviewedBy is null ||
+                proposal.ReviewedBy == Guid.Empty || proposal.ReviewedAt is null || proposal.ReviewedAt > DateTime.UtcNow.AddMinutes(1) ||
+                string.IsNullOrWhiteSpace(proposal.Note) || string.IsNullOrWhiteSpace(proposal.Evidence)))
+            issues.Add(new("SKILL_PREREQUISITE_REVIEW", "BLOCKER", "lesson",
+                "Skill prerequisite cần ánh xạ tường minh, căn cứ và xác nhận của Quản lý học thuật."));
+        var claims = BlueprintBook.ClaimsForReview(row);
+        if (row.SchemaVersion > 0 && (claims.Length == 0 || claims.Any(claim => claim.ReviewerDecision != "SUPPORTED" ||
+                claim.ReviewedBy is null || claim.ReviewedBy == Guid.Empty || claim.ReviewedAt is null ||
+                string.IsNullOrWhiteSpace(claim.Note) || string.IsNullOrWhiteSpace(claim.SourceReference) ||
+                string.IsNullOrWhiteSpace(claim.SourcePage) || string.IsNullOrWhiteSpace(claim.SourceExcerpt))))
+            issues.Add(new("CLAIM_EVIDENCE", "BLOCKER", "lesson",
+                "Mỗi claim/block cần evidence gắn với nguồn và quyết định SUPPORTED riêng của Quản lý học thuật."));
+        if (conflated.Length > 0)
+            issues.Add(new("SKILL_OBJECTIVE_CONFLATION", "BLOCKER", "lesson",
+                $"Skill và learning objective phải được phân tách trước khi phê duyệt: {string.Join(", ", conflated)}"));
+        if (issues.Count == report.Issues.Length) return report;
         return report with
         {
-            State = "BLOCKED",
-            Issues = [.. report.Issues, issue]
+            State = issues.Any(issue => issue.Severity == "BLOCKER") ? "BLOCKED" : "NEEDS_REVIEW",
+            Issues = issues.ToArray()
         };
     }
 

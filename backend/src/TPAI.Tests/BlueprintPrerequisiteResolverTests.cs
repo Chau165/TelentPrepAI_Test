@@ -69,6 +69,25 @@ public sealed class BlueprintPrerequisiteResolverTests
             [prerequisite, lesson], skillIds, [(prerequisiteSkill, lessonSkill)]));
     }
 
+    [Fact]
+    public void Manager_approval_stamps_the_skill_edge_in_revision_history()
+    {
+        var prerequisite = Lesson("Prerequisite", [new("Prerequisite skill", ["Objective"])]);
+        var lesson = Lesson("Lesson", [new("Lesson skill", ["Objective"])]) with { Requires = [prerequisite.Id] };
+        var proposal = new BlueprintSkillPrerequisiteProposal(
+            "Lesson skill", prerequisite.Id, "Prerequisite skill", "Nguồn nêu quan hệ tiên quyết.") { Status = "APPROVED" };
+        var manager = Guid.NewGuid();
+
+        var merged = BlueprintBook.Merge([prerequisite, lesson],
+            [prerequisite, lesson with { SkillPrerequisiteProposals = [proposal], ReviewNote = "Đã đối chiếu nguồn." }], manager);
+
+        var approved = Assert.Single(merged[1].SkillPrerequisiteProposals);
+        Assert.Equal("APPROVED", approved.Status);
+        Assert.Equal(manager, approved.ReviewedBy);
+        Assert.NotNull(approved.ReviewedAt);
+        Assert.Equal("Đã đối chiếu nguồn.", approved.Note);
+    }
+
     private static BlueprintLesson Lesson(string title, BlueprintSkillProposal[] skills) => new(
         Guid.NewGuid(), "Đại số", "Hàm số", skills[0].Name, skills[0].Objectives[0], [], "Chương 1", title,
         new string('x', 200), false, Guid.NewGuid(), "book.pdf", "hash", "book", "1", "citation")

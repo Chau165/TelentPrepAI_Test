@@ -29,11 +29,53 @@ type Lesson = Record<Field, string> & LessonReview & {
   citationReviews?: CitationReview[];
   citationReviewRequired?: boolean;
   skillProposals?: { name: string; objectives: string[] }[];
+  skillPrerequisiteProposals?: SkillPrerequisiteProposal[];
+  taxonomyStatus?: string;
+  coverage?: CoverageItem[];
+  claimEvidence?: ClaimEvidence[];
+  blocks?: { id: string; text?: string; editedText?: string | null; editedFigureContent?: string | null }[];
+};
+type CoverageItem = {
+  pdfPage: number | null;
+  label: string;
+  excerpt: string;
+  state: string;
+  blocks: string[];
+  textMatch?: string;
+  sourceAlignment?: string;
+  instructionalCoverage?: string;
+  academicCorrectness?: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
+};
+type SkillPrerequisiteProposal = {
+  skillName: string;
+  prerequisiteLessonId: string;
+  prerequisiteSkillName: string;
+  evidence: string;
+  status: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  note?: string | null;
 };
 type CitationReview = {
   text: string;
   status: string;
   evidence: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  note: string | null;
+};
+type ClaimEvidence = {
+  blockId: string;
+  claimText: string;
+  machineResult: string;
+  reviewerDecision: string;
+  sourceId: string;
+  sourceReference: string | null;
+  sourcePage: string | null;
+  sourceExcerpt: string | null;
   reviewedBy: string | null;
   reviewedAt: string | null;
   note: string | null;
@@ -88,9 +130,23 @@ const citationsFor = (lesson: Lesson): CitationReview[] => lesson.citationReview
   ? lesson.citationReviews
   : (lesson.citation ?? '').split('•').map((text) => text.trim()).filter(Boolean)
       .map((text) => ({ text, status: 'UNVERIFIED', evidence: null, reviewedBy: null, reviewedAt: null, note: null }));
+const claimsFor = (lesson: Lesson): ClaimEvidence[] => {
+  if (lesson.claimEvidence?.length) return lesson.claimEvidence;
+  const blockClaims = lesson.blocks?.filter((block) => (block.editedText ?? block.text)?.trim()).map((block) => ({
+      blockId: block.id,
+      claimText: (block.editedText ?? block.text ?? '').trim(),
+      machineResult: 'NOT_RUN', reviewerDecision: 'UNREVIEWED', sourceId: lesson.sourceId,
+      sourceReference: null, sourcePage: null, sourceExcerpt: null, reviewedBy: null, reviewedAt: null, note: null
+    })) ?? [];
+  return blockClaims.length ? blockClaims : [{
+      blockId: '$lesson', claimText: lesson.body, machineResult: 'NOT_RUN', reviewerDecision: 'UNREVIEWED', sourceId: lesson.sourceId,
+      sourceReference: null, sourcePage: null, sourceExcerpt: null, reviewedBy: null, reviewedAt: null, note: null
+    }];
+};
 
 type RuleSourceDraft = { sourceType: string; decision: string; evidence: string; note: string };
 type CitationDraft = { decision: string; evidence: string; note: string };
+type ClaimDraft = { decision: string; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string };
 type GenerationRun = { startedAt: number; knowledgeBaseName?: string };
 type UploadProgress = { current: number; total: number; fileName: string; phase: 'staging' | 'indexing' };
 type GenerationJobSummary = Awaited<ReturnType<typeof academicApi.listJobs>>[number];
@@ -159,6 +215,7 @@ export function BlueprintPage() {
   const [score, setScore] = useState(10);
   const [ruleSourceDraft, setRuleSourceDraft] = useState<RuleSourceDraft>({ sourceType: 'UNSPECIFIED', decision: '', evidence: '', note: '' });
   const [citationDrafts, setCitationDrafts] = useState<Record<string, CitationDraft>>({});
+  const [claimDrafts, setClaimDrafts] = useState<Record<string, ClaimDraft>>({});
   const [ruleSourceDirty, setRuleSourceDirty] = useState(false);
   const [citationDirty, setCitationDirty] = useState(false);
   const list = useQuery({ queryKey: ['flow-list'], queryFn: () => request<Summary[]>(base) });
@@ -251,13 +308,17 @@ export function BlueprintPage() {
   const reviewed = (lesson: Lesson) => {
     const citations = citationsFor(lesson);
     return citations.length > 0 && citations.every((citation) =>
-      ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) && !!citation.reviewedBy &&
+      citation.status === 'VERIFIED' && !!citation.reviewedBy &&
       !!citation.reviewedAt && !!citation.note?.trim() &&
-      (citation.status !== 'VERIFIED' || !!citation.evidence?.trim()));
+      !!citation.evidence?.trim());
   };
+  const claimsReviewed = (lesson: Lesson) => claimsFor(lesson).length > 0 && claimsFor(lesson).every((claim) =>
+    claim.reviewerDecision === 'SUPPORTED' && !!claim.reviewedBy && !!claim.reviewedAt && !!claim.note?.trim() &&
+    !!claim.sourceReference?.trim() && !!claim.sourcePage?.trim() && !!claim.sourceExcerpt?.trim());
   const needsCitationReview = rows.some(lesson =>
     (lesson.citationReviewRequired || lesson.blocks?.some(b => b.editedText != null || b.editedFigureContent != null)) && !reviewed(lesson));
-  const canPublish = sourceReviewed && rows.length > 0 && rows.every(reviewed);
+  const needsClaimReview = rows.some(lesson => !claimsReviewed(lesson));
+  const canPublish = sourceReviewed && rows.length > 0 && rows.every(reviewed) && rows.every(claimsReviewed);
   const max = flow?.revision ? 4 : id ? 1 : 0;
 
   useEffect(() => {
@@ -275,6 +336,7 @@ export function BlueprintPage() {
       note: flow.blueprintSourceReviewNote ?? ''
     });
     setCitationDrafts({});
+    setClaimDrafts({});
     setRuleSourceDirty(false);
     setCitationDirty(false);
   }, [flow?.id, flow?.revision]);
@@ -306,6 +368,7 @@ export function BlueprintPage() {
     go(n);
     edit(undefined);
     setCitationDrafts({});
+    setClaimDrafts({});
     setRuleSourceDirty(false);
     setCitationDirty(false);
     pick(0);
@@ -365,10 +428,15 @@ export function BlueprintPage() {
       objective: proposals.flatMap(proposal => proposal.objectives).join('\n')
     });
   }
+  function changeSkillPrerequisite(index: number, patch: Partial<SkillPrerequisiteProposal>) {
+    if (!row) return;
+    const proposals = row.skillPrerequisiteProposals ?? [];
+    change({ skillPrerequisiteProposals: proposals.map((proposal, i) => i === index ? { ...proposal, ...patch } : proposal) });
+  }
   function updateCitation(lessonId: string, citation: CitationReview, patch: Partial<CitationDraft>) {
     const key = `${lessonId}::${citation.text}`;
     const saved = citationDrafts[key] ?? {
-      decision: ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) ? citation.status : '',
+      decision: citation.status === 'VERIFIED' ? citation.status : '',
       evidence: citation.evidence ?? '',
       note: citation.note ?? ''
     };
@@ -378,9 +446,31 @@ export function BlueprintPage() {
   function citationDraftFor(lesson: Lesson, citation: CitationReview): CitationDraft {
     const key = `${lesson.id}::${citation.text}`;
     return citationDrafts[key] ?? {
-      decision: ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(citation.status) ? citation.status : '',
+      decision: citation.status === 'VERIFIED' ? citation.status : '',
       evidence: citation.evidence ?? '',
       note: citation.note ?? ''
+    };
+  }
+  function updateClaim(lessonId: string, claim: ClaimEvidence, patch: Partial<ClaimDraft>) {
+    const key = `${lessonId}::${claim.blockId}`;
+    const saved = claimDrafts[key] ?? {
+      decision: claim.reviewerDecision === 'UNREVIEWED' ? '' : claim.reviewerDecision,
+      sourceReference: claim.sourceReference ?? '',
+      sourcePage: claim.sourcePage ?? '',
+      sourceExcerpt: claim.sourceExcerpt ?? '',
+      note: claim.note ?? ''
+    };
+    setClaimDrafts({ ...claimDrafts, [key]: { ...saved, ...patch } });
+    setCitationDirty(true);
+  }
+  function claimDraftFor(lesson: Lesson, claim: ClaimEvidence): ClaimDraft {
+    const key = `${lesson.id}::${claim.blockId}`;
+    return claimDrafts[key] ?? {
+      decision: claim.reviewerDecision === 'UNREVIEWED' ? '' : claim.reviewerDecision,
+      sourceReference: claim.sourceReference ?? '',
+      sourcePage: claim.sourcePage ?? '',
+      sourceExcerpt: claim.sourceExcerpt ?? '',
+      note: claim.note ?? ''
     };
   }
   const citationReviewPayload = rows.flatMap((lesson) => citationsFor(lesson).map((citation) => ({
@@ -388,11 +478,19 @@ export function BlueprintPage() {
     text: citation.text,
     ...citationDraftFor(lesson, citation)
   })));
+  const claimReviewPayload = rows.flatMap((lesson) => claimsFor(lesson).map((claim) => ({
+    lessonId: lesson.id,
+    blockId: claim.blockId,
+    ...claimDraftFor(lesson, claim)
+  })));
   const canSaveRuleSource = !!ruleSourceDraft.decision && !!ruleSourceDraft.note.trim() &&
     (ruleSourceDraft.decision !== 'VERIFIED' ||
       ['OFFICIAL_DOCUMENT', 'OFFICIAL_URL'].includes(ruleSourceDraft.sourceType) && !!ruleSourceDraft.evidence.trim());
   const canSaveCitations = citationReviewPayload.length > 0 && citationReviewPayload.every((citation) =>
-    !!citation.decision && !!citation.note.trim() && (citation.decision !== 'VERIFIED' || !!citation.evidence.trim()));
+    citation.decision === 'VERIFIED' && !!citation.note.trim() && !!citation.evidence.trim());
+  const canSaveClaims = claimReviewPayload.length > 0 && claimReviewPayload.every((claim) =>
+    !!claim.decision && !!claim.note.trim() && (claim.decision !== 'SUPPORTED' ||
+      !!claim.sourceReference.trim() && !!claim.sourcePage.trim() && !!claim.sourceExcerpt.trim()));
 
   function saveRuleSourceReview() {
     if (!flow) return;
@@ -406,9 +504,10 @@ export function BlueprintPage() {
   function saveCitationReviews() {
     if (!flow) return;
     return run('Đang lưu rà soát trích dẫn…', async () => {
-      await post(id + '/citations/review', { revision: flow.revision, citations: citationReviewPayload });
+      await post(id + '/citations/review', { revision: flow.revision, citations: citationReviewPayload, claims: claimReviewPayload });
       await cache.invalidateQueries({ queryKey: ['flow', id] });
       setCitationDrafts({});
+      setClaimDrafts({});
       setCitationDirty(false);
     });
   }
@@ -814,6 +913,15 @@ export function BlueprintPage() {
                           )}
                         </label>
                       ))}
+                      <label>Trạng thái taxonomy
+                        <select value={row.taxonomyStatus ?? 'LEGACY_REVIEW'} onChange={e => change({ taxonomyStatus: e.target.value })}>
+                          <option value="UNRESOLVED">Chưa phân giải</option>
+                          <option value="PROPOSED">Đang đề xuất</option>
+                          <option value="LEGACY_REVIEW">Dữ liệu cũ, cần rà soát</option>
+                          <option value="APPROVED">Quản lý đã xác nhận</option>
+                        </select>
+                        <small>Chỉ xác nhận sau khi Domain, Topic và từng Skill đã được đối chiếu với danh mục chuẩn.</small>
+                      </label>
                       <h3>Kỹ năng và mục tiêu gắn với từng kỹ năng</h3>
                       {skillsFor(row).map((skill, index) => (
                         <section className="bp-taxonomy-skill" key={index}>
@@ -843,7 +951,7 @@ export function BlueprintPage() {
                       }}>
                         + Thêm kỹ năng
                       </Button>
-                      <h3>Kỹ năng tiên quyết</h3>
+                      <h3>Bài tiên quyết</h3>
                       {rows
                         .filter((r) => r.id !== row.id)
                         .map((r) => (
@@ -862,6 +970,84 @@ export function BlueprintPage() {
                             {r.skill}
                           </label>
                         ))}
+                      <h3>Ánh xạ tiên quyết giữa các kỹ năng</h3>
+                      {(row.skillPrerequisiteProposals ?? []).map((proposal, index) => {
+                        const prerequisite = rows.find(item => item.id === proposal.prerequisiteLessonId);
+                        return <section className="bp-taxonomy-skill" key={`${proposal.prerequisiteLessonId}-${index}`}>
+                          <label>Kỹ năng của bài hiện tại
+                            <select value={proposal.skillName} onChange={e => changeSkillPrerequisite(index, { skillName: e.target.value })}>
+                              <option value="">Chọn kỹ năng</option>
+                              {skillsFor(row).map((skill, i) => <option key={`${skill.name}-${i}`} value={skill.name}>{skill.name || `Kỹ năng ${i + 1} chưa đặt tên`}</option>)}
+                            </select>
+                          </label>
+                          <label>Bài tiên quyết
+                            <select value={proposal.prerequisiteLessonId} onChange={e => changeSkillPrerequisite(index, { prerequisiteLessonId: e.target.value, prerequisiteSkillName: '' })}>
+                              <option value="">Chọn bài</option>
+                              {rows.filter(item => row.requires.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                            </select>
+                          </label>
+                          <label>Kỹ năng tiên quyết
+                            <select value={proposal.prerequisiteSkillName} onChange={e => changeSkillPrerequisite(index, { prerequisiteSkillName: e.target.value })}>
+                              <option value="">Chọn kỹ năng</option>
+                              {prerequisite && skillsFor(prerequisite).map((skill, i) => <option key={`${skill.name}-${i}`} value={skill.name}>{skill.name || `Kỹ năng ${i + 1} chưa đặt tên`}</option>)}
+                            </select>
+                          </label>
+                          <label>Căn cứ cho quan hệ kỹ năng
+                            <textarea rows={2} maxLength={2000} value={proposal.evidence} onChange={e => changeSkillPrerequisite(index, { evidence: e.target.value })} />
+                          </label>
+                          <label>Quyết định của Quản lý học thuật
+                            <select value={proposal.status} onChange={e => changeSkillPrerequisite(index, { status: e.target.value })}>
+                              <option value="PROPOSED">Cần rà soát</option>
+                              <option value="APPROVED">Xác nhận quan hệ này</option>
+                            </select>
+                          </label>
+                          <Button variant="secondary" onClick={() => change({ skillPrerequisiteProposals: (row.skillPrerequisiteProposals ?? []).filter((_, i) => i !== index) })}>
+                            Xóa ánh xạ này
+                          </Button>
+                        </section>;
+                      })}
+                      <Button variant="secondary" onClick={() => change({ skillPrerequisiteProposals: [
+                        ...(row.skillPrerequisiteProposals ?? []),
+                        { skillName: '', prerequisiteLessonId: '', prerequisiteSkillName: '', evidence: '', status: 'PROPOSED' }
+                      ] })}>
+                        + Thêm ánh xạ tiên quyết tường minh
+                      </Button>
+                      {row.coverage?.length ? <details className="bp-coverage-review">
+                        <summary>Đánh giá coverage theo yêu cầu nguồn ({row.coverage.length})</summary>
+                        <p>Đánh giá riêng độ khớp nguồn, mức độ giảng dạy và tính đúng học thuật. Khi chọn SUPPORTED, chỉ gắn các block thực sự chứng minh yêu cầu.</p>
+                        {row.coverage.map((item, index) => <section className="bp-coverage-item" key={`${item.pdfPage}-${item.label}-${index}`}>
+                          <h4>{item.pdfPage ? `Trang PDF ${item.pdfPage} · ` : ''}{item.label}</h4>
+                          {item.excerpt && <p>{item.excerpt}</p>}
+                          <label>Đối chiếu với nguồn
+                            <select value={item.sourceAlignment ?? 'UNASSESSED'} onChange={e => change({ coverage: row.coverage?.map((current, i) => i === index ? { ...current, sourceAlignment: e.target.value } : current) })}>
+                              <option value="UNASSESSED">Chưa đánh giá</option><option value="SUPPORTED">Có hỗ trợ</option><option value="CONTRADICTED">Mâu thuẫn</option><option value="INSUFFICIENT">Chưa đủ bằng chứng</option><option value="NOT_VERIFIABLE">Không thể xác minh</option>
+                            </select>
+                          </label>
+                          <label>Mức độ được giảng dạy
+                            <select value={item.instructionalCoverage ?? 'UNASSESSED'} onChange={e => change({ coverage: row.coverage?.map((current, i) => i === index ? { ...current, instructionalCoverage: e.target.value } : current) })}>
+                              <option value="UNASSESSED">Chưa đánh giá</option><option value="COVERED">Đã dạy đầy đủ</option><option value="NOT_COVERED">Chưa được dạy</option><option value="NOT_VERIFIABLE">Không thể xác minh</option>
+                            </select>
+                          </label>
+                          <label>Tính đúng học thuật
+                            <select value={item.academicCorrectness ?? 'UNASSESSED'} onChange={e => change({ coverage: row.coverage?.map((current, i) => i === index ? { ...current, academicCorrectness: e.target.value } : current) })}>
+                              <option value="UNASSESSED">Chưa đánh giá</option><option value="CORRECT">Đúng</option><option value="INCORRECT">Sai</option><option value="NOT_VERIFIABLE">Không thể xác minh</option>
+                            </select>
+                          </label>
+                          <fieldset>
+                            <legend>Block làm bằng chứng</legend>
+                            {rows.flatMap(lesson => (lesson.blocks ?? []).map(block => ({ id: `${lesson.page}/${block.id}`, title: `${lesson.page} · ${block.id}` }))).map(block => <label key={block.id}>
+                              <input type="checkbox" checked={item.blocks.includes(block.id)} onChange={e => change({ coverage: row.coverage?.map((current, i) => i === index ? {
+                                ...current,
+                                blocks: e.target.checked ? [...current.blocks, block.id] : current.blocks.filter(value => value !== block.id)
+                              } : current) })} /> {block.title}
+                            </label>)}
+                          </fieldset>
+                        </section>)}
+                      </details> : null}
+                      <label>Ghi chú rà soát của Quản lý học thuật
+                        <textarea rows={3} maxLength={1500} value={row.reviewNote ?? ''} onChange={e => change({ reviewNote: e.target.value })} />
+                        <small>Bắt buộc khi xác nhận taxonomy, quan hệ tiên quyết hoặc coverage.</small>
+                      </label>
                     </details>
                     <label>
                       Yêu cầu AI sửa riêng bài này
@@ -886,13 +1072,6 @@ export function BlueprintPage() {
                       Tạo phiên bản bằng AI
                     </Button>
                   </>
-                )}
-                {row.quality?.state === 'NEEDS_REVIEW' && (
-                  <label>Giải trình kiểm định học thuật sau khi đối chiếu nguồn và lời giải
-                    <textarea rows={3} maxLength={1500} value={row.reviewNote ?? ''}
-                      onChange={e => change({ reviewNote: e.target.value })} />
-                    <small>Lưu riêng sau khi sửa bài. Giải trình không thay cho quyết định trích dẫn.</small>
-                  </label>
                 )}
                 {edits && (
                   <div className="bp-bar">
@@ -1027,7 +1206,6 @@ export function BlueprintPage() {
                           >
                             <option value="">Chọn quyết định</option>
                             <option value="VERIFIED">Đã xác minh</option>
-                            <option value="ACCEPTED_UNRESOLVED">Chấp nhận chưa xác minh</option>
                           </select>
                         </label>
                         <label>
@@ -1052,9 +1230,76 @@ export function BlueprintPage() {
                   })}
                 </section>
               ))}
-              <Button disabled={!canSaveCitations} onClick={saveCitationReviews}>
-                Lưu rà soát trích dẫn
+              <Button disabled={!canSaveCitations || !canSaveClaims} onClick={saveCitationReviews}>
+                Lưu rà soát citation và claim
               </Button>
+            </section>
+            <section aria-labelledby="bp-claim-review-heading">
+              <h3 id="bp-claim-review-heading">Rà soát evidence cho từng claim hoặc block</h3>
+              <p>Kết quả kiểm tra máy đang là NOT_RUN. SUPPORTED là quyết định riêng của Quản lý học thuật dựa trên nguồn, trang và đoạn trích.</p>
+              {rows.map((lesson) => (
+                <section key={lesson.id}>
+                  <h4>{lesson.title} · {lesson.file} · {lesson.page}</h4>
+                  {claimsFor(lesson).map((claim) => {
+                    const draft = claimDraftFor(lesson, claim);
+                    return (
+                      <div key={claim.blockId}>
+                        <p><strong>Claim {claim.blockId}</strong> · {claim.machineResult}</p>
+                        <blockquote>{claim.claimText}</blockquote>
+                        {claim.reviewedBy && claim.reviewedAt && (
+                          <small>Đã lưu bởi {claim.reviewedBy} · {new Date(claim.reviewedAt).toLocaleString('vi-VN')}</small>
+                        )}
+                        <label>
+                          {`Kết luận evidence cho claim ${claim.blockId}`}
+                          <select
+                            aria-label={`Kết luận evidence cho claim ${claim.blockId}`}
+                            value={draft.decision}
+                            onChange={(e) => updateClaim(lesson.id, claim, { decision: e.target.value })}
+                          >
+                            <option value="">Chọn kết luận</option>
+                            <option value="SUPPORTED">Evidence hỗ trợ claim</option>
+                            <option value="CONTRADICTED">Evidence mâu thuẫn claim</option>
+                            <option value="INSUFFICIENT">Evidence chưa đủ</option>
+                            <option value="NOT_VERIFIABLE">Không thể xác minh</option>
+                          </select>
+                        </label>
+                        <label>
+                          {`Nguồn cho claim ${claim.blockId}`}
+                          <input
+                            aria-label={`Nguồn cho claim ${claim.blockId}`}
+                            value={draft.sourceReference}
+                            onChange={(e) => updateClaim(lesson.id, claim, { sourceReference: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          {`Trang cho claim ${claim.blockId}`}
+                          <input
+                            aria-label={`Trang cho claim ${claim.blockId}`}
+                            value={draft.sourcePage}
+                            onChange={(e) => updateClaim(lesson.id, claim, { sourcePage: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          {`Evidence trích dẫn cho claim ${claim.blockId}`}
+                          <textarea
+                            aria-label={`Evidence trích dẫn cho claim ${claim.blockId}`}
+                            value={draft.sourceExcerpt}
+                            onChange={(e) => updateClaim(lesson.id, claim, { sourceExcerpt: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          {`Ghi chú cho claim ${claim.blockId}`}
+                          <textarea
+                            aria-label={`Ghi chú cho claim ${claim.blockId}`}
+                            value={draft.note}
+                            onChange={(e) => updateClaim(lesson.id, claim, { note: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                    );
+                  })}
+                </section>
+              ))}
             </section>
             {!approved ? (
               <>
@@ -1071,9 +1316,10 @@ export function BlueprintPage() {
                 {rows.filter(r => r.quality?.state === 'BLOCKED' || (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))
                   .map(r => <p key={r.id}>Quay lại bước 4 để xử lý kiểm định · {r.title}</p>)}
                 {needsCitationReview && <p role="alert">Cần lưu rà soát trích dẫn cho bài đã sửa trước khi duyệt.</p>}
+                {needsClaimReview && <p role="alert">Cần evidence SUPPORTED riêng cho mọi claim/block trước khi duyệt hoặc xuất bản.</p>}
                 <p>Duyệt sẽ khóa bản thiết kế, liên kết tài liệu và lưu bài ở dạng nháp.</p>
                 <Button
-                  disabled={needsCitationReview || reviewDirty || score <= 0 || score > 1000 || rows.some(r => r.quality?.state === 'BLOCKED' ||
+                  disabled={needsCitationReview || needsClaimReview || reviewDirty || score <= 0 || score > 1000 || rows.some(r => r.quality?.state === 'BLOCKED' ||
                     (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))}
                   onClick={() => mutate(id + '/approve', { maxScore: score }, 4, 'Đang áp dụng…')}
                 >

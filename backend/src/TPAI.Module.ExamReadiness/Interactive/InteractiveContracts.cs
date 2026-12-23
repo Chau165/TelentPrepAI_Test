@@ -211,6 +211,7 @@ public static class CanonicalLessonAdapter
             domain = record.DomainName.Trim(),
             topic = record.TopicName.Trim(),
             skills = record.Skills.OrderBy(s => s.SkillId).Select(s => new { s.SkillId, s.Code, s.Name }),
+            learningObjectives = objectives,
             citations = citations.Select(c => new { c.Text, c.Status, c.Evidence }),
             provenance
         });
@@ -305,6 +306,29 @@ public static class CanonicalLessonAdapter
     private static IReadOnlyList<string> ParseObjectives(JsonElement root, IReadOnlyList<CanonicalSkillRef> skills)
     {
         var set = new List<string>();
+        if (root.TryGetProperty("learningObjectives", out var structured))
+        {
+            if (structured.ValueKind != JsonValueKind.Array)
+                throw new InteractiveDomainException("Danh sách learningObjectives không hợp lệ.", "INVALID_LEARNING_OBJECTIVES");
+            var skillIds = skills.Select(skill => skill.SkillId).ToHashSet();
+            var objectiveIds = new HashSet<Guid>();
+            foreach (var item in structured.EnumerateArray())
+            {
+                var id = GetGuid(item, "id");
+                var text = GetString(item, "text");
+                if (item.ValueKind != JsonValueKind.Object || id is null || !objectiveIds.Add(id.Value) ||
+                    string.IsNullOrWhiteSpace(text) || !item.TryGetProperty("skillIds", out var mappedSkills) ||
+                    mappedSkills.ValueKind != JsonValueKind.Array || mappedSkills.GetArrayLength() == 0 ||
+                    mappedSkills.EnumerateArray().Any(value => value.ValueKind != JsonValueKind.String ||
+                        !Guid.TryParse(value.GetString(), out var skillId) || !skillIds.Contains(skillId)))
+                    throw new InteractiveDomainException("LearningObjective phải có mã ổn định, nội dung và Skill liên kết.", "INVALID_LEARNING_OBJECTIVE");
+                if (!set.Contains(text, StringComparer.OrdinalIgnoreCase)) set.Add(text);
+            }
+            if (set.Count == 0)
+                throw new InteractiveDomainException("Bài học đã duyệt phải có ít nhất một LearningObjective.", "MISSING_LEARNING_OBJECTIVES");
+            return set;
+        }
+
         var raw = GetString(root, "objective");
         if (!string.IsNullOrWhiteSpace(raw))
         {
