@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TPAI.Module.ExamReadiness.Academic;
 using Xunit;
 
@@ -47,5 +48,41 @@ public sealed class BlueprintTests
         Assert.Throws<AcademicValidationException>(() => BlueprintBook.Validate([b]));
         Assert.Throws<AcademicValidationException>(() => BlueprintBook.Validate([a, a]));
         Assert.Throws<AcademicValidationException>(() => BlueprintBook.Validate([a with { Body = "Chỉ tiêu đề" }]));
+    }
+
+    [Fact]
+    public void Coverage_review_is_audited_and_only_passes_when_all_three_dimensions_pass()
+    {
+        const string text = "Bài học trình bày cách tìm tọa độ đỉnh của đồ thị hàm số bậc hai.";
+        using var anchor = JsonDocument.Parse("""{"kind":"kb","kb_name":"kb","snippet":"Bài học trình bày cách tìm tọa độ đỉnh của đồ thị hàm số bậc hai."}""");
+        var lesson = Lesson("A") with
+        {
+            SchemaVersion = 1,
+            Page = "page-1",
+            Kb = "kb",
+            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [anchor.RootElement.Clone()], text, null)],
+            Matches = [new SourceMatch("block-1", 1, text)],
+            Coverage = [new CoverageItem(1, "Hàm số bậc hai", text, "NEEDS_REVIEW", ["page-1/block-1"])]
+        };
+        var review = lesson with
+        {
+            ReviewNote = "Đã đối chiếu nguồn, nội dung dạy và phép tính.",
+            Coverage = [lesson.Coverage[0] with
+            {
+                SourceAlignment = "SUPPORTED",
+                InstructionalCoverage = "COVERED",
+                AcademicCorrectness = "CORRECT"
+            }]
+        };
+
+        var merged = BlueprintBook.Merge([lesson], [review], Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122"));
+
+        var assessment = Assert.Single(merged[0].Coverage);
+        Assert.Equal("COVERED", assessment.State);
+        Assert.Equal("SUPPORTED", assessment.SourceAlignment);
+        Assert.Equal("COVERED", assessment.InstructionalCoverage);
+        Assert.Equal("CORRECT", assessment.AcademicCorrectness);
+        Assert.Equal(Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122"), assessment.ReviewedBy);
+        Assert.NotNull(assessment.ReviewedAt);
     }
 }
