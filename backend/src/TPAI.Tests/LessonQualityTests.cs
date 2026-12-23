@@ -39,6 +39,26 @@ public class LessonQualityTests
         Assert.DoesNotContain(report.Issues, issue => issue.Code == "SKILL_OBJECTIVE_CONFLATION");
     }
 
+    [Fact]
+    public void Unresolved_taxonomy_cannot_be_approved_from_a_native_objective_only_proposal()
+    {
+        var row = Row() with
+        {
+            Domain = "",
+            Topic = "",
+            Skill = "",
+            SkillProposals = [],
+            TaxonomyStatus = "UNRESOLVED",
+            Resolution = new(Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122"), DateTime.UtcNow, "Đã rà soát.")
+        };
+
+        var report = LessonQuality.Review(row);
+
+        Assert.Equal("BLOCKED", report.State);
+        Assert.Contains(report.Issues, issue => issue.Code == "TAXONOMY_UNRESOLVED" && issue.Severity == "BLOCKER");
+        Assert.Throws<AcademicValidationException>(() => LessonQuality.RequireReview(row));
+    }
+
     [Theory]
     [InlineData("figure", "{\"type\":\"line\",\"data\":{\"datasets\":[]}}")]
     [InlineData("interactive", "<script>alert(1)</script>")]
