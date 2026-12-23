@@ -32,7 +32,7 @@ dotnet build backend/src/TPAI.Tests/TPAI.Tests.csproj --no-restore -p:BuildProje
 dotnet test backend/src/TPAI.Tests/TPAI.Tests.csproj --no-build --no-restore --filter 'FullyQualifiedName~AcademicVerificationTests|FullyQualifiedName~AcademicProvenanceTests' --logger 'console;verbosity=minimal'
 ```
 
-The module and test project builds succeeded with 0 warnings and 0 errors. The final verifier/provenance selection passed 10 of 10. A later full backend run passed 273, skipped 9 SQL Server tests, and failed 0. Frontend tests passed 133 across 13 files and the production build succeeded.
+The module and test project builds succeeded with 0 warnings and 0 errors. The final verifier/provenance selection passed 10 of 10. A later full backend run passed 274, skipped 9 SQL Server tests, and failed 0. Frontend tests passed 133 across 13 files and the production build succeeded.
 
 ## Guarantees and limits
 

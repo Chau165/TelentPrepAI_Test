@@ -10,7 +10,9 @@ The starting branch was `codex/blueprint-academic-validation-fixes-20261223` at 
 
 - Added `AcademicVerificationEngine` in `backend/src/TPAI.Module.ExamReadiness/Academic/AcademicVerification.cs`. It records typed status and method, stable item ID, subject, provenance, evidence reference, verifier version, time and SHA-256 content hash. It compares explicit invariant-culture decimal values and units with bounded inputs and tolerance. It does not evaluate expressions or verify the source itself.
 - Fixed one provenance false-positive in `BlueprintBook.ClassifyProvenanceOrigin`. A matching Knowledge Base anchor alone no longer makes an unrelated claim `SOURCE_DERIVED`. A regression test proves the previous behavior and the fix.
+- Preserved the page-level `sourceAnchors` alias in `BookContentExtractor`, while keeping block-level `params.anchors` separate.
 - Added `AcademicVerificationTests.cs` and `AcademicProvenanceTests.cs`.
+- Added `BookContentAnchorTests.cs` for page/block anchor scope.
 - Added the targeted baseline, architecture, source fixture matrix, and TDD evidence documents.
 
 Checkpoint commits on the active branch were
@@ -24,6 +26,8 @@ Checkpoint commits on the active branch were
 | `1607832` | Text-support provenance fix, GREEN |
 | `21c6613` | Oversized input tests, runtime RED |
 | `b606ed5` | Bounded input implementation, GREEN |
+| `3e1c362` | Page/block anchor scope test, runtime RED |
+| `13f95a1` | Page-level anchor alias fix, GREEN |
 
 ## Representative before and after evidence
 
@@ -38,7 +42,7 @@ For an explicit numeric comparison with claimed value `90`, expected value `90`,
 | Build `TPAI.Module.ExamReadiness` with `--no-restore` | Passed, 0 warnings and 0 errors |
 | Build `TPAI.Tests` with `BuildProjectReferences=false` | Passed, 0 warnings and 0 errors |
 | `AcademicVerificationTests` and `AcademicProvenanceTests` | 10 passed, 0 failed |
-| Full backend test assembly, using the separate test output | 273 passed, 9 skipped, 0 failed |
+| Full backend test assembly, using the separate test output | 274 passed, 9 skipped, 0 failed |
 | Frontend Vitest | 133 passed across 13 files |
 | Frontend TypeScript and Vite production build | Passed |
 | Targeted vendored DeepTutor cycle test | Could not collect. Python reported missing `loguru` and an unsupported pytest configuration option. No dependencies were installed. |
