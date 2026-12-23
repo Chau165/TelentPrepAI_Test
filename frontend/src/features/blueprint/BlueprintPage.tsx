@@ -35,7 +35,8 @@ type Lesson = Record<Field, string> & LessonReview & {
   taxonomyStatus?: string;
   coverage?: CoverageItem[];
   claimEvidence?: ClaimEvidence[];
-  blocks?: { id: string; text?: string; editedText?: string | null; editedFigureContent?: string | null }[];
+  originalTaxonomy?: { skillRelations?: { sourceSkill: string; targetSkill: string; relationType: string; evidence: string }[] };
+  blocks?: { id: string; text?: string; editedText?: string | null; editedFigureContent?: string | null; payload?: Record<string, unknown> }[];
 };
 type CoverageItem = {
   pdfPage: number | null;
@@ -57,6 +58,7 @@ type SkillPrerequisiteProposal = {
   prerequisiteSkillName: string;
   evidence: string;
   status: string;
+  relationType?: string;
   reviewedBy?: string | null;
   reviewedAt?: string | null;
   note?: string | null;
@@ -81,6 +83,14 @@ type ClaimEvidence = {
   reviewedBy: string | null;
   reviewedAt: string | null;
   note: string | null;
+  origin?: string;
+  verificationStatus?: string;
+  providerName?: string;
+  modelName?: string;
+  providerVersion?: string;
+  confidence?: number | null;
+  evidencePointers?: { kind: string; reference: string; pdfPage?: number | null; blockId?: string | null }[];
+  reviewHistory?: { reviewedAt: string; reviewer?: string | null; decision: string; note?: string | null; origin: string; verificationStatus: string }[];
 };
 type Summary = {
   id: string;
@@ -434,6 +444,19 @@ export function BlueprintPage() {
     if (!row) return;
     const proposals = row.skillPrerequisiteProposals ?? [];
     change({ skillPrerequisiteProposals: proposals.map((proposal, i) => i === index ? { ...proposal, ...patch } : proposal) });
+  }
+  function applyObjectiveSuggestion(text: string) {
+    if (!row || row.locked) return;
+    const current = skillsFor(row);
+    if (row.skillProposals?.length) {
+      const proposals = current.map((skill, i) => i === 0 && !skill.objectives.includes(text)
+        ? { ...skill, objectives: [...skill.objectives, text] } : skill);
+      change({ skillProposals: proposals, skill: proposals[0]?.name ?? '', objective: proposals.flatMap(item => item.objectives).join('\n') });
+      return;
+    }
+    const objectives = String(row.objective ?? '').split('\n').map(value => value.trim()).filter(Boolean);
+    if (!objectives.includes(text)) objectives.push(text);
+    change({ objective: objectives.join('\n') });
   }
   function updateCitation(lessonId: string, citation: CitationReview, patch: Partial<CitationDraft>) {
     const key = `${lessonId}::${citation.text}`;
@@ -814,7 +837,7 @@ export function BlueprintPage() {
                 <p key={`${skill.name}-${i}`}><strong>{skill.name}</strong> · {skill.objectives.join(' · ')}</p>
               ))}
               <LessonPreview body={row.body} blocks={row.blocks} />
-              <ReviewPanel row={row} />
+              <ReviewPanel row={row} onApplySuggestion={applyObjectiveSuggestion} />
               {!row.locked && row.generationJobId && row.quality?.issues.some(issue =>
                 ['PAGE_OBJECTIVES_MISSING', 'PAGE_OBJECTIVES_MALFORMED', 'CHAPTER_OBJECTIVES_MISSING',
                   'CHAPTER_OBJECTIVES_MALFORMED', 'OBJECTIVE_ALIGNMENT_UNRESOLVED'].includes(issue.code)
@@ -992,6 +1015,13 @@ export function BlueprintPage() {
                           </label>
                         ))}
                       <h3>Ánh xạ tiên quyết giữa các kỹ năng</h3>
+                      {!!row.originalTaxonomy?.skillRelations?.length && <details>
+                        <summary>Quan hệ kỹ năng do DeepTutor đề xuất ({row.originalTaxonomy.skillRelations.length})</summary>
+                        <p>Phân biệt rõ loại quan hệ; chỉ PREREQUISITE đã được duyệt mới được lưu thành cạnh tiên quyết. RELATED có thể hai chiều và không bị ép thành tiên quyết.</p>
+                        <ul>{row.originalTaxonomy.skillRelations.map((relation, index) => <li key={index}>
+                          {relation.sourceSkill} → {relation.targetSkill} · {relation.relationType} · {relation.evidence}
+                        </li>)}</ul>
+                      </details>}
                       {(row.skillPrerequisiteProposals ?? []).map((proposal, index) => {
                         const prerequisite = rows.find(item => item.id === proposal.prerequisiteLessonId);
                         return <section className="bp-taxonomy-skill" key={`${proposal.prerequisiteLessonId}-${index}`}>
@@ -1001,10 +1031,18 @@ export function BlueprintPage() {
                               {skillsFor(row).map((skill, i) => <option key={`${skill.name}-${i}`} value={skill.name}>{skill.name || `Kỹ năng ${i + 1} chưa đặt tên`}</option>)}
                             </select>
                           </label>
+                          <label>Loại quan hệ
+                            <select value={proposal.relationType ?? 'PREREQUISITE'} onChange={e => changeSkillPrerequisite(index, { relationType: e.target.value })}>
+                              <option value="PREREQUISITE">PREREQUISITE · Điều kiện tiên quyết (chỉ loại này tạo cạnh DAG)</option>
+                              <option value="RELATED">RELATED · Liên hệ hai chiều, không phải tiên quyết</option>
+                              <option value="APPLIES">APPLIES · Vận dụng sang kỹ năng khác</option>
+                              <option value="UNKNOWN">UNKNOWN · Chưa đủ căn cứ, không tự gán tiên quyết</option>
+                            </select>
+                          </label>
                           <label>Bài tiên quyết
                             <select value={proposal.prerequisiteLessonId} onChange={e => changeSkillPrerequisite(index, { prerequisiteLessonId: e.target.value, prerequisiteSkillName: '' })}>
                               <option value="">Chọn bài</option>
-                              {rows.filter(item => row.requires.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                              {rows.filter(item => item.id !== row.id).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                             </select>
                           </label>
                           <label>Kỹ năng tiên quyết
@@ -1029,7 +1067,7 @@ export function BlueprintPage() {
                       })}
                       <Button variant="secondary" onClick={() => change({ skillPrerequisiteProposals: [
                         ...(row.skillPrerequisiteProposals ?? []),
-                        { skillName: '', prerequisiteLessonId: '', prerequisiteSkillName: '', evidence: '', status: 'PROPOSED' }
+                        { skillName: '', prerequisiteLessonId: '', prerequisiteSkillName: '', evidence: '', status: 'PROPOSED', relationType: 'PREREQUISITE' }
                       ] })}>
                         + Thêm ánh xạ tiên quyết tường minh
                       </Button>
@@ -1265,8 +1303,29 @@ export function BlueprintPage() {
                     const draft = claimDraftFor(lesson, claim);
                     return (
                       <div key={claim.blockId}>
-                        <p><strong>Claim {claim.blockId}</strong> · {claim.machineResult}</p>
+                        <p><strong>Claim {claim.blockId}</strong> · {claim.machineResult}
+                          {' · '}Nguồn gốc {claim.origin ?? 'SOURCE_DERIVED'}
+                          {' · '}Xác minh {claim.verificationStatus || 'UNREVIEWED'}
+                        </p>
                         <blockquote>{claim.claimText}</blockquote>
+                        {(claim.providerName || claim.providerVersion) && (
+                          <small>Nhà cung cấp: {[claim.providerName, claim.providerVersion, claim.modelName].filter(Boolean).join(' · ')}
+                            {typeof claim.confidence === 'number' ? ` · Độ tin cậy ${claim.confidence}` : ''}</small>
+                        )}
+                        {!!claim.evidencePointers?.length && (
+                          <details><summary>Bằng chứng gắn với claim ({claim.evidencePointers.length})</summary>
+                            <ul>{claim.evidencePointers.map((pointer, i) => <li key={i}>
+                              {pointer.kind} · {pointer.reference}{pointer.pdfPage ? ` · PDF trang ${pointer.pdfPage}` : ''}
+                            </li>)}</ul>
+                          </details>
+                        )}
+                        {!!claim.reviewHistory?.length && (
+                          <details><summary>Lịch sử rà soát claim ({claim.reviewHistory.length})</summary>
+                            <ul>{claim.reviewHistory.map((entry, i) => <li key={i}>
+                              {entry.reviewedAt} · {entry.decision} · {entry.origin} · {entry.verificationStatus}
+                            </li>)}</ul>
+                          </details>
+                        )}
                         {claim.reviewedBy && claim.reviewedAt && (
                           <small>Đã lưu bởi {claim.reviewedBy} · {new Date(claim.reviewedAt).toLocaleString('vi-VN')}</small>
                         )}

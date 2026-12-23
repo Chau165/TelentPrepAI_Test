@@ -16,13 +16,34 @@ public enum DeepTutorFieldState
 
 public sealed record DeepTutorObjective(string? Id, string Text);
 public sealed record DeepTutorObjectives(DeepTutorFieldState State, DeepTutorObjective[] Values);
+public sealed record DeepTutorObjectiveSuggestion(string Text, string EvidenceSnippet, string Status = "UNAPPROVED_SUGGESTION");
 public sealed record DeepTutorContractIssue(string Code, string Message);
 public sealed record DeepTutorPageProvenance(
     string ContractVersion,
     string SpineResponseSha256,
     string PageResponseSha256,
     string ContentSpineResponseSha256 = "",
-    string ContentPageResponseSha256 = "");
+    string ContentPageResponseSha256 = "")
+{
+    public string ProviderName { get; init; } = "DeepTutor";
+    public string ProviderVersion { get; init; } = "";
+    public string SourceId { get; init; } = "";
+    public string BookId { get; init; } = "";
+    public string PageId { get; init; } = "";
+    public string ChapterId { get; init; } = "";
+    public string Revision { get; init; } = "";
+    public DeepTutorFieldState ChapterObjectivesState { get; init; }
+    public DeepTutorFieldState PageObjectivesState { get; init; }
+    public DeepTutorFieldState ChapterAnchorsState { get; init; }
+    public DeepTutorFieldState PageAnchorsState { get; init; }
+    public DeepTutorFieldState BlockAnchorsState { get; init; }
+    public string[] ValidationDiagnostics { get; init; } = [];
+}
+public sealed record DeepTutorAnchorSet(DeepTutorFieldState State, JsonElement[] Values, int ValidCount, int InvalidCount)
+{
+    public bool HasValid => ValidCount > 0;
+}
+public sealed record DeepTutorBlockAnchorState(string BlockId, DeepTutorAnchorSet Anchors);
 public sealed record DeepTutorSkill(string Name, string[] Objectives);
 public sealed record DeepTutorTaxonomy(bool Explicit, bool Resolved, string Domain, string Topic, DeepTutorSkill[] Skills);
 
@@ -32,7 +53,14 @@ public sealed record DeepTutorChapterContract(
     string Title,
     string ContentType,
     string[] PageIds,
-    DeepTutorObjectives LearningObjectives);
+    DeepTutorObjectives LearningObjectives)
+{
+    public DeepTutorAnchorSet SourceAnchors { get; init; } = new(DeepTutorFieldState.Missing, [], 0, 0);
+    public DeepTutorContractIssue[] ValidationIssues { get; init; } = [];
+}
+
+public sealed record DeepTutorChapterDiagnostic(string ChapterId, DeepTutorFieldState ObjectivesState,
+    DeepTutorFieldState AnchorsState, int PageCount);
 
 public sealed record DeepTutorSpineContract(
     JsonElement Payload,
@@ -40,7 +68,11 @@ public sealed record DeepTutorSpineContract(
     string ResponseSha256,
     string BookId,
     DeepTutorFieldState ChaptersState,
-    DeepTutorChapterContract[] Chapters);
+    DeepTutorChapterContract[] Chapters)
+{
+    public DeepTutorChapterDiagnostic[] Diagnostics { get; init; } = [];
+    public DeepTutorContractIssue[] ValidationIssues { get; init; } = [];
+}
 
 public sealed record DeepTutorBookContract(
     JsonElement Payload,
@@ -62,7 +94,15 @@ public sealed record DeepTutorPageContract(
     DeepTutorTaxonomy Taxonomy,
     JsonElement[] SourceAnchors,
     bool HasValidSourceAnchor,
-    DeepTutorContractIssue[] Issues);
+    DeepTutorContractIssue[] Issues)
+{
+    public DeepTutorAnchorSet ChapterSourceAnchors { get; init; } = new(DeepTutorFieldState.Missing, [], 0, 0);
+    public DeepTutorAnchorSet PageSourceAnchors { get; init; } = new(DeepTutorFieldState.Missing, [], 0, 0);
+    public DeepTutorFieldState BlockSourceAnchorsState { get; init; } = DeepTutorFieldState.Missing;
+    public DeepTutorBlockAnchorState[] BlockSourceAnchors { get; init; } = [];
+    public DeepTutorObjectives[] BlockObjectives { get; init; } = [];
+    public DeepTutorObjectiveSuggestion[] ObjectiveSuggestions { get; init; } = [];
+}
 
 public sealed class DeepTutorContractException(string code, string message) : Exception(message)
 {
@@ -94,20 +134,69 @@ public static class DeepTutorContractNormalizer
 
         var state = ReadArrayState(payload, "chapters", out var items);
         var chapters = new List<DeepTutorChapterContract>();
+        var diagnostics = new List<DeepTutorChapterDiagnostic>();
+        var issues = new List<DeepTutorContractIssue>();
+        var chapterIds = new HashSet<string>(StringComparer.Ordinal);
+        var pageIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in items)
         {
             if (item.ValueKind != JsonValueKind.Object)
             {
                 state = DeepTutorFieldState.Malformed;
+                issues.Add(new("CHAPTER_SHAPE_UNSUPPORTED", "Có phần tử chương DeepTutor không đúng định dạng."));
                 continue;
             }
 
-            chapters.Add(NormalizeChapter(item));
+            var chapter = NormalizeChapter(item);
+            chapters.Add(chapter);
+            diagnostics.Add(new(chapter.Id, chapter.LearningObjectives.State, chapter.SourceAnchors.State, chapter.PageIds.Length));
+            if (chapter.Id.Length == 0 || !chapterIds.Add(chapter.Id))
+            {
+                state = DeepTutorFieldState.Malformed;
+                issues.Add(new("CHAPTER_ID_INVALID", "Chương DeepTutor thiếu mã hoặc bị trùng mã."));
+            }
+            if (chapter.ContentType != "overview" && !NonEmpty(chapter.Title, 150))
+                issues.Add(new("CHAPTER_TITLE_INVALID", $"Chương {chapter.Id} thiếu tên hợp lệ."));
+            if (chapter.PageIds.Any(pageId => pageId.Length == 0 || !pageIds.Add(pageId)))
+            {
+                state = DeepTutorFieldState.Malformed;
+                issues.Add(new("SPINE_PAGE_ID_INVALID", $"Chương {chapter.Id} có page_ids rỗng hoặc bị trùng."));
+            }
+            issues.AddRange(chapter.ValidationIssues);
         }
 
         if (state == DeepTutorFieldState.Populated && chapters.Count == 0)
             state = DeepTutorFieldState.Malformed;
-        return new(payload, ContractVersion, Hash(response), bookId, state, chapters.ToArray());
+        return new(payload, ContractVersion, Hash(response), bookId, state, chapters.ToArray())
+        {
+            Diagnostics = diagnostics.ToArray(),
+            ValidationIssues = issues.Distinct().ToArray()
+        };
+    }
+
+    /// <summary>
+    /// Validates spine structure before DeepTutor confirmation. Missing learning objectives are preserved as
+    /// reviewable diagnostics (blocked draft) instead of being fabricated or silently discarded.
+    /// </summary>
+    public static void ValidateSpineForConfirmation(DeepTutorSpineContract spine)
+    {
+        var allPageIds = spine.Chapters.SelectMany(chapter => chapter.PageIds).ToArray();
+        if (allPageIds.Distinct(StringComparer.Ordinal).Count() != allPageIds.Length &&
+            spine.ValidationIssues.Any(issue => issue.Code == "SPINE_PAGE_ID_INVALID"))
+            throw new DeepTutorContractException("SPINE_PAGE_DUPLICATE", "Danh sách trang DeepTutor bị trùng giữa các chương.");
+        if (spine.ChaptersState != DeepTutorFieldState.Populated || spine.Chapters.Length == 0)
+            throw new DeepTutorContractException("SPINE_SHAPE_INVALID", "DeepTutor trả cấu trúc chương rỗng hoặc sai định dạng.");
+        var substantive = spine.Chapters.Where(chapter => chapter.ContentType != "overview").ToArray();
+        if (substantive.Length == 0)
+            throw new DeepTutorContractException("SPINE_CHAPTER_MISSING", "DeepTutor không trả chương học nào ngoài trang hướng dẫn.");
+        if (substantive.Any(chapter => chapter.Id.Length == 0 || !NonEmpty(chapter.Title, 150) || chapter.PageIds.Length == 0))
+            throw new DeepTutorContractException("SPINE_SHAPE_INVALID", "Chương DeepTutor thiếu mã, tên hoặc danh sách trang.");
+        var pageIds = substantive.SelectMany(chapter => chapter.PageIds).ToArray();
+        if (pageIds.Distinct(StringComparer.Ordinal).Count() != pageIds.Length)
+            throw new DeepTutorContractException("SPINE_PAGE_DUPLICATE", "Danh sách trang DeepTutor bị trùng giữa các chương.");
+        var malformed = spine.ValidationIssues.Where(issue => issue.Code is "SPINE_PAGE_ID_INVALID" or "CHAPTER_ID_INVALID").ToArray();
+        if (malformed.Length > 0)
+            throw new DeepTutorContractException(malformed[0].Code, malformed[0].Message);
     }
 
     public static DeepTutorChapterContract NormalizeChapter(JsonElement payload)
@@ -115,8 +204,18 @@ public static class DeepTutorContractNormalizer
         if (payload.ValueKind != JsonValueKind.Object)
             throw new DeepTutorContractException("CHAPTER_SHAPE_UNSUPPORTED", "Chương DeepTutor không đúng định dạng được hỗ trợ.");
         var pageIds = ReadStrings(payload, "page_ids", out _);
+        var objectives = ReadObjectives(payload, "learning_objectives");
+        var anchors = ReadAnchorShape(payload);
+        var issues = new List<DeepTutorContractIssue>();
+        AddObjectiveIssues(issues, "CHAPTER", objectives);
+        if (anchors.State is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+            issues.Add(new("CHAPTER_SOURCE_ANCHOR_MALFORMED", "source_anchors của chương không đúng cấu trúc được hỗ trợ."));
         return new(payload.Clone(), Text(payload, "id"), Text(payload, "title"), Text(payload, "content_type"), pageIds,
-            ReadObjectives(payload, "learning_objectives"));
+            objectives)
+        {
+            SourceAnchors = anchors,
+            ValidationIssues = issues.ToArray()
+        };
     }
 
     public static DeepTutorPageContract NormalizePage(
@@ -149,14 +248,115 @@ public static class DeepTutorContractNormalizer
         if (!taxonomy.Resolved)
             issues.Add(new("TAXONOMY_UNRESOLVED", "DeepTutor chưa cung cấp Domain, Topic và Skill tường minh, hợp lệ. Cần Quản lý học thuật đối chiếu danh mục chuẩn."));
 
-        var (anchors, hasValidAnchor, anchorState) = ReadAnchors(payload, chapter.Payload, expectedKnowledgeBase);
-        if (anchorState == DeepTutorFieldState.Missing || anchors.Length == 0)
+        var chapterAnchors = EvaluateAnchorShape(chapter.SourceAnchors, expectedKnowledgeBase);
+        var pageAnchors = EvaluateAnchorShape(ReadAnchorShape(payload), expectedKnowledgeBase);
+        var blockAnchors = new List<DeepTutorBlockAnchorState>();
+        var blockStates = new List<DeepTutorFieldState>();
+        var blockObjectives = new List<DeepTutorObjectives>();
+        var blockMalformedState = false;
+        if (payload.TryGetProperty("blocks", out var blocks) && blocks.ValueKind != JsonValueKind.Null)
+        {
+            if (blocks.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var block in blocks.EnumerateArray())
+                {
+                    if (block.ValueKind != JsonValueKind.Object)
+                    {
+                        blockMalformedState = true;
+                        continue;
+                    }
+                    var blockId = Text(block, "id");
+                    var shape = ReadAnchorShape(block);
+                    var evaluated = EvaluateAnchorShape(shape, expectedKnowledgeBase);
+                    blockAnchors.Add(new(blockId, evaluated));
+                    if (shape.State != DeepTutorFieldState.Missing)
+                        blockStates.Add(evaluated.State);
+                    var blockObjective = ReadObjectives(block, "learning_objectives");
+                    blockObjectives.Add(blockObjective);
+                    if (blockObjective.State is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+                        issues.Add(new("BLOCK_OBJECTIVES_MALFORMED", $"learning_objectives của khối {blockId} không đúng cấu trúc."));
+                }
+            }
+            else
+            {
+                blockMalformedState = true;
+            }
+        }
+        var blockState = blockMalformedState || blockStates.Any(state => state is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+            ? DeepTutorFieldState.Malformed
+            : blockStates.Count == 0 ? DeepTutorFieldState.Missing
+            : blockStates.Any(state => state == DeepTutorFieldState.Populated) ? DeepTutorFieldState.Populated
+            : blockStates.Contains(DeepTutorFieldState.Null) ? DeepTutorFieldState.Null
+            : blockStates.Contains(DeepTutorFieldState.Empty) ? DeepTutorFieldState.Empty
+            : DeepTutorFieldState.Missing;
+
+        var allSets = new List<DeepTutorAnchorSet> { chapterAnchors, pageAnchors };
+        allSets.AddRange(blockAnchors.Select(item => item.Anchors));
+        var anchors = allSets.SelectMany(set => set.Values).ToArray();
+        var hasValidAnchor = allSets.Any(set => set.HasValid);
+        var anyMalformed = allSets.Any(set => set.State is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported);
+        var anyPresent = allSets.Any(set => set.State is not (DeepTutorFieldState.Missing));
+        var anchorState = anyMalformed ? DeepTutorFieldState.Malformed
+            : hasValidAnchor ? DeepTutorFieldState.Populated
+            : anyPresent ? DeepTutorFieldState.Empty : DeepTutorFieldState.Missing;
+        if (anchors.Length == 0 || anchorState is DeepTutorFieldState.Missing or DeepTutorFieldState.Null)
             issues.Add(new("SOURCE_ANCHOR_MISSING", "Trang chưa có trích đoạn nguồn gắn với Knowledge Base đã chọn. Cần kiểm tra tài liệu gốc."));
         else if (!hasValidAnchor || anchorState == DeepTutorFieldState.Malformed)
             issues.Add(new("SOURCE_ANCHOR_INVALID", "Anchor nguồn thiếu Knowledge Base hợp lệ hoặc trích đoạn. Cần kiểm tra nguồn trước khi duyệt."));
+        if (chapterAnchors.State is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+            issues.Add(new("CHAPTER_SOURCE_ANCHOR_INVALID", "Anchor nguồn cấp chương không đúng Knowledge Base hoặc thiếu trích đoạn."));
+        if (pageAnchors.State is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+            issues.Add(new("PAGE_SOURCE_ANCHOR_INVALID", "Anchor nguồn cấp trang không đúng Knowledge Base hoặc thiếu trích đoạn."));
+        if (blockState is DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+            issues.Add(new("BLOCK_SOURCE_ANCHOR_INVALID", "Anchor nguồn cấp khối không đúng Knowledge Base hoặc thiếu trích đoạn."));
 
+        var suggestions = SuggestObjectivesFromContent(payload, expectedKnowledgeBase);
         return new(payload, ContractVersion, Hash(response), id, bookId, chapterId, title,
-            Text(payload, "status"), objectives, taxonomy, anchors, hasValidAnchor, issues.ToArray());
+            Text(payload, "status"), objectives, taxonomy, anchors, hasValidAnchor, issues.Distinct().ToArray())
+        {
+            ChapterSourceAnchors = chapterAnchors,
+            PageSourceAnchors = pageAnchors,
+            BlockSourceAnchorsState = blockState,
+            BlockSourceAnchors = blockAnchors.ToArray(),
+            BlockObjectives = blockObjectives.ToArray(),
+            ObjectiveSuggestions = suggestions
+        };
+    }
+
+    /// <summary>
+    /// Only explicit objective statements visible in verified knowledge-base anchors may be suggested.
+    /// Suggestions are always unapproved and never populate learning_objectives or the lesson objective.
+    /// </summary>
+    public static DeepTutorObjectiveSuggestion[] SuggestObjectivesFromContent(JsonElement payload, string expectedKnowledgeBase)
+    {
+        var snippets = new List<string>();
+        foreach (var owner in new[] { payload })
+        {
+            foreach (var anchor in LessonBlock.Items(owner, "source_anchors"))
+            {
+                if (Text(anchor, "kind") != "kb" || Text(anchor, "kb_name") != expectedKnowledgeBase) continue;
+                var snippet = Text(anchor, "snippet");
+                if (NonEmpty(snippet, 4000)) snippets.Add(snippet);
+            }
+            foreach (var block in LessonBlock.Items(owner, "blocks"))
+                foreach (var anchor in LessonBlock.Items(block, "source_anchors"))
+                {
+                    if (Text(anchor, "kind") != "kb" || Text(anchor, "kb_name") != expectedKnowledgeBase) continue;
+                    var snippet = Text(anchor, "snippet");
+                    if (NonEmpty(snippet, 4000)) snippets.Add(snippet);
+                }
+        }
+        return snippets.SelectMany(snippet => snippet.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Select(line => System.Text.RegularExpressions.Regex.Match(line,
+                @"^(?:Mục tiêu(?:\s+bài\s+học)?|Learning\s+objectives?)\s*[:\-–]\s*(.{8,500})$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            .Where(match => match.Success)
+            .Select(match => match.Groups[1].Value.Trim())
+            .Where(text => text.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(text => new DeepTutorObjectiveSuggestion(text,
+                snippets.First(snippet => snippet.Contains(text, StringComparison.Ordinal))))
+            .ToArray();
     }
 
     public static JsonElement UnwrapPage(JsonElement response) => Unwrap(response, "page", "id");
@@ -250,51 +450,45 @@ public static class DeepTutorContractNormalizer
         return new(explicitFields, resolved, domain, topic, skills.ToArray());
     }
 
-    private static (JsonElement[] Anchors, bool HasValid, DeepTutorFieldState State) ReadAnchors(
-        JsonElement page, JsonElement chapter, string expectedKnowledgeBase)
+    private static DeepTutorAnchorSet ReadAnchorShape(JsonElement owner)
     {
+        if (!owner.TryGetProperty("source_anchors", out var value))
+            return new(DeepTutorFieldState.Missing, [], 0, 0);
+        if (value.ValueKind == JsonValueKind.Null)
+            return new(DeepTutorFieldState.Null, [], 0, 0);
+        if (value.ValueKind != JsonValueKind.Array)
+            return new(DeepTutorFieldState.Malformed, [], 0, 0);
+        if (value.GetArrayLength() == 0)
+            return new(DeepTutorFieldState.Empty, [], 0, 0);
         var anchors = new List<JsonElement>();
         var malformed = false;
-        CollectAnchors(chapter, anchors, ref malformed);
-        CollectAnchors(page, anchors, ref malformed);
-        if (page.TryGetProperty("blocks", out var blocks))
-        {
-            if (blocks.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var block in blocks.EnumerateArray())
-                    if (block.ValueKind == JsonValueKind.Object) CollectAnchors(block, anchors, ref malformed);
-                    else malformed = true;
-            }
-            else malformed = true;
-        }
-
-        var valid = false;
-        foreach (var anchor in anchors)
-        {
-            if (Text(anchor, "kind") == "kb" && Text(anchor, "kb_name") == expectedKnowledgeBase &&
-                NonEmpty(Text(anchor, "snippet"), 4000))
-                valid = true;
-            else
-                malformed = true;
-        }
-        var state = malformed ? DeepTutorFieldState.Malformed : anchors.Count == 0 ? DeepTutorFieldState.Missing :
-            valid ? DeepTutorFieldState.Populated : DeepTutorFieldState.Malformed;
-        return (anchors.ToArray(), valid, state);
-    }
-
-    private static void CollectAnchors(JsonElement owner, List<JsonElement> anchors, ref bool malformed)
-    {
-        if (!owner.TryGetProperty("source_anchors", out var value)) return;
-        if (value.ValueKind != JsonValueKind.Array)
-        {
-            malformed = true;
-            return;
-        }
         foreach (var anchor in value.EnumerateArray())
         {
             if (anchor.ValueKind == JsonValueKind.Object) anchors.Add(anchor.Clone());
             else malformed = true;
         }
+        return new(malformed ? DeepTutorFieldState.Malformed : DeepTutorFieldState.Populated,
+            anchors.ToArray(), 0, malformed ? 1 : 0);
+    }
+
+    private static DeepTutorAnchorSet EvaluateAnchorShape(DeepTutorAnchorSet shape, string expectedKnowledgeBase)
+    {
+        if (shape.State is DeepTutorFieldState.Missing or DeepTutorFieldState.Null or DeepTutorFieldState.Empty
+            or DeepTutorFieldState.Malformed or DeepTutorFieldState.Unsupported)
+            return shape;
+        var valid = 0;
+        var invalid = shape.InvalidCount;
+        foreach (var anchor in shape.Values)
+        {
+            if (Text(anchor, "kind") == "kb" && Text(anchor, "kb_name") == expectedKnowledgeBase &&
+                NonEmpty(Text(anchor, "snippet"), 4000))
+                valid++;
+            else
+                invalid++;
+        }
+        var state = invalid > 0 ? DeepTutorFieldState.Malformed
+            : valid > 0 ? DeepTutorFieldState.Populated : DeepTutorFieldState.Malformed;
+        return new(state, shape.Values, valid, invalid);
     }
 
     private static bool ObjectivesAlign(DeepTutorObjective[] page, DeepTutorObjective[] chapter) =>

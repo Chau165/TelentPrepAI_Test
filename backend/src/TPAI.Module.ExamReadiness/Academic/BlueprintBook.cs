@@ -31,6 +31,11 @@ public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill
     public BlueprintClaimEvidence[] ClaimEvidence { get; init; } = [];
     public QualityIssue[] ContractIssues { get; init; } = [];
     public DeepTutorPageProvenance? DeepTutorProvenance { get; init; }
+    public DeepTutorObjectiveSuggestion[] ObjectiveSuggestions { get; init; } = [];
+    public string SourceCoverageManifestVersion { get; init; } = "";
+    public string SourceCoverageManifestHash { get; init; } = "";
+    public SourceCoverageManifest? SourceManifest { get; init; }
+    public DuplicateCandidate[] DuplicateCandidates { get; init; } = [];
 }
 public sealed record BlueprintSkillProposal(string Name, string[] Objectives);
 public sealed record BlueprintSkillPrerequisiteProposal(string SkillName, Guid PrerequisiteLessonId,
@@ -40,12 +45,27 @@ public sealed record BlueprintSkillPrerequisiteProposal(string SkillName, Guid P
     public Guid? ReviewedBy { get; init; }
     public DateTime? ReviewedAt { get; init; }
     public string? Note { get; init; }
+    public string RelationType { get; init; } = "PREREQUISITE";
 }
 public sealed record BlueprintLearningObjective(Guid Id, string Text, Guid[] SkillIds, string? AssessmentCriteria,
     Guid LessonId, int Revision, JsonElement[] SourceEvidence);
+public sealed record ClaimEvidencePointer(string Kind, string Reference, int? PdfPage = null,
+    string? BlockId = null, string? SnippetHash = null);
+public sealed record ClaimReviewHistory(DateTime ReviewedAt, Guid? Reviewer, string Decision, string? Note,
+    string Origin, string VerificationStatus);
 public sealed record BlueprintClaimEvidence(string BlockId, string ClaimText, string MachineResult, string ReviewerDecision,
     Guid SourceId, string? SourceReference, string? SourcePage, string? SourceExcerpt, Guid? ReviewedBy,
-    DateTime? ReviewedAt, string? Note);
+    DateTime? ReviewedAt, string? Note)
+{
+    public string Origin { get; init; } = "SOURCE_DERIVED";
+    public string VerificationStatus { get; init; } = "";
+    public string ProviderName { get; init; } = "DeepTutor";
+    public string ModelName { get; init; } = "";
+    public string ProviderVersion { get; init; } = "";
+    public double? Confidence { get; init; }
+    public ClaimEvidencePointer[] EvidencePointers { get; init; } = [];
+    public ClaimReviewHistory[] ReviewHistory { get; init; } = [];
+}
 public sealed record BlueprintTaxonomyProposal(string Domain, string Topic, BlueprintSkillProposal[] Skills, string[] Objectives)
 {
     public string ResolutionStatus { get; init; } = "PROPOSED";
@@ -55,7 +75,16 @@ public sealed record BlueprintTaxonomyProposal(string Domain, string Topic, Blue
     public DeepTutorContractIssue[] ValidationIssues { get; init; } = [];
     public string ContractVersion { get; init; } = "";
     public string PageResponseSha256 { get; init; } = "";
+    public DeepTutorObjectiveSuggestion[] SuggestedObjectives { get; init; } = [];
+    public string[] ValidationDiagnostics { get; init; } = [];
+    public BlueprintSkillRelation[] SkillRelations { get; init; } = [];
+    public string ChapterObjectivesState { get; init; } = "";
+    public string PageObjectivesState { get; init; } = "";
+    public string ChapterAnchorsState { get; init; } = "";
+    public string PageAnchorsState { get; init; } = "";
+    public string BlockAnchorsState { get; init; } = "";
 }
+public sealed record BlueprintSkillRelation(string SourceSkill, string TargetSkill, string RelationType, string Evidence);
 public record BlueprintRevision(string Note, BlueprintLesson[] Lessons);
 public record BlueprintEdit(int Revision, Guid SourceId, Guid? Target, string? Feedback, BlueprintLesson[]? Lessons,
     string GenerationMode = "AUTO", string? GenerationRequestId = null, Guid? GenerationJobId = null);
@@ -103,19 +132,123 @@ public static class BlueprintBook
 
     public static BlueprintClaimEvidence[] ClaimsForReview(BlueprintLesson lesson)
     {
-        var expected = lesson.Blocks.Where(block => !string.IsNullOrWhiteSpace(block.EditedText ?? block.Text))
-            .Select(block => new BlueprintClaimEvidence(block.Id, (block.EditedText ?? block.Text).Trim(), "NOT_RUN", "UNREVIEWED",
-                lesson.SourceId, null, null, null, null, null, null)).ToArray();
-        if (expected.Length == 0 && NonEmpty(lesson.Body, 100000))
-            expected = [new BlueprintClaimEvidence("$lesson", lesson.Body.Trim(), "NOT_RUN", "UNREVIEWED",
-                lesson.SourceId, null, null, null, null, null, null)];
-
         var existing = (lesson.ClaimEvidence ?? []).ToDictionary(claim => claim.BlockId, StringComparer.Ordinal);
-        return expected.Select(claim => existing.TryGetValue(claim.BlockId, out var prior) &&
-                prior.ClaimText == claim.ClaimText && prior.SourceId == claim.SourceId
-            ? prior
-            : claim).ToArray();
+        BlueprintClaimEvidence Build(string blockId, string text, LessonBlock? block, bool edited)
+        {
+            var matches = block == null ? lesson.Matches : lesson.Matches.Where(match => match.BlockId == block.Id).ToArray();
+            var origin = ClassifyProvenanceOrigin(lesson, text, block, edited, matches);
+            var prior = existing.TryGetValue(blockId, out var saved) &&
+                saved.ClaimText == text.Trim() && saved.SourceId == lesson.SourceId ? saved : null;
+            var pointers = BuildEvidencePointers(lesson, block, matches, text);
+            var provenance = lesson.DeepTutorProvenance;
+            var priorOrigin = prior?.Origin ?? origin;
+            var priorVerification = prior?.VerificationStatus is { Length: > 0 } status
+                ? status : VerificationStatusForDecision(prior?.ReviewerDecision);
+            var history = prior?.ReviewHistory is { Length: > 0 } savedHistory
+                ? savedHistory
+                : prior?.ReviewedBy is { } legacyReviewer && prior.ReviewedAt is { } legacyReviewedAt &&
+                  prior.ReviewerDecision is { Length: > 0 } legacyDecision
+                    ? [new ClaimReviewHistory(legacyReviewedAt, legacyReviewer, legacyDecision, prior.Note,
+                        priorOrigin, priorVerification)]
+                    : [];
+            return new BlueprintClaimEvidence(blockId, text.Trim(), "NOT_RUN", prior?.ReviewerDecision ?? "UNREVIEWED",
+                lesson.SourceId, prior?.SourceReference, prior?.SourcePage, prior?.SourceExcerpt,
+                prior?.ReviewedBy, prior?.ReviewedAt, prior?.Note)
+            {
+                Origin = priorOrigin,
+                VerificationStatus = priorVerification,
+                ProviderName = prior?.ProviderName is { Length: > 0 } provider ? provider : provenance?.ProviderName ?? "DeepTutor",
+                ModelName = prior?.ModelName ?? "",
+                ProviderVersion = prior?.ProviderVersion is { Length: > 0 } version ? version
+                    : provenance?.ProviderVersion is { Length: > 0 } pv ? pv : provenance?.ContractVersion ?? "",
+                Confidence = prior?.Confidence ?? ConfidenceForOrigin(priorOrigin),
+                EvidencePointers = prior?.EvidencePointers is { Length: > 0 } kept ? kept : pointers,
+                ReviewHistory = history
+            };
+        }
+
+        var expected = lesson.Blocks.Where(block => !string.IsNullOrWhiteSpace(block.EditedText ?? block.Text))
+            .Select(block => Build(block.Id, block.EditedText ?? block.Text, block, block.EditedText != null)).ToArray();
+        if (expected.Length == 0 && NonEmpty(lesson.Body, 100000))
+            expected = [Build("$lesson", lesson.Body, null, false)];
+        return expected;
     }
+
+    public static string ClassifyProvenanceOrigin(BlueprintLesson lesson, string text, LessonBlock? block,
+        bool edited, SourceMatch[] matches)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0) return "UNVERIFIED";
+        if (trimmed.Contains("AI_ENRICHMENT", StringComparison.Ordinal)) return "AI_ENRICHMENT";
+        if (matches.Any(match => !string.IsNullOrWhiteSpace(match.Snippet) &&
+                string.Equals(match.Snippet.Trim(), trimmed, StringComparison.Ordinal)))
+            return "SOURCE_EXACT";
+        var compactText = CompactComparison(trimmed);
+        var hasSourceMatch = matches.Any(match => CompactComparison(match.Snippet) is { Length: > 0 } snippet &&
+            compactText.Contains(snippet, StringComparison.Ordinal));
+        var hasAnchor = block != null && block.SourceAnchors.Any(anchor =>
+            LessonBlock.Field(anchor, "kind") == "kb" && (lesson.Kb is null || LessonBlock.Field(anchor, "kb_name") == lesson.Kb) &&
+            CompactComparison(LessonBlock.Field(anchor, "snippet")) is { Length: > 0 });
+        if (edited && (matches.Length > 0 || hasAnchor)) return "SOURCE_PARAPHRASED";
+        if (hasSourceMatch) return "SOURCE_DERIVED";
+        if (hasAnchor) return "SOURCE_DERIVED";
+        return "UNVERIFIED";
+    }
+
+    public static string VerificationStatusForDecision(string? decision) => decision switch
+    {
+        "SUPPORTED" => "VERIFIED",
+        "CONTRADICTED" => "CONTRADICTED",
+        "INSUFFICIENT" => "INSUFFICIENT",
+        "NOT_VERIFIABLE" => "NOT_VERIFIABLE",
+        _ => "UNREVIEWED"
+    };
+
+    public static double? ConfidenceForOrigin(string origin) => origin switch
+    {
+        "SOURCE_EXACT" => 1.0,
+        "SOURCE_DERIVED" => 0.8,
+        "SOURCE_PARAPHRASED" => 0.75,
+        "AI_ENRICHMENT" => 0.5,
+        _ => null
+    };
+
+    public static ClaimEvidencePointer[] BuildEvidencePointers(BlueprintLesson lesson, LessonBlock? block,
+        SourceMatch[] matches, string text)
+    {
+        var pointers = new List<ClaimEvidencePointer>();
+        foreach (var match in matches)
+            pointers.Add(new("PDF_PAGE", $"pdf-page:{match.PdfPage}", match.PdfPage, block?.Id,
+                SnippetHash(match.Snippet)));
+        if (block != null)
+        {
+            foreach (var anchor in block.SourceAnchors)
+            {
+                var snippet = LessonBlock.Field(anchor, "snippet");
+                if (snippet.Length == 0) continue;
+                var reference = LessonBlock.Field(anchor, "ref");
+                pointers.Add(new("SOURCE_ANCHOR",
+                    reference.Length > 0 ? reference : $"kb:{LessonBlock.Field(anchor, "kb_name")}",
+                    null, block.Id, SnippetHash(snippet)));
+            }
+        }
+        foreach (var anchor in lesson.SourceAnchors)
+        {
+            var snippet = LessonBlock.Field(anchor, "snippet");
+            if (snippet.Length == 0) continue;
+            pointers.Add(new("LESSON_ANCHOR", LessonBlock.Field(anchor, "ref"), null, null, SnippetHash(snippet)));
+        }
+        if (pointers.Count == 0 && text.Length > 0)
+            pointers.Add(new("BLOCK_TEXT", $"block:{block?.Id ?? "$lesson"}", null, block?.Id, SnippetHash(text)));
+        return pointers.GroupBy(pointer => (pointer.Kind, pointer.Reference, pointer.PdfPage, pointer.BlockId, pointer.SnippetHash))
+            .Select(group => group.First()).ToArray();
+    }
+
+    internal static string SnippetHash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CompactComparison(value)))).ToLowerInvariant()[..16];
+
+    internal static string CompactComparison(string value) =>
+        string.Join("", (value ?? "").Normalize().ToLowerInvariant().Where(ch => !char.IsWhiteSpace(ch)));
 
     public static void Validate(BlueprintLesson[] rows)
     {
@@ -145,17 +278,20 @@ public static class BlueprintBook
             var skills = SkillsForLesson(row);
             var prerequisiteProposals = row.SkillPrerequisiteProposals;
             if (prerequisiteProposals.Any(proposal => proposal == null || proposal.PrerequisiteLessonId == Guid.Empty ||
-                    !row.Requires.Contains(proposal.PrerequisiteLessonId) ||
                     !NonEmpty(proposal.SkillName, 200) || !NonEmpty(proposal.PrerequisiteSkillName, 200) ||
                     !NonEmpty(proposal.Evidence, 2000) || proposal.Status is not ("PROPOSED" or "APPROVED") ||
+                    !AllowedRelationTypes.Contains(BlueprintSkillPrerequisiteResolver.NormalizeRelationType(proposal.RelationType)) ||
+                    (BlueprintSkillPrerequisiteResolver.NormalizeRelationType(proposal.RelationType) == "PREREQUISITE" &&
+                        !row.Requires.Contains(proposal.PrerequisiteLessonId)) ||
                     !skills.Any(skill => string.Equals(skill.Name.Trim(), proposal.SkillName.Trim(), StringComparison.OrdinalIgnoreCase))))
-                throw new AcademicValidationException("Skill prerequisite phải nêu rõ kỹ năng, bài tiên quyết và căn cứ.");
+                throw new AcademicValidationException("Skill prerequisite phải nêu rõ kỹ năng, quan hệ, bài tiên quyết và căn cứ.");
             if (prerequisiteProposals.Any(proposal =>
+                    proposal.PrerequisiteLessonId == row.Id ||
                     !rows.Any(parent => parent.Id == proposal.PrerequisiteLessonId && SkillsForLesson(parent).Any(skill =>
                         string.Equals(skill.Name.Trim(), proposal.PrerequisiteSkillName.Trim(), StringComparison.OrdinalIgnoreCase)))))
                 throw new AcademicValidationException("Skill prerequisite tham chiếu bài hoặc kỹ năng không tồn tại.");
             var keys = prerequisiteProposals.Select(proposal =>
-                $"{proposal.SkillName.Trim()}\n{proposal.PrerequisiteLessonId:D}\n{proposal.PrerequisiteSkillName.Trim()}");
+                $"{BlueprintSkillPrerequisiteResolver.NormalizeRelationType(proposal.RelationType)}\n{proposal.SkillName.Trim()}\n{proposal.PrerequisiteLessonId:D}\n{proposal.PrerequisiteSkillName.Trim()}");
             if (keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != prerequisiteProposals.Length)
                 throw new AcademicValidationException("Skill prerequisite bị trùng.");
         }
@@ -163,13 +299,52 @@ public static class BlueprintBook
         foreach (var r in rows)
             foreach (var parent in r.Requires)
             {
-                if (!rows.Any(x => x.Id == parent) || parent == r.Id || edges.Contains((r.Id, parent)) || SkillGraph.WouldCreateCycle(r.Id, parent, edges))
+                if (!rows.Any(x => x.Id == parent) || parent == r.Id || edges.Contains((r.Id, parent)))
                     throw new AcademicValidationException("Quan hệ tiên quyết bị trùng, thiếu bài hoặc tạo vòng lặp.");
+                var cycle = SkillGraph.FindCyclePath(r.Id, parent, edges);
+                if (cycle.Length > 0)
+                    throw new AcademicValidationException("Quan hệ tiên quyết tạo vòng lặp: " +
+                        SkillGraph.DescribePath(cycle, id => rows.FirstOrDefault(x => x.Id == id)?.Title ?? id.ToString("D")));
                 edges.Add((r.Id, parent));
             }
+        // Validate cycles across proposed + approved prerequisite skill pairs (non-prerequisite
+        // relations such as RELATED/APPLIES may be bidirectional and must not create prerequisites).
+        var skillEdges = new List<(Guid, Guid)>();
+        var skillLabels = new Dictionary<Guid, string>();
+        foreach (var row in rows)
+        {
+            foreach (var proposal in row.SkillPrerequisiteProposals)
+            {
+                if (BlueprintSkillPrerequisiteResolver.NormalizeRelationType(proposal.RelationType) != "PREREQUISITE") continue;
+                var targetKey = SkillNodeKey(row.Id, proposal.SkillName);
+                var sourceKey = SkillNodeKey(proposal.PrerequisiteLessonId, proposal.PrerequisiteSkillName);
+                var targetId = StableSkillNodeId(targetKey);
+                var sourceId = StableSkillNodeId(sourceKey);
+                skillLabels.TryAdd(targetId, $"{proposal.SkillName.Trim()} ({row.Title})");
+                skillLabels.TryAdd(sourceId, $"{proposal.PrerequisiteSkillName.Trim()} ({rows.FirstOrDefault(x => x.Id == proposal.PrerequisiteLessonId)?.Title})");
+                if (targetId == sourceId)
+                    throw new AcademicValidationException("Skill prerequisite bị tự tham chiếu: " + skillLabels[targetId]);
+                if (skillEdges.Contains((targetId, sourceId))) continue;
+                var cycle = SkillGraph.FindCyclePath(targetId, sourceId, skillEdges);
+                if (cycle.Length > 0)
+                    throw new AcademicValidationException("Quan hệ tiên quyết tạo vòng lặp: " +
+                        SkillGraph.DescribePath(cycle, id => skillLabels[id]));
+                skillEdges.Add((targetId, sourceId));
+            }
+        }
     }
 
-    public static BlueprintLesson[] Merge(BlueprintLesson[] before, BlueprintLesson[] edits, Guid? reviewer = null)
+    private static readonly HashSet<string> AllowedRelationTypes =
+        new(StringComparer.OrdinalIgnoreCase) { "PREREQUISITE", "RELATED", "APPLIES", "UNKNOWN" };
+
+    private static string SkillNodeKey(Guid lessonId, string skillName) =>
+        $"{lessonId:D}\n{skillName.Trim().ToLowerInvariant()}";
+
+    private static Guid StableSkillNodeId(string key) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes("skill-node:" + key)).AsSpan(0, 16));
+
+    public static BlueprintLesson[] Merge(BlueprintLesson[] before, BlueprintLesson[] edits, Guid? reviewer = null,
+        bool provenanceV2 = true, bool deterministicDeduplication = true)
     {
         if (before.Length != edits.Length) throw new AcademicValidationException("Danh sách bài đã thay đổi.");
         var invalidatedCoverageSources = new HashSet<Guid>();
@@ -296,7 +471,7 @@ public static class BlueprintBook
             if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote) && !coverageEdit &&
                 !taxonomyReviewRequested && !skillPrerequisiteReviewRequested)
             {
-                if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || LessonQuality.Review(updated).State == "BLOCKED")
+                if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || LessonQuality.Review(updated, provenanceV2).State == "BLOCKED")
                     throw new AcademicValidationException("Lưu sửa đổi và xử lý lỗi chặn trước khi ghi nhận rà soát.");
                 updated = updated with { Resolution = new(reviewer.Value, DateTime.UtcNow, next.ReviewNote.Trim()) };
             }
@@ -308,7 +483,7 @@ public static class BlueprintBook
             result = result.Select(row => invalidatedCoverageSources.Contains(row.SourceId)
                 ? row with { Coverage = ReopenCoverage(row.Coverage) }
                 : row).ToArray();
-        result = ReviewRows(result);
+        result = ReviewRows(result, provenanceV2, deterministicDeduplication);
         Validate(result);
         return result;
     }
@@ -339,7 +514,7 @@ public static class BlueprintBook
         return dependencies.Where(p => changed.All(b => b.Id != p.Value)).Select(p => p.Key).ToHashSet();
     }
 
-    static BlueprintLesson[] ReviewRows(BlueprintLesson[] rows)
+    static BlueprintLesson[] ReviewRows(BlueprintLesson[] rows, bool provenanceV2 = true, bool deterministicDeduplication = true)
     {
         var matrix = rows.GroupBy(r => r.SourceId).ToDictionary(g => g.Key, g =>
         {
@@ -349,14 +524,17 @@ public static class BlueprintBook
                 .ToArray();
             return SourceCoverage.Evaluate(targets, g);
         });
-        return rows.Select(row =>
+        var reviewed = rows.Select(row =>
         {
             if (row.SchemaVersion == 0) return row;
             var coverage = matrix[row.SourceId];
             var changed = !coverage.Select(x => x.State).SequenceEqual(row.Coverage.Select(x => x.State));
             var updated = row with { Coverage = coverage, Resolution = changed ? null : row.Resolution };
-            return updated with { Quality = LessonQuality.Review(updated) };
+            return updated with { Quality = LessonQuality.Review(updated, provenanceV2) };
         }).ToArray();
+        return deterministicDeduplication
+            ? DeterministicDuplicateDetector.Annotate(reviewed)
+            : reviewed.Select(row => row with { DuplicateCandidates = [] }).ToArray();
     }
 
     private static bool SameSkills(BlueprintLesson left, BlueprintLesson right) =>
@@ -429,6 +607,8 @@ public static class BlueprintBook
 
     private static string Field(JsonElement el, string name) =>
         el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    private static DeepTutorFieldState ParseFieldState(string value) =>
+        Enum.TryParse<DeepTutorFieldState>(value, ignoreCase: true, out var state) ? state : DeepTutorFieldState.Missing;
     private static Guid StablePageId(Guid jobId, string pageId) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"blueprint-page:{jobId:N}:{pageId}")).AsSpan(0, 16));
     private static BlueprintLesson RefreshContractMetadata(BlueprintLesson existing, BlueprintLesson refreshed)
@@ -500,8 +680,57 @@ public static class BlueprintBook
                 .Distinct(StringComparer.Ordinal).ToArray(),
             ValidationIssues = issues,
             ContractVersion = contract.ContractVersion,
-            PageResponseSha256 = contract.ResponseSha256
+            PageResponseSha256 = contract.ResponseSha256,
+            SuggestedObjectives = contract.ObjectiveSuggestions,
+            ValidationDiagnostics = issues.Select(issue => $"{issue.Code}: {issue.Message}")
+                .Concat([
+                    $"CHAPTER_OBJECTIVES={chapterContract.LearningObjectives.State}",
+                    $"PAGE_OBJECTIVES={contract.LearningObjectives.State}",
+                    $"CHAPTER_ANCHORS={contract.ChapterSourceAnchors.State}",
+                    $"PAGE_ANCHORS={contract.PageSourceAnchors.State}",
+                    $"BLOCK_ANCHORS={contract.BlockSourceAnchorsState}"
+                ]).ToArray(),
+            SkillRelations = ParseSkillRelations(page),
+            ChapterObjectivesState = chapterContract.LearningObjectives.State.ToString(),
+            PageObjectivesState = contract.LearningObjectives.State.ToString(),
+            ChapterAnchorsState = contract.ChapterSourceAnchors.State.ToString(),
+            PageAnchorsState = contract.PageSourceAnchors.State.ToString(),
+            BlockAnchorsState = contract.BlockSourceAnchorsState.ToString()
         };
+    }
+
+    /// <summary>
+    /// Reads concept-map edges from upstream DeepTutor without coercing ambiguous relation types into
+    /// prerequisites. Unknown/extends/related/applies relations stay non-prerequisite proposals for review.
+    /// </summary>
+    public static BlueprintSkillRelation[] ParseSkillRelations(JsonElement page)
+    {
+        var edges = new List<JsonElement>();
+        foreach (var containerName in new[] { "concept_map", "knowledge_map", "knowledge_graph" })
+        {
+            if (!page.TryGetProperty(containerName, out var container) || container.ValueKind != JsonValueKind.Object) continue;
+            foreach (var key in new[] { "edges", "relations", "concept_edges" })
+                edges.AddRange(ArrayItems(container, key));
+        }
+        foreach (var key in new[] { "concept_edges", "edges", "skill_relations" })
+            edges.AddRange(ArrayItems(page, key));
+        var result = new List<BlueprintSkillRelation>();
+        foreach (var edge in edges)
+        {
+            if (edge.ValueKind != JsonValueKind.Object) continue;
+            var source = Field(edge, "src");
+            if (source.Length == 0) source = Field(edge, "source");
+            var target = Field(edge, "dst");
+            if (target.Length == 0) target = Field(edge, "target");
+            if (source.Length == 0 || target.Length == 0) continue;
+            var relation = Field(edge, "relation");
+            if (relation.Length == 0) relation = Field(edge, "type");
+            var normalized = BlueprintSkillPrerequisiteResolver.NormalizeRelationType(relation);
+            var evidence = Field(edge, "evidence");
+            if (evidence.Length == 0) evidence = $"Cạnh concept map gốc: {source} --{relation}--> {target}";
+            result.Add(new(source.Trim(), target.Trim(), normalized, evidence));
+        }
+        return result.GroupBy(item => (item.SourceSkill, item.TargetSkill, item.RelationType)).Select(group => group.First()).ToArray();
     }
 
     public static BlueprintTaxonomyProposal ParseTaxonomy(JsonElement payload, JsonElement chapter)
@@ -727,8 +956,8 @@ public static class BlueprintBook
             {
                 var proposed = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("DeepTutor chưa trả đề cương để rà soát.");
                 var proposedSpine = DeepTutorContractNormalizer.NormalizeSpine(proposed, book);
-                if (proposedSpine.ChaptersState != DeepTutorFieldState.Populated || proposedSpine.Chapters.Length == 0)
-                    throw new AcademicValidationException("DeepTutor trả cấu trúc chương không hợp lệ. Chưa xác nhận hoặc biên dịch sách.");
+                if (staging.StrictContractDiagnostics)
+                    DeepTutorContractNormalizer.ValidateSpineForConfirmation(proposedSpine);
                 // API đã ghim chỉ xếp trang chạy nền khi auto_compile=true.
                 await ai.ConfirmSpineAsync(book, proposedSpine.Payload, ct, autoCompile: false);
                 job.Stage = "SPINE_CONFIRMED"; await staging.SaveJobAsync(job, ct);
@@ -736,6 +965,8 @@ public static class BlueprintBook
             var spine = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("Chưa có cấu trúc sách.");
             // The engine inserts a reading guide ahead of the substantive chapters.
             var normalizedSpine = DeepTutorContractNormalizer.NormalizeSpine(spine, book);
+            if (staging.StrictContractDiagnostics)
+                DeepTutorContractNormalizer.ValidateSpineForConfirmation(normalizedSpine);
             var structure = normalizedSpine.Payload;
             var chapters = structure.GetProperty("chapters").EnumerateArray()
                 .Where(ch => Field(ch, "content_type") != "overview").ToArray();
@@ -777,6 +1008,9 @@ public static class BlueprintBook
                 ? existing.Id : StablePageId(job.Id, x.page));
             var pdf = SourceCoverage.Read(staging.GetStoredFilePath(m), ct);
             var targets = pdf.Targets();
+            SourceCoverageManifest? sourceManifest = staging.SourceCoverageManifest
+                ? SourceCoverageManifest.BuildFromPdf(staging.GetStoredFilePath(m), m.Sha256, ct, m.Id.ToString("D"), book)
+                : null;
             var rows = new List<BlueprintLesson>();
             var checkpoints = boundCheckpoints.ToDictionary(checkpoint => checkpoint.PageId, StringComparer.Ordinal);
             foreach (var (ch, page) in pages)
@@ -825,9 +1059,28 @@ public static class BlueprintBook
                     TaxonomyStatus = taxonomy.ResolutionStatus,
                     ContractIssues = taxonomy.ValidationIssues.Select(issue =>
                         new QualityIssue(issue.Code, "BLOCKER", "lesson", issue.Message)).ToArray(),
+                    ObjectiveSuggestions = taxonomy.SuggestedObjectives,
+                    SourceCoverageManifestVersion = sourceManifest?.ManifestVersion ?? "",
+                    SourceCoverageManifestHash = sourceManifest?.ManifestHash ?? "",
+                    SourceManifest = sourceManifest,
                     DeepTutorProvenance = new DeepTutorPageProvenance(taxonomy.ContractVersion,
                         normalizedSpine.ResponseSha256, taxonomy.PageResponseSha256,
                         normalizedSpine.ResponseSha256, taxonomy.PageResponseSha256)
+                    {
+                        ProviderName = "DeepTutor",
+                        ProviderVersion = taxonomy.ContractVersion,
+                        SourceId = m.Id.ToString("D"),
+                        BookId = book,
+                        PageId = page,
+                        ChapterId = Field(ch, "id"),
+                        Revision = (job.BlueprintRevision ?? flow.Revision + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ChapterObjectivesState = ParseFieldState(taxonomy.ChapterObjectivesState),
+                        PageObjectivesState = ParseFieldState(taxonomy.PageObjectivesState),
+                        ChapterAnchorsState = ParseFieldState(taxonomy.ChapterAnchorsState),
+                        PageAnchorsState = ParseFieldState(taxonomy.PageAnchorsState),
+                        BlockAnchorsState = ParseFieldState(taxonomy.BlockAnchorsState),
+                        ValidationDiagnostics = taxonomy.ValidationDiagnostics
+                    }
                 };
                 row = row with { ClaimEvidence = ClaimsForReview(row) };
                 if (mode == "REPAIR_METADATA" && metadataRowsByPage.TryGetValue(page, out var existing))
@@ -865,7 +1118,19 @@ public static class BlueprintBook
                 };
                 result = previous.Select(lesson => lesson.Id == target.Id ? replacement : lesson).ToArray();
             }
-            result = ReviewRows(result);
+            if (sourceManifest is not null)
+            {
+                var evaluated = sourceManifest.Evaluate(result.Where(row => row.SourceId == m.Id).ToArray());
+                result = result.Select(row => row.SourceId == m.Id
+                    ? row with
+                    {
+                        SourceCoverageManifestVersion = evaluated.ManifestVersion,
+                        SourceCoverageManifestHash = evaluated.ManifestHash,
+                        SourceManifest = evaluated
+                    }
+                    : row).ToArray();
+            }
+            result = ReviewRows(result, staging.ProvenanceV2, staging.DeterministicDeduplication);
             if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))
                 throw new AcademicValidationException("Vượt giới hạn trích dẫn. Hãy chia nhỏ nguồn hoặc rút ngắn đoạn dẫn.");
             Validate(result);

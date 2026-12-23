@@ -45,6 +45,11 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
 
     public int MaxRepairAttempts => Math.Clamp(options.MaxRepairAttempts, 1, 3);
     public int MinimumEvidenceLength => Math.Clamp(options.MinimumEvidenceLength, 16, 200);
+    public bool StrictContractDiagnostics => options.StrictContractDiagnostics;
+    public bool SourceCoverageManifest => options.SourceCoverageManifest;
+    public bool RelationSemantics => options.RelationSemantics;
+    public bool DeterministicDeduplication => options.DeterministicDeduplication;
+    public bool ProvenanceV2 => options.ProvenanceV2;
 
     public string RootPath => string.IsNullOrWhiteSpace(options.RootPath)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TalentPrepAI", "staging")

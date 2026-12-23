@@ -94,6 +94,11 @@ public static class BlueprintPublicationPolicy
             throw new AcademicValidationException("Trích dẫn ACCEPTED_UNRESOLVED còn chưa xác minh và không đủ điều kiện xuất bản.");
     }
 
+    private static readonly HashSet<string> AllowedOrigins =
+        new(StringComparer.Ordinal) { "SOURCE_EXACT", "SOURCE_PARAPHRASED", "SOURCE_DERIVED", "AI_ENRICHMENT", "UNVERIFIED" };
+    private static readonly HashSet<string> AllowedVerificationStatuses =
+        new(StringComparer.Ordinal) { "UNREVIEWED", "VERIFIED", "CONTRADICTED", "INSUFFICIENT", "NOT_VERIFIABLE" };
+
     public static void ValidateClaimReview(BlueprintClaimEvidence claim)
     {
         if (!Has(claim.BlockId, 200) || !Has(claim.ClaimText, 100000) || claim.SourceId == Guid.Empty ||
@@ -101,6 +106,10 @@ public static class BlueprintPublicationPolicy
             claim.ReviewedBy is null || claim.ReviewedBy == Guid.Empty || claim.ReviewedAt is null ||
             claim.ReviewedAt > DateTime.UtcNow.AddMinutes(1) || !Has(claim.Note, 2000))
             throw new AcademicValidationException("Claim cần mã block, nội dung, kết quả người duyệt và dấu vết kiểm toán riêng.");
+        if (!AllowedOrigins.Contains(claim.Origin))
+            throw new AcademicValidationException("Nguồn gốc claim không được hỗ trợ: " + claim.Origin);
+        if (claim.VerificationStatus is { Length: > 0 } status && !AllowedVerificationStatuses.Contains(status))
+            throw new AcademicValidationException("Trạng thái xác minh claim không được hỗ trợ: " + status);
 
         if (claim.ReviewerDecision == "SUPPORTED" &&
             (!Has(claim.SourceReference, 1000) || !Has(claim.SourcePage, 200) || !Has(claim.SourceExcerpt, 4000)))
@@ -112,6 +121,17 @@ public static class BlueprintPublicationPolicy
         ValidateClaimReview(claim);
         if (claim.ReviewerDecision != "SUPPORTED")
             throw new AcademicValidationException("Không thể xuất bản khi claim còn mâu thuẫn, thiếu bằng chứng hoặc chưa xác minh.");
+        if (claim.Origin == "UNVERIFIED")
+            throw new AcademicValidationException("Không thể xuất bản claim có nguồn gốc UNVERIFIED.");
+        if (claim.VerificationStatus is { Length: > 0 } verification && verification != "VERIFIED")
+            throw new AcademicValidationException("Không thể xuất bản claim chưa được xác minh độc lập.");
+        if (claim.VerificationStatus == "VERIFIED")
+        {
+            if (claim.EvidencePointers.Length == 0)
+                throw new AcademicValidationException("Claim đã xác minh cần evidence pointer tới nguồn.");
+            if (claim.ReviewHistory.Length == 0)
+                throw new AcademicValidationException("Claim đã xác minh cần lịch sử rà soát.");
+        }
     }
 
     private static bool Has(string? value, int max) => !string.IsNullOrWhiteSpace(value) && value.Trim().Length <= max;

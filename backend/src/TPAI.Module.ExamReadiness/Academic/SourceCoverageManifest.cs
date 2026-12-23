@@ -1,0 +1,477 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
+
+namespace TPAI.Module.ExamReadiness.Academic;
+
+public sealed record SourceSpan(double Left, double Bottom, double Right, double Top);
+
+/// <summary>Versioned item in the source coverage manifest. Raw textbook text is kept only in
+/// server-side staging/history JSON and is never written to logs or committed fixtures.</summary>
+public sealed record SourceManifestItem(
+    string ItemId,
+    int PdfPage,
+    string ContentType,
+    string RawText,
+    string NormalizedText,
+    string NormalizedMath,
+    string ContentHash,
+    SourceSpan[] Spans,
+    string[] ProtectedTokens,
+    string State = "MISSING")
+{
+    public string[] CoveredByBlockIds { get; init; } = [];
+    public string[] MissingProtectedTokens { get; init; } = [];
+    public Guid? ReviewedBy { get; init; }
+    public DateTime? ReviewedAt { get; init; }
+    public string? ReviewNote { get; init; }
+}
+
+public sealed record SourceExtractedLine(int PdfPage, string Text, SourceSpan[]? Spans = null);
+
+public sealed record CoverageRegenerateProposal(
+    string ItemId,
+    int PdfPage,
+    string ContentType,
+    string Reason,
+    string SuggestedAction,
+    string[] MissingProtectedTokens,
+    string[] CandidateBlockIds,
+    bool RequiresManagerApproval = true,
+    string Status = "PROPOSED");
+
+/// <summary>
+/// Source-grounded manifest built from the original uploaded PDF (page, bbox span, content type,
+/// normalized text/math, hash and protected numbers/units/equations/answers). Manifest versions are
+/// immutable for a given source hash; evaluation never mutates the manifest itself.
+/// </summary>
+public sealed class SourceCoverageManifest
+{
+    public const string CurrentVersion = "1.0";
+    public const string Covered = "COVERED";
+    public const string Partial = "PARTIAL";
+    public const string Missing = "MISSING";
+    public const string Transformed = "TRANSFORMED";
+    public const string NotVerifiable = "NOT_VERIFIABLE";
+    public const string IntentionallyExcluded = "INTENTIONALLY_EXCLUDED";
+    public static readonly string[] AllStates =
+        [Covered, Partial, Missing, Transformed, NotVerifiable, IntentionallyExcluded];
+    public static readonly string[] ContentTypes =
+        ["CONCEPT", "DEFINITION", "THEOREM", "EXAMPLE", "EXERCISE", "ANSWER", "TABLE", "FIGURE", "EQUATION"];
+
+    public string ManifestVersion { get; set; } = CurrentVersion;
+    public string SourceHash { get; set; } = "";
+    public string SourceId { get; set; } = "";
+    public string BookId { get; set; } = "";
+    public int PageCount { get; set; }
+    public SourceManifestItem[] Items { get; set; } = [];
+    public string ManifestHash { get; set; } = "";
+    public CoverageRegenerateProposal[] RegenerateProposals { get; set; } = [];
+
+    public static string ComputeManifestHash(string version, string sourceHash, IEnumerable<SourceManifestItem> items)
+    {
+        var builder = new StringBuilder();
+        builder.Append(version).Append('|').Append(sourceHash).Append('|');
+        foreach (var item in items.OrderBy(item => item.ItemId, StringComparer.Ordinal))
+            builder.Append(item.ItemId).Append(':').Append(item.ContentHash).Append(':')
+                .Append(item.PdfPage).Append(':').Append(item.ContentType).Append('|');
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
+    }
+
+    public SourceCoverageManifest Seal()
+    {
+        ManifestHash = ComputeManifestHash(ManifestVersion, SourceHash, Items);
+        return this;
+    }
+
+    /// <summary>Reads the original PDF, preserving page numbers and word bounding boxes.</summary>
+    public static SourceCoverageManifest BuildFromPdf(string file, string sourceHash, CancellationToken ct,
+        string sourceId = "", string bookId = "")
+    {
+        if (!File.Exists(file) || !file.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            return BuildFromPages([], sourceHash, ct, sourceId, bookId);
+        try
+        {
+            using var pdf = PdfDocument.Open(file);
+            if (pdf.NumberOfPages > 150) return BuildFromPages([], sourceHash, ct, sourceId, bookId);
+            var lines = new List<SourceExtractedLine>();
+            foreach (var page in pdf.GetPages())
+            {
+                ct.ThrowIfCancellationRequested();
+                var words = page.GetWords().ToArray();
+                var grouped = words.GroupBy(word => Math.Round(word.BoundingBox.Bottom, 0))
+                    .OrderByDescending(group => group.Key);
+                foreach (var group in grouped)
+                {
+                    var ordered = group.OrderBy(word => word.BoundingBox.Left).ToArray();
+                    var text = string.Join(" ", ordered.Select(word => word.Text)).Trim();
+                    if (text.Length == 0) continue;
+                    var span = new SourceSpan(
+                        ordered.Min(word => word.BoundingBox.Left),
+                        ordered.Min(word => word.BoundingBox.Bottom),
+                        ordered.Max(word => word.BoundingBox.Right),
+                        ordered.Max(word => word.BoundingBox.Top));
+                    lines.Add(new SourceExtractedLine(page.Number, text, [span]));
+                }
+                var extracted = ContentOrderTextExtractor.GetText(page);
+                if (lines.All(line => line.PdfPage != page.Number) && !string.IsNullOrWhiteSpace(extracted))
+                    foreach (var line in extracted.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                        lines.Add(new SourceExtractedLine(page.Number, line, []));
+            }
+            return BuildFromLines(lines, pdf.NumberOfPages, sourceHash, sourceId, bookId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return BuildFromPages([], sourceHash, ct, sourceId, bookId);
+        }
+    }
+
+    public static SourceCoverageManifest BuildFromPages(IEnumerable<string> pages, string sourceHash,
+        CancellationToken ct = default, string sourceId = "", string bookId = "")
+    {
+        var all = new List<SourceExtractedLine>();
+        var pageNumber = 0;
+        foreach (var page in pages)
+        {
+            ct.ThrowIfCancellationRequested();
+            pageNumber++;
+            foreach (var line in (page ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                all.Add(new SourceExtractedLine(pageNumber, line, null));
+        }
+        return BuildFromLines(all, pageNumber, sourceHash, sourceId, bookId);
+    }
+
+    public static SourceCoverageManifest BuildFromLines(IReadOnlyCollection<SourceExtractedLine> lines,
+        int pageCount, string sourceHash, string sourceId = "", string bookId = "")
+    {
+        var items = new List<SourceManifestItem>();
+        foreach (var pageGroup in lines.GroupBy(line => line.PdfPage).OrderBy(group => group.Key))
+        {
+            var pageLines = pageGroup.OrderBy(line => line.Spans?.FirstOrDefault()?.Top > 0
+                ? -line.Spans!.First().Top : 0).ToArray();
+            var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+            SourceManifestItem Add(string contentType, IEnumerable<SourceExtractedLine> segment)
+            {
+                var segmentLines = segment.ToArray();
+                var raw = string.Join("\n", segmentLines.Select(line => line.Text.Trim())
+                    .Where(text => text.Length > 0));
+                if (raw.Length == 0) return null!;
+                return BuildItem(pageGroup.Key, contentType, raw, segmentLines.SelectMany(line => line.Spans ?? []).ToArray(),
+                    sourceHash, occurrences);
+            }
+
+            var currentType = "";
+            var current = new List<SourceExtractedLine>();
+            void Flush()
+            {
+                if (current.Count == 0 || currentType.Length == 0) return;
+                var item = Add(currentType, current);
+                if (item is not null) items.Add(item);
+                current.Clear();
+                currentType = "";
+            }
+
+            foreach (var line in pageLines)
+            {
+                var text = line.Text.Trim();
+                if (text.Length == 0) continue;
+                var type = ClassifyLine(text);
+                var isHeading = IsHeadingLine(text, type);
+                if (isHeading)
+                {
+                    Flush();
+                    currentType = type;
+                    current.Add(line);
+                    continue;
+                }
+                if (current.Count == 0)
+                {
+                    currentType = type;
+                    current.Add(line);
+                }
+                else if (current.Count < 8 && (currentType is "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION"))
+                {
+                    current.Add(line);
+                }
+                else
+                {
+                    Flush();
+                    currentType = type;
+                    current.Add(line);
+                }
+            }
+            Flush();
+            if (items.All(item => item.PdfPage != pageGroup.Key))
+                items.Add(BuildItem(pageGroup.Key, "CONCEPT", "", [], sourceHash, occurrences));
+        }
+        if (items.Count == 0 && pageCount > 0)
+            for (var page = 1; page <= pageCount; page++)
+                items.Add(BuildItem(page, "CONCEPT", "", [], sourceHash, new Dictionary<string, int>()));
+        var manifest = new SourceCoverageManifest
+        {
+            ManifestVersion = CurrentVersion,
+            SourceHash = sourceHash,
+            SourceId = sourceId,
+            BookId = bookId,
+            PageCount = pageCount,
+            Items = items.Take(400).ToArray()
+        };
+        return manifest.Seal();
+    }
+
+    private static SourceManifestItem BuildItem(int page, string contentType, string raw, SourceSpan[] spans,
+        string sourceHash, Dictionary<string, int> occurrences)
+    {
+        var normalizedText = NormalizeText(raw);
+        var normalizedMath = NormalizeMath(raw);
+        var occurrencesKey = $"{page}|{contentType}|{normalizedText}";
+        occurrences.TryGetValue(occurrencesKey, out var count);
+        occurrences[occurrencesKey] = count + 1;
+        var contentHash = Sha256($"{sourceHash}|{page}|{contentType}|{normalizedText}|{count}");
+        var itemId = "src-" + contentHash[..16];
+        var tokens = ProtectedTokens(raw);
+        return new SourceManifestItem(itemId, page, contentType, raw, normalizedText, normalizedMath,
+            contentHash, spans, tokens, raw.Length == 0 ? NotVerifiable : Missing);
+    }
+
+    public static string ClassifyLine(string text)
+    {
+        var trimmed = text.Trim();
+        if (Regex.IsMatch(trimmed, @"^(?:Định nghĩa|Khái niệm|Definition|Concept)\b", RegexOptions.IgnoreCase)) return "DEFINITION";
+        if (Regex.IsMatch(trimmed, @"^(?:Định lý|Tính chất|Hệ quả|Theorem|Property|Corollary)\b", RegexOptions.IgnoreCase)) return "THEOREM";
+        if (Regex.IsMatch(trimmed, @"^(?:Ví dụ|Example)\b", RegexOptions.IgnoreCase)) return "EXAMPLE";
+        if (Regex.IsMatch(trimmed, @"^(?:Bài tập|Luyện tập|Exercise|Bài\s+(?:[A-Z]|\d+))\b", RegexOptions.IgnoreCase)) return "EXERCISE";
+        if (Regex.IsMatch(trimmed, @"^(?:Đáp án|Lời giải|Kết quả|Answer|Solution)\b", RegexOptions.IgnoreCase)) return "ANSWER";
+        if (Regex.IsMatch(trimmed, @"^(?:Bảng|Table)\b", RegexOptions.IgnoreCase)) return "TABLE";
+        if (Regex.IsMatch(trimmed, @"^(?:Hình|Figure|Đồ thị)\b", RegexOptions.IgnoreCase)) return "FIGURE";
+        if (trimmed.Contains('=') || Regex.IsMatch(trimmed, @"\\(?:frac|sqrt|Delta|sum)\b")) return "EQUATION";
+        return "CONCEPT";
+    }
+
+    private static bool IsHeadingLine(string text, string type) => type != "CONCEPT" ||
+        Regex.IsMatch(text, @"^(?:Mục tiêu|Ghi chú|Chú ý|Lưu ý|Tóm tắt)\b", RegexOptions.IgnoreCase);
+
+    public static string NormalizeText(string value)
+    {
+        var normalized = (value ?? "").Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        return Regex.Replace(normalized, @"\s+", " ").Trim();
+    }
+
+    public static string Compact(string value) => Regex.Replace(NormalizeText(value), @"\s+", "");
+
+    public static string NormalizeMath(string value)
+    {
+        var normalized = (value ?? "").Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        normalized = normalized
+            .Replace('−', '-').Replace('–', '-').Replace('—', '-')
+            .Replace('×', '*').Replace('·', '*').Replace('÷', '/')
+            .Replace("ω", "ohm");
+        normalized = Regex.Replace(normalized, @"(?<=\d),(?=\d)", ".");
+        return normalized;
+    }
+
+    public static string CompactMath(string value) =>
+        Regex.Replace(NormalizeMath(value), @"\s+", "");
+
+    public static string[] ProtectedTokens(string text)
+    {
+        var tokens = new List<string>();
+        var normalized = NormalizeMath(text);
+        // Equations (including answer lines such as "x = 60; y = 30"). Each '=' is expanded
+        // token-wise so surrounding prose or punctuation never pollutes the protected equation.
+        foreach (var rawLine in normalized.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var lineTokens = rawLine.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var index = 0; index < lineTokens.Length; index++)
+            {
+                var token = lineTokens[index].Trim(';', ',', ':', '.', '(', ')');
+                if (token != "=" && token != "≈" && token != "<=" && token != ">=" && token != "<" && token != ">") continue;
+                if (token != "=") continue;
+                var left = new List<string>();
+                for (var cursor = index - 1; cursor >= 0; cursor--)
+                {
+                    var rawLeft = lineTokens[cursor];
+                    if (left.Count > 0 && (rawLeft.EndsWith(';') || rawLeft.EndsWith(',') || rawLeft.EndsWith(':') ||
+                        rawLeft.EndsWith('.'))) break;
+                    if (!IsMathToken(rawLeft, allowEquals: false)) break;
+                    left.Insert(0, rawLeft.Trim(';', ',', ':', '.', '(', ')'));
+                    if (rawLeft.StartsWith('(') || rawLeft.StartsWith(";") || rawLeft.StartsWith(",")) break;
+                }
+                var right = new List<string>();
+                for (var cursor = index + 1; cursor < lineTokens.Length; cursor++)
+                {
+                    var rawRight = lineTokens[cursor];
+                    if (!IsMathToken(rawRight, allowEquals: false)) break;
+                    right.Add(rawRight.Trim(';', ',', ':', '.', ')'));
+                    if (rawRight.EndsWith(';') || rawRight.EndsWith(',') || rawRight.EndsWith('.') || rawRight.EndsWith(')'))
+                        break;
+                }
+                if (left.Count == 0 || right.Count == 0) continue;
+                var compact = Regex.Replace(string.Join("", left) + "=" + string.Join("", right), @"\s+", "");
+                if (compact.Length is >= 3 and <= 160 && Regex.IsMatch(compact, @"[0-9]"))
+                    tokens.Add("EQ:" + compact);
+            }
+        }
+        // Numbers with units (including units inside equations such as U = 8 V, R = 40 Ω).
+        foreach (Match match in Regex.Matches(normalized,
+                     @"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*(A|V|ohm|W|J|N|m|cm|mm|km|kg|g|s|h|mol|Pa|Hz|°C|đồng|nghìn đồng)\b",
+                     RegexOptions.IgnoreCase))
+            tokens.Add("UNIT:" + match.Groups[1].Value + ":" + match.Groups[2].Value.ToLowerInvariant());
+        foreach (Match match in Regex.Matches(normalized, @"\\(?:frac|sqrt|Delta|sum)\b"))
+            tokens.Add("LATEX:" + match.Value);
+        return tokens.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static bool IsMathToken(string raw, bool allowEquals)
+    {
+        var token = raw.Trim(';', ',', ':', '.', '(', ')');
+        if (token.Length == 0) return false;
+        if (token is "=" or "+" or "-" or "*" or "/" or "^" or "<=" or ">=" or "<" or ">" or "≈" or "±")
+            return allowEquals || token != "=";
+        if (Regex.IsMatch(token, @"^[0-9.,]+$")) return true;
+        if (Regex.IsMatch(token, @"^[0-9A-Za-zÀ-ỹΔ_^*/+\-().,]*[0-9][0-9A-Za-zÀ-ỹΔ_^*/+\-().,]*$")) return true;
+        return Regex.IsMatch(token, @"^[A-Za-zÀ-ỹΔ]$");
+    }
+
+    /// <summary>
+    /// Evaluates manifest items against generated lesson blocks without mutating the sealed manifest.
+    /// Any protected token (number, unit, equation, answer) changed or dropped marks TRANSFORMED.
+    /// </summary>
+    public SourceCoverageManifest Evaluate(BlueprintLesson[] lessons)
+    {
+        var blocks = lessons.SelectMany(lesson => lesson.Blocks.Select(block =>
+        {
+            var text = block.EditedText ?? block.Text;
+            return new EvalBlock($"{lesson.Page}/{block.Id}", text, Compact(text), CompactMath(text));
+        })).ToArray();
+        var evaluated = Items.Select(item =>
+        {
+            if (item.State == IntentionallyExcluded) return item;
+            if (string.IsNullOrWhiteSpace(item.RawText))
+                return item with { State = NotVerifiable, CoveredByBlockIds = [], MissingProtectedTokens = [] };
+            var excerpt = Compact(item.RawText);
+            if (excerpt.Length < 8)
+                return item with { State = NotVerifiable, CoveredByBlockIds = [], MissingProtectedTokens = [] };
+            var exact = blocks.Where(block => block.CompactText.Contains(excerpt, StringComparison.Ordinal)).ToArray();
+            var fragmentParts = item.RawText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var shingles = Enumerable.Range(0, Math.Max(0, fragmentParts.Length - 4))
+                .Select(index => Compact(string.Join(" ", fragmentParts.Skip(index).Take(5))))
+                .Where(shingle => shingle.Length >= 10).Distinct().ToArray();
+            var partial = exact.Length > 0 ? [] : blocks.Where(block =>
+                shingles.Any(shingle => block.CompactText.Contains(shingle, StringComparison.Ordinal))).ToArray();
+            var candidates = exact.Length > 0 ? exact : partial;
+            var combined = CompactMath(string.Join("\n", candidates.Select(block => block.Text)));
+            var missing = item.ProtectedTokens.Where(token => !TokenPresent(token, combined, candidates)).ToArray();
+            if (candidates.Length == 0)
+            {
+                if (missing.Length > 0 && item.ProtectedTokens.Length > 0)
+                {
+                    var tokenMatches = blocks.Where(block =>
+                        item.ProtectedTokens.Any(token => TokenPresent(token, block.CompactMath, [block]))).ToArray();
+                    if (tokenMatches.Length > 0)
+                        return item with
+                        {
+                            State = Transformed,
+                            CoveredByBlockIds = tokenMatches.Select(block => block.Key).ToArray(),
+                            MissingProtectedTokens = missing
+                        };
+                }
+                return item with { State = Missing, CoveredByBlockIds = [], MissingProtectedTokens = missing };
+            }
+            if (missing.Length > 0)
+                return item with
+                {
+                    State = Transformed,
+                    CoveredByBlockIds = candidates.Select(block => block.Key).ToArray(),
+                    MissingProtectedTokens = missing
+                };
+            return item with
+            {
+                State = exact.Length > 0 ? Covered : Partial,
+                CoveredByBlockIds = candidates.Select(block => block.Key).ToArray(),
+                MissingProtectedTokens = []
+            };
+        }).ToArray();
+        var result = new SourceCoverageManifest
+        {
+            ManifestVersion = ManifestVersion,
+            SourceHash = SourceHash,
+            SourceId = SourceId,
+            BookId = BookId,
+            PageCount = PageCount,
+            Items = evaluated,
+            ManifestHash = ManifestHash
+        };
+        result.RegenerateProposals = SuggestRegeneration(result);
+        return result;
+    }
+
+    private static bool TokenPresent(string token, string combinedMath, EvalBlock[] candidates)
+    {
+        if (token.StartsWith("EQ:", StringComparison.Ordinal))
+        {
+            var equation = token[3..];
+            return combinedMath.Contains(equation, StringComparison.Ordinal) ||
+                candidates.Any(block => CompactMath(block.Text).Contains(equation, StringComparison.Ordinal));
+        }
+        if (token.StartsWith("UNIT:", StringComparison.Ordinal))
+        {
+            var parts = token.Split(':', 3);
+            if (parts.Length != 3) return true;
+            var pattern = $@"(?<![0-9]){Regex.Escape(parts[1])}\s*{Regex.Escape(parts[2])}(?![A-Za-z])";
+            return candidates.Any(block => Regex.IsMatch(NormalizeMath(block.Text), pattern, RegexOptions.IgnoreCase));
+        }
+        if (token.StartsWith("LATEX:", StringComparison.Ordinal))
+            return candidates.Any(block => block.Text.Contains(token[6..], StringComparison.Ordinal));
+        return true;
+    }
+
+    public static CoverageRegenerateProposal[] SuggestRegeneration(SourceCoverageManifest evaluated) =>
+        evaluated.Items.Where(item => item.State is Missing or Partial or Transformed)
+            .Select(item => new CoverageRegenerateProposal(
+                item.ItemId, item.PdfPage, item.ContentType,
+                item.State switch
+                {
+                    Missing => "Mục nguồn chưa được dạy trong bài hiện tại.",
+                    Partial => "Nội dung mới bao phủ một phần mục nguồn.",
+                    _ => "Số, đơn vị, phương trình hoặc đáp án đã bị thay đổi so với nguồn."
+                },
+                "Đề xuất tạo bản nháp bổ sung/sửa từ đúng mục nguồn; cần Quản lý học thuật duyệt trước khi thay thế. Không tự động ghi đè.",
+                item.MissingProtectedTokens,
+                item.CoveredByBlockIds))
+            .ToArray();
+
+    public static SourceCoverageManifest MarkIntentionalExclusion(SourceCoverageManifest manifest, string itemId,
+        Guid reviewer, DateTime reviewedAt, string note)
+    {
+        if (reviewer == Guid.Empty || reviewedAt > DateTime.UtcNow.AddMinutes(1) || string.IsNullOrWhiteSpace(note))
+            throw new AcademicValidationException("Loại trừ mục nguồn cần người duyệt, thời điểm và ghi chú.");
+        var index = Array.FindIndex(manifest.Items, item => item.ItemId == itemId);
+        if (index < 0) throw new AcademicValidationException("Không tìm thấy mục nguồn cần loại trừ.");
+        var items = manifest.Items.ToArray();
+        items[index] = items[index] with
+        {
+            State = IntentionallyExcluded, ReviewedBy = reviewer, ReviewedAt = reviewedAt, ReviewNote = note.Trim()
+        };
+        var copy = new SourceCoverageManifest
+        {
+            ManifestVersion = manifest.ManifestVersion, SourceHash = manifest.SourceHash,
+            SourceId = manifest.SourceId, BookId = manifest.BookId, PageCount = manifest.PageCount,
+            Items = items, ManifestHash = manifest.ManifestHash
+        };
+        copy.RegenerateProposals = SuggestRegeneration(copy);
+        return copy;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    public static SourceCoverageManifest? FromJson(string json) =>
+        JsonSerializer.Deserialize<SourceCoverageManifest>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    private static string Sha256(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
+    private sealed record EvalBlock(string Key, string Text, string CompactText, string CompactMath);
+}

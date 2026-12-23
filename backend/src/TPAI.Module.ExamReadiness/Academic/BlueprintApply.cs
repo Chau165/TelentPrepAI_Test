@@ -31,7 +31,7 @@ public static class BlueprintApply
         BlueprintBook.Validate(rows);
         foreach (var row in rows)
         {
-            LessonQuality.RequireReview(row);
+            LessonQuality.RequireReview(row, staging.ProvenanceV2);
             if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null || b.EditedFigureContent != null))
                 ValidateLessonCitations(ExtractRequiredLessonCitations(row));
         }
@@ -61,7 +61,7 @@ public static class BlueprintApply
                     throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
                 var memberLessons = history[member.Revision - 1].Lessons;
                 BlueprintBook.Validate(memberLessons);
-                foreach (var row in memberLessons) LessonQuality.RequireReview(row);
+                foreach (var row in memberLessons) LessonQuality.RequireReview(row, staging.ProvenanceV2);
                 cohortRows.Add((member, memberLessons));
             }
 
@@ -189,7 +189,7 @@ public static class BlueprintApply
             await learning.SaveChangesAsync(ct);
         }
         var edges = (await learning.SkillPrerequisites.Select(e => new { e.SkillId, e.PrerequisiteSkillId }).ToListAsync(ct)).Select(e => (e.SkillId, e.PrerequisiteSkillId)).ToList();
-        foreach (var edge in BlueprintSkillPrerequisiteResolver.ResolveApprovedEdges(rows, skillIds, edges))
+        foreach (var edge in BlueprintSkillPrerequisiteResolver.ResolveApprovedEdges(rows, skillIds, edges, staging.RelationSemantics))
             learning.SkillPrerequisites.Add(new SkillPrerequisite
             {
                 Id = Guid.NewGuid(), SkillId = edge.SkillId, PrerequisiteSkillId = edge.PrerequisiteSkillId,
@@ -274,7 +274,15 @@ public static class BlueprintApply
                         sourceExcerpt = claim.SourceExcerpt,
                         reviewedBy = claim.ReviewedBy,
                         reviewedAt = claim.ReviewedAt,
-                        note = claim.Note
+                        note = claim.Note,
+                        origin = claim.Origin,
+                        verificationStatus = claim.VerificationStatus,
+                        providerName = claim.ProviderName,
+                        modelName = claim.ModelName,
+                        providerVersion = claim.ProviderVersion,
+                        confidence = claim.Confidence,
+                        evidencePointers = claim.EvidencePointers,
+                        reviewHistory = claim.ReviewHistory
                     }),
                     kb = row.Kb,
                     originalTaxonomy = JsonSerializer.SerializeToElement(row.OriginalTaxonomy, LessonQuality.Web),
@@ -297,7 +305,7 @@ public static class BlueprintApply
                         name = proposal.Name,
                         objectives = proposal.Objectives
                     }),
-                    citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = "UNVERIFIED" }),
+                    citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = c.Status }),
                     provenance = new { deepTutorBookId = row.Book, pageId = row.Page, generationJobId = row.GenerationJobId, sourceId = row.SourceId, sha256 = row.Hash }
                 })
             };
@@ -456,7 +464,15 @@ public static class BlueprintApply
             sourceExcerpt = claim.SourceExcerpt!.Trim(),
             reviewedBy = claim.ReviewedBy!.Value,
             reviewedAt = NormalizeUtc(claim.ReviewedAt!.Value),
-            note = claim.Note!.Trim()
+            note = claim.Note!.Trim(),
+            origin = claim.Origin,
+            verificationStatus = claim.VerificationStatus,
+            providerName = claim.ProviderName,
+            modelName = claim.ModelName,
+            providerVersion = claim.ProviderVersion,
+            confidence = claim.Confidence,
+            evidencePointers = claim.EvidencePointers,
+            reviewHistory = claim.ReviewHistory
         }));
         return root.ToJsonString();
     }

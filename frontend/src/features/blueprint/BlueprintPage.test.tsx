@@ -174,6 +174,113 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
   expect(actions).toEqual(['review-flow/rule-source/review', 'review-flow/citations/review', 'review-flow/publish']);
 });
 
+it('hiển thị provenance, đề xuất mục tiêu, manifest, trùng lặp và phân biệt loại quan hệ kỹ năng', async () => {
+  const user = userEvent.setup();
+  const flow: any = {
+    id: 'integrity-review-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Vật lí', grade: 9,
+    academicYear: 2027, revision: 1, approvedAt: null, publishedAt: null,
+    history: [{ lessons: [
+      {
+        id: 'lesson-rich', domain: 'Vật lí', topic: 'Điện học', skill: 'Định luật Ôm', objective: '',
+        title: 'Bài định luật Ôm', chapter: 'Chương I', body: 'Nội dung định luật Ôm đủ dài để hiển thị.', requires: [],
+        page: 'p1', file: 'KHTN.pdf', sourceId: 'source-1', citation: 'Trang 12', locked: false,
+        citationReviews: [{
+          text: 'Trang 12', status: 'VERIFIED', evidence: 'SGK Vật lí 9 trang 2.',
+          reviewedBy: 'manager-1', reviewedAt: '2026-12-22T08:00:00Z', note: 'Đã đối chiếu.'
+        }],
+        quality: {
+          state: 'BLOCKED',
+          issues: [{ blockId: 'b1', code: 'CLAIM_VERIFICATION', severity: 'BLOCKER', evidence: 'Cần xác minh độc lập.' }],
+          claims: [{
+            blockId: 'b1', origin: 'SOURCE_DERIVED', evidence: [],
+            provenanceOrigin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED',
+            providerName: 'DeepTutor', providerVersion: '1.7.7', confidence: 1,
+            evidencePointers: [{ kind: 'PDF_PAGE', reference: 'pdf-page:2', pdfPage: 2, blockId: 'b1' }],
+            reviewHistory: [{ reviewedAt: '2026-12-22T08:00:00Z', decision: 'SUPPORTED', origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED' }]
+          }]
+        },
+        deepTutorProvenance: {
+          providerName: 'DeepTutor', providerVersion: '1.7.7', contractVersion: '1.7.7', revision: '2',
+          chapterObjectivesState: 0, pageObjectivesState: 0, chapterAnchorsState: 0,
+          pageAnchorsState: 3, blockAnchorsState: 3,
+          validationDiagnostics: ['CHAPTER_OBJECTIVES_MISSING: Chương thiếu mục tiêu.'],
+          spineResponseSha256: 'a'.repeat(64), pageResponseSha256: 'b'.repeat(64)
+        },
+        objectiveSuggestions: [{
+          text: 'Phát biểu định luật Ôm', evidenceSnippet: 'Định luật Ôm cho đoạn mạch.', status: 'UNAPPROVED_SUGGESTION'
+        }],
+        sourceManifest: {
+          manifestVersion: '1.0',
+          items: [{ itemId: 'src-1', pdfPage: 2, contentType: 'EXAMPLE', state: 'COVERED', protectedTokens: ['EQ:u=8'], missingProtectedTokens: [], coveredByBlockIds: ['b1'] }],
+          regenerateProposals: []
+        },
+        duplicateCandidates: [{
+          id: 'dup-1', scope: 'BLOCK', kind: 'SOLVED_EXAMPLE', leftKey: '1/b1', rightKey: '2/b2',
+          reason: 'Trùng ví dụ có lời giải', exempt: false, status: 'NEEDS_REVIEW'
+        }],
+        originalTaxonomy: {
+          skillRelations: [{ sourceSkill: 'Giải bài toán', targetSkill: 'Chuyển đổi đơn vị', relationType: 'RELATED', evidence: 'Hai kỹ năng hỗ trợ nhau.' }]
+        },
+        skillPrerequisiteProposals: [{
+          skillName: 'Định luật Ôm', prerequisiteLessonId: 'lesson-parent', prerequisiteSkillName: 'Chuyển đổi đơn vị',
+          evidence: 'Liên hệ hai chiều.', status: 'PROPOSED', relationType: 'RELATED'
+        }],
+        claimEvidence: [{
+          blockId: 'b1', claimText: 'Nội dung định luật Ôm.', machineResult: 'NOT_RUN', reviewerDecision: 'SUPPORTED',
+          sourceId: 'source-1', sourceReference: 'SGK Vật lí 9', sourcePage: '2', sourceExcerpt: 'Định luật Ôm cho đoạn mạch.',
+          reviewedBy: 'manager-1', reviewedAt: '2026-12-22T08:00:00Z', note: 'Đã đối chiếu.',
+          origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED', providerName: 'DeepTutor', providerVersion: '1.7.7', confidence: 1,
+          evidencePointers: [{ kind: 'PDF_PAGE', reference: 'pdf-page:2', pdfPage: 2, blockId: 'b1' }],
+          reviewHistory: [{ reviewedAt: '2026-12-22T08:00:00Z', decision: 'SUPPORTED', origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED' }]
+        }],
+        blocks: [{ id: 'b1', type: 'text', status: 'ready', payload: { body: 'Nội dung định luật Ôm.' }, text: 'Nội dung định luật Ôm.' }]
+      },
+      {
+        id: 'lesson-parent', domain: 'Vật lí', topic: 'Điện học', skill: 'Chuyển đổi đơn vị', objective: 'Đổi đơn vị',
+        title: 'Bài đổi đơn vị', chapter: 'Chương I', body: 'Nội dung bài đổi đơn vị đủ dài.', requires: [],
+        page: 'p0', file: 'KHTN.pdf', sourceId: 'source-1', citation: 'Trang 10', locked: false, blocks: []
+      }
+    ] }]
+  };
+  const actions: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST') actions.push(path);
+    const data = path === '' ? [flow] : path === flow.id ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), flow.id);
+  await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
+
+  const article = screen.getByRole('article');
+  expect(article).toHaveTextContent('Mục tiêu chương: MISSING');
+  expect(article).toHaveTextContent('CHAPTER_OBJECTIVES_MISSING');
+  expect(article).toHaveTextContent('Phát biểu định luật Ôm');
+  expect(article).toHaveTextContent('Định luật Ôm cho đoạn mạch.');
+  expect(article).toHaveTextContent('Kế hoạch độ phủ nguồn (phiên bản 1.0)');
+  expect(article).toHaveTextContent('Cảnh báo trùng lặp nội dung');
+  expect(article).toHaveTextContent('SOLVED_EXAMPLE');
+  expect(article).toHaveTextContent('SOURCE_EXACT');
+  expect(article).toHaveTextContent('VERIFIED');
+  expect(article).toHaveTextContent('pdf-page:2');
+  expect(article).toHaveTextContent('Lịch sử rà soát claim');
+  expect(article).toHaveTextContent('Đã xác minh bởi Quản lý học thuật');
+
+  await user.click(screen.getByText('Chỉnh sửa cấu trúc và bài học'));
+  const objective = screen.getByLabelText('Mục tiêu');
+  expect(objective).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Dùng đề xuất mục tiêu: Phát biểu định luật Ôm' }));
+  expect(objective).toHaveValue('Phát biểu định luật Ôm');
+  expect(actions).toEqual([]);
+
+  expect(screen.getByLabelText('Loại quan hệ')).toHaveValue('RELATED');
+  expect(screen.getByRole('option', { name: /RELATED · Liên hệ hai chiều/ })).toBeInTheDocument();
+  expect(screen.getByText(/Giải bài toán → Chuyển đổi đơn vị · RELATED/)).toBeInTheDocument();
+});
+
 it('giữ khóa bài đã khóa và không cho mở khóa từ giao diện', async () => {
   const user = userEvent.setup();
   const flow = {

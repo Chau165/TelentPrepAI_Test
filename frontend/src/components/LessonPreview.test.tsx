@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { it, expect } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
 import { LessonPreview, ReviewPanel } from './LessonPreview';
 
 function preview(type: string, payload: object, status = 'ready') {
@@ -80,6 +80,80 @@ it('hiển thị bằng chứng, giải trình và mục chưa kiểm chứng', 
   expect(view.container).toHaveTextContent('PDF trang 3');
   expect(view.container).toHaveTextContent('NOT_VERIFIABLE');
   expect(view.container).toHaveTextContent('quản lý');
+});
+
+it('hiển thị trạng thái trường, manifest, đề xuất tạo lại, trùng lặp và provenance claim', () => {
+  const view = render(<ReviewPanel row={{
+    quality: {
+      state: 'BLOCKED',
+      issues: [{ blockId: 'b1', code: 'CLAIM_PROVENANCE', severity: 'BLOCKER', evidence: 'Cần xác minh nguồn gốc.' }],
+      claims: [{
+        blockId: 'b1', origin: 'SOURCE_DERIVED', evidence: [],
+        provenanceOrigin: 'SOURCE_EXACT', verificationStatus: 'UNREVIEWED',
+        providerName: 'DeepTutor', providerVersion: '1.7.7', confidence: 1,
+        evidencePointers: [{ kind: 'PDF_PAGE', reference: 'pdf-page:3', pdfPage: 3, blockId: 'b1' }],
+        reviewHistory: [{ reviewedAt: '2026-12-22T08:00:00Z', decision: 'SUPPORTED', origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED' }]
+      }]
+    },
+    deepTutorProvenance: {
+      providerName: 'DeepTutor', providerVersion: '1.7.7', contractVersion: '1.7.7', revision: '3',
+      chapterObjectivesState: 0, pageObjectivesState: 4, chapterAnchorsState: 'EMPTY',
+      pageAnchorsState: 'POPULATED', blockAnchorsState: 'UNSUPPORTED',
+      validationDiagnostics: ['PAGE_OBJECTIVES_MALFORMED: Dữ liệu mục tiêu sai định dạng.'],
+      spineResponseSha256: 'a'.repeat(64), pageResponseSha256: 'b'.repeat(64)
+    },
+    objectiveSuggestions: [{
+      text: 'Giải hệ phương trình bậc nhất hai ẩn', evidenceSnippet: 'Ví dụ 1. Giải hệ phương trình', status: 'UNAPPROVED_SUGGESTION'
+    }],
+    duplicateCandidates: [
+      { id: 'd1', scope: 'BLOCK', kind: 'SOLVED_EXAMPLE', leftKey: '1/b1', rightKey: '2/b2', reason: 'Trùng ví dụ có lời giải', exempt: false, status: 'NEEDS_REVIEW' },
+      { id: 'd2', scope: 'BLOCK', kind: 'SOLVED_EXAMPLE', leftKey: '1/b1', rightKey: '4/b4', reason: 'Trùng nội dung ôn tập', exempt: true, exemptionReason: 'Ôn tập có chủ đích', status: 'EXEMPT_PRESERVED' }
+    ],
+    sourceManifest: {
+      manifestVersion: '1.0',
+      items: [{
+        itemId: 'src-1', pdfPage: 1, contentType: 'ANSWER', state: 'TRANSFORMED',
+        protectedTokens: ['EQ:x=60'], missingProtectedTokens: ['EQ:y=30'], coveredByBlockIds: ['b1']
+      }],
+      regenerateProposals: [{
+        itemId: 'src-1', pdfPage: 1, contentType: 'ANSWER',
+        reason: 'Số, đơn vị, phương trình hoặc đáp án đã bị thay đổi so với nguồn.',
+        suggestedAction: 'Đề xuất tạo bản nháp bổ sung/sửa từ đúng mục nguồn; cần Quản lý học thuật duyệt trước khi thay thế. Không tự động ghi đè.',
+        missingProtectedTokens: ['EQ:y=30'], requiresManagerApproval: true, status: 'PROPOSED'
+      }]
+    }
+  }} />);
+
+  expect(view.container).toHaveTextContent('Mục tiêu trang: MALFORMED');
+  expect(view.container).toHaveTextContent('Neo nguồn khối: UNSUPPORTED');
+  expect(view.container).toHaveTextContent('PAGE_OBJECTIVES_MALFORMED');
+  expect(view.container).toHaveTextContent('Hợp đồng DeepTutor và trạng thái trường');
+  expect(view.container).toHaveTextContent('Đề xuất mục tiêu chưa được duyệt');
+  expect(view.container).toHaveTextContent('Giải hệ phương trình bậc nhất hai ẩn');
+  expect(view.container).toHaveTextContent('Ví dụ 1. Giải hệ phương trình');
+  expect(view.container).not.toHaveTextContent('Dùng đề xuất mục tiêu');
+  expect(view.container).toHaveTextContent('Kế hoạch độ phủ nguồn (phiên bản 1.0)');
+  expect(view.container).toHaveTextContent('TRANSFORMED');
+  expect(view.container).toHaveTextContent('EQ:y=30');
+  expect(view.container).toHaveTextContent('Đề xuất tạo lại có kiểm soát');
+  expect(view.container).toHaveTextContent('Không tự động ghi đè');
+  expect(view.container).toHaveTextContent('Cảnh báo trùng lặp nội dung');
+  expect(view.container).toHaveTextContent('SOLVED_EXAMPLE');
+  expect(view.container).toHaveTextContent('Ôn tập có chủ đích');
+  expect(view.container).toHaveTextContent('SOURCE_EXACT');
+  expect(view.container).toHaveTextContent('UNREVIEWED');
+  expect(view.container).toHaveTextContent('pdf-page:3');
+  expect(view.container).toHaveTextContent('Lịch sử rà soát claim');
+});
+
+it('chỉ áp dụng đề xuất mục tiêu khi quản lý bấm xác nhận thủ công', () => {
+  const apply = vi.fn();
+  render(<ReviewPanel onApplySuggestion={apply} row={{
+    quality: { state: 'NEEDS_REVIEW', issues: [], claims: [] },
+    objectiveSuggestions: [{ text: 'Nhận biết hằng đẳng thức', evidenceSnippet: 'Trang 5' }]
+  }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Dùng đề xuất mục tiêu: Nhận biết hằng đẳng thức' }));
+  expect(apply).toHaveBeenCalledWith('Nhận biết hằng đẳng thức');
 });
 
 it('cô lập ảnh, liên kết và công thức lỗi', () => {

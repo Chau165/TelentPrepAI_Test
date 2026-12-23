@@ -1,0 +1,11 @@
+{
+  "provenance": "Synthetic sanitized fixture authored for provenance origin and verification gate tests. No private PDF text, credentials, or production data.",
+  "sourceId": "22222222-2222-2222-2222-222222222222",
+  "sourceHash": "fixturehash1111111111111111111111111111111111111111111111111111111111",
+  "excerpt": "Định luật Ôm: cường độ dòng điện tỉ lệ thuận với hiệu điện thế và tỉ lệ nghịch với điện trở.",
+  "snippet": "U = I.R với I = 0,2 A và R = 40 Ω.",
+  "derivedText": "Từ định luật Ôm ta suy ra U = I.R = 8 V khi I = 0,2 A và R = 40 Ω.",
+  "paraphrasedText": "Cường độ dòng điện tỉ lệ thuận với hiệu điện thế, tỉ lệ nghịch với điện trở.",
+  "aiEnrichmentText": "AI_ENRICHMENT: Ví dụ mở rộng với I = 0,5 A và R = 20 Ω cho U = 10 V.",
+  "unverifiedText": "Một nhận định chưa có đoạn trích nguồn tương ứng trong tài liệu."
+}

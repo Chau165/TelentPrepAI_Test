@@ -161,7 +161,7 @@ public static class BlueprintFlow
         var previous = history.LastOrDefault()?.Lessons ?? [];
         if (body.Lessons != null) BlueprintBook.Validate(body.Lessons);
         if (body.Feedback?.Length > 2000) return Validation("Yêu cầu chỉnh sửa tối đa 2.000 ký tự.");
-        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h));
+        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h), staging.ProvenanceV2, staging.DeterministicDeduplication);
         if (lessons.Sum(x => BlueprintBook.CitationsForReview(x).Length) > 500)
             return Validation("Vượt giới hạn 500 trích dẫn. Hãy chia nhỏ tài liệu.");
         history.Add(new BlueprintRevision(body.Lessons != null ? "Chỉnh sửa thủ công" : body.Target == null ? "Sinh từ tài liệu" : body.Feedback!, lessons));
@@ -249,6 +249,7 @@ public static class BlueprintFlow
             ClaimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim =>
             {
                 var decision = byClaim[(row.Id, claim.BlockId)];
+                var verification = decision.Decision == "SUPPORTED" ? "VERIFIED" : decision.Decision;
                 var result = claim with
                 {
                     ReviewerDecision = decision.Decision,
@@ -257,7 +258,10 @@ public static class BlueprintFlow
                     SourceExcerpt = decision.SourceExcerpt?.Trim(),
                     ReviewedBy = actor,
                     ReviewedAt = now,
-                    Note = decision.Note?.Trim()
+                    Note = decision.Note?.Trim(),
+                    VerificationStatus = verification,
+                    ReviewHistory = [.. claim.ReviewHistory, new ClaimReviewHistory(now, actor, decision.Decision,
+                        decision.Note?.Trim(), claim.Origin, verification)]
                 };
                 BlueprintPublicationPolicy.ValidateClaimReview(result);
                 return result;

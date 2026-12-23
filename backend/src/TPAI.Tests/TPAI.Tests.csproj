@@ -21,5 +21,8 @@
   <ItemGroup>
     <None Update="Fixtures\source-coverage-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\deeptutor-objectives-incident-20261223.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\academic-integrity-manifest-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\academic-integrity-duplication-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\academic-integrity-provenance-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

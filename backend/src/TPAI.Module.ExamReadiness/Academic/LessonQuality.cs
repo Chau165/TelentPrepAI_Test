@@ -5,14 +5,22 @@ using static TPAI.Module.ExamReadiness.Academic.LessonBlock;
 namespace TPAI.Module.ExamReadiness.Academic;
 
 public record QualityIssue(string Code, string Severity, string BlockId, string Evidence);
-public record BlockReview(string BlockId, string Origin, SourceMatch[] Evidence);
+public record BlockReview(string BlockId, string Origin, SourceMatch[] Evidence)
+{
+    public string? ProvenanceOrigin { get; init; }
+    public string? VerificationStatus { get; init; }
+    public string? ProviderName { get; init; }
+    public string? ProviderVersion { get; init; }
+    public double? Confidence { get; init; }
+    public ClaimEvidencePointer[] EvidencePointers { get; init; } = [];
+}
 public record QualityReport(string State, QualityIssue[] Issues, BlockReview[] Claims);
 public record AcademicResolution(Guid Reviewer, DateTime ReviewedAt, string Note);
 
 public static class LessonQuality
 {
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    public static QualityReport Review(BlueprintLesson row)
+    public static QualityReport Review(BlueprintLesson row, bool provenanceV2 = true)
     {
         var report = Check(row.Body, row.Blocks, row.GradeNineMath, row.Kb,
             BlueprintBook.SkillsForLesson(row).Select(s => s.Name).ToArray(), row.Matches, row.Coverage,
@@ -49,22 +57,44 @@ public static class LessonQuality
                 string.IsNullOrWhiteSpace(claim.SourcePage) || string.IsNullOrWhiteSpace(claim.SourceExcerpt))))
             issues.Add(new("CLAIM_EVIDENCE", "BLOCKER", "lesson",
                 "Mỗi claim/block cần evidence gắn với nguồn và quyết định SUPPORTED riêng của Quản lý học thuật."));
+        if (provenanceV2 && row.SchemaVersion > 0 && claims.Any(claim => claim.Origin == "UNVERIFIED"))
+            issues.Add(new("CLAIM_PROVENANCE", "BLOCKER", "lesson",
+                "Có claim/block chưa xác định được nguồn gốc (UNVERIFIED). Không thể phê duyệt hoặc xuất bản."));
+        if (provenanceV2 && row.SchemaVersion > 0 && claims.Any(claim => claim.VerificationStatus is { Length: > 0 } status && status != "VERIFIED"))
+            issues.Add(new("CLAIM_VERIFICATION", "BLOCKER", "lesson",
+                "Có claim/block chưa được xác minh độc lập (VerificationStatus khác VERIFIED)."));
         if (conflated.Length > 0)
             issues.Add(new("SKILL_OBJECTIVE_CONFLATION", "BLOCKER", "lesson",
                 $"Skill và learning objective phải được phân tách trước khi phê duyệt: {string.Join(", ", conflated)}"));
-        if (issues.Count == report.Issues.Length) return report;
+        var enrichedClaims = provenanceV2
+            ? report.Claims.Select(claim =>
+            {
+                var evidence = claims.FirstOrDefault(item => item.BlockId == claim.BlockId);
+                return evidence is null ? claim : claim with
+                {
+                    ProvenanceOrigin = evidence.Origin,
+                    VerificationStatus = evidence.VerificationStatus,
+                    ProviderName = evidence.ProviderName,
+                    ProviderVersion = evidence.ProviderVersion,
+                    Confidence = evidence.Confidence,
+                    EvidencePointers = evidence.EvidencePointers
+                };
+            }).ToArray()
+            : report.Claims;
+        if (issues.Count == report.Issues.Length && enrichedClaims.SequenceEqual(report.Claims)) return report;
         return report with
         {
             State = issues.Any(issue => issue.Severity == "BLOCKER") ? "BLOCKED" : "NEEDS_REVIEW",
-            Issues = issues.ToArray()
+            Issues = issues.ToArray(),
+            Claims = enrichedClaims
         };
     }
 
     private static string NormalizedLabel(string? value) => Regex.Replace(value ?? "", @"\s+", " ").Trim();
 
-    public static void RequireReview(BlueprintLesson row)
+    public static void RequireReview(BlueprintLesson row, bool provenanceV2 = true)
     {
-        var report = Review(row);
+        var report = Review(row, provenanceV2);
         if (row.SchemaVersion == 0 && GradeNineMath.Errors(row.Body).Any())
             throw new AcademicValidationException("Cần sửa lời giải trước khi duyệt.");
         if (report.State == "BLOCKED" || (report.State == "NEEDS_REVIEW" && row.Resolution == null))
