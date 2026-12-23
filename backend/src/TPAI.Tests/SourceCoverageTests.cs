@@ -47,6 +47,59 @@ public sealed class SourceCoverageTests
         var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
 
         Assert.Equal("NEEDS_REVIEW", coverage.State);
+        Assert.Equal("EXACT", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("textMatch").GetString());
+        Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("sourceAlignment").GetString());
+        Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("instructionalCoverage").GetString());
+        Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("academicCorrectness").GetString());
+    }
+
+    [Fact]
+    public void Reworded_content_is_held_for_review_instead_of_being_declared_missing()
+    {
+        var target = new CoverageItem(1, "Hàm số bậc hai", "Tìm tọa độ đỉnh của đồ thị y = ax² + bx + c", "MISSING", []);
+        const string lessonText = "Xác định đỉnh parabol bằng cách lấy x = -b chia cho 2a, rồi thay vào hàm số để tìm tung độ.";
+        var lesson = new BlueprintLesson(
+            Guid.NewGuid(), "Đại số", "Hàm số", "Tìm đỉnh", "Xác định tọa độ đỉnh", [],
+            "Chương 1", "Bài 1", lessonText, false, Guid.NewGuid(), "source.pdf", "hash", "book", "1", "source")
+        {
+            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [], lessonText, null)]
+        };
+
+        var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
+
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
+        Assert.Equal("NONE", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("textMatch").GetString());
+    }
+
+    [Fact]
+    public void Academic_correctness_must_be_verified_before_text_match_can_be_covered()
+    {
+        const string sourceExcerpt = "Giải phương trình x² - 5x + 6 = 0. Nghiệm là x = 2 và x = 3.";
+        var target = JsonSerializer.Deserialize<CoverageItem>(JsonSerializer.Serialize(new
+        {
+            PdfPage = 1,
+            Label = "Phương trình bậc hai",
+            Excerpt = sourceExcerpt,
+            State = "NEEDS_REVIEW",
+            Blocks = new[] { "1/block-1" },
+            SourceAlignment = "SUPPORTED",
+            InstructionalCoverage = "COVERED",
+            AcademicCorrectness = "INCORRECT",
+            ReviewedBy = Guid.Parse("b11b8a4a-d3ab-4e63-bb3a-67ab987c1122"),
+            ReviewedAt = new DateTime(2026, 12, 18, 8, 0, 0, DateTimeKind.Utc),
+            ReviewNote = "Lời giải ghi sai một nghiệm."
+        }), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var lessonText = sourceExcerpt + " Lời giải: x = 2 và x = 4.";
+        var lesson = new BlueprintLesson(
+            Guid.NewGuid(), "Đại số", "Phương trình", "Giải phương trình bậc hai", "Tìm nghiệm", [],
+            "Chương 1", "Bài 1", lessonText, false, Guid.NewGuid(), "source.pdf", "hash", "book", "1", "source")
+        {
+            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [], lessonText, null)]
+        };
+
+        var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
+
+        Assert.Equal("BLOCKED", coverage.State);
     }
 
     [Fact]
