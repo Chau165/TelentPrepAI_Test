@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using TPAI.Module.ExamReadiness.Academic;
 using Xunit;
 
@@ -16,9 +17,15 @@ public sealed class NativeDeepTutorTests
         public int Created, Compiled, Confirmed, Uploads;
         public string KnowledgeBase = kb;
         public string Mode = "ready";
+        public string UserIntent = "";
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri!.AbsolutePath == "/api/books" && request.Content != null)
+            {
+                using var body = JsonDocument.Parse(request.Content.ReadAsStringAsync(ct).GetAwaiter().GetResult());
+                UserIntent = body.RootElement.GetProperty("user_intent").GetString() ?? "";
+            }
             object Reply(string path)
             {
                 switch (path)
@@ -97,6 +104,7 @@ public sealed class NativeDeepTutorTests
             }
             if (mode == "unavailable") await Assert.ThrowsAsync<DeepTutorUpstreamException>(Generate);
             else await Assert.ThrowsAsync<AcademicValidationException>(Generate);
+            Assert.Contains("learning_objectives", books.UserIntent, StringComparison.OrdinalIgnoreCase);
             var failed = Assert.Single(await staging.ListJobsAsync(default));
             Assert.Equal("FAILED", failed.Status);
             Assert.Equal("bk_a", failed.ExternalBookId);
