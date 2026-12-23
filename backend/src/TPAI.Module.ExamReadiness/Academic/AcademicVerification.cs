@@ -58,6 +58,11 @@ public sealed record AcademicVerificationRecord(
 /// </summary>
 public static class AcademicVerificationEngine
 {
+    private const int MaximumClaimLength = 100_000;
+    private const int MaximumEvidenceReferenceLength = 2_000;
+    private const int MaximumValueLength = 128;
+    private const int MaximumUnitLength = 80;
+
     private const NumberStyles NumericStyles = NumberStyles.AllowLeadingSign |
         NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite;
 
@@ -72,6 +77,18 @@ public static class AcademicVerificationEngine
             throw new ArgumentException("A supported item type is required.", nameof(input));
         if (string.IsNullOrWhiteSpace(input.Subject) || input.Subject.Length > 120)
             throw new ArgumentException("A subject is required.", nameof(input));
+        if (string.IsNullOrWhiteSpace(input.Claim) || input.Claim.Length > MaximumClaimLength)
+            throw new ArgumentException("Claim text is required and must stay within the supported limit.", nameof(input));
+        if ((input.EvidenceReference?.Length ?? 0) > MaximumEvidenceReferenceLength ||
+            (input.SourceId?.Length ?? 0) > 200)
+            throw new ArgumentException("Source evidence references exceed the supported limit.", nameof(input));
+        if ((input.ClaimedValue?.Length ?? 0) > MaximumValueLength ||
+            (input.ExpectedValue?.Length ?? 0) > MaximumValueLength ||
+            (input.Unit?.Length ?? 0) > MaximumUnitLength ||
+            (input.ExpectedUnit?.Length ?? 0) > MaximumUnitLength)
+            throw new ArgumentException("Numeric values or units exceed the supported limit.", nameof(input));
+        if ((input.ProvenanceType?.Length ?? 0) > 64)
+            throw new ArgumentException("Provenance type exceeds the supported limit.", nameof(input));
         if (string.IsNullOrWhiteSpace(verifierVersion) || verifierVersion.Length > 80)
             throw new ArgumentException("A verifier version is required.", nameof(verifierVersion));
         if (input.Tolerance < 0) throw new ArgumentOutOfRangeException(nameof(input), "Tolerance cannot be negative.");
@@ -83,7 +100,8 @@ public static class AcademicVerificationEngine
 
         AcademicVerificationRecord Record(AcademicVerificationStatus status, AcademicVerificationMethod method,
             string severity, double confidence, string evidence) =>
-            new(input.ItemId, type, input.Subject.Trim(), input.ProvenanceType.Trim().ToUpperInvariant(),
+            new(input.ItemId, type, input.Subject.Trim(),
+                string.IsNullOrWhiteSpace(input.ProvenanceType) ? "UNKNOWN" : input.ProvenanceType.Trim().ToUpperInvariant(),
                 Clean(input.SourceId), Clean(input.EvidenceReference), method, verifierVersion, status,
                 severity, confidence, timestamp, hash, evidence);
 
@@ -129,7 +147,7 @@ public static class AcademicVerificationEngine
         var canonical = string.Join("\n", input.ItemType.Trim().ToUpperInvariant(), input.Subject.Trim(),
             input.Claim.Trim(), Clean(input.ClaimedValue), Clean(input.ExpectedValue), NormalizeUnit(input.Unit),
             NormalizeUnit(input.ExpectedUnit), Clean(input.EvidenceReference), Clean(input.SourceId),
-            input.ProvenanceType.Trim().ToUpperInvariant(), input.Tolerance.ToString(CultureInfo.InvariantCulture),
+            Clean(input.ProvenanceType).ToUpperInvariant(), input.Tolerance.ToString(CultureInfo.InvariantCulture),
             verifierVersion.Trim());
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
