@@ -44,7 +44,9 @@ public sealed class NativeDeepTutorTests
                             learning_objectives = Mode == "missing" ? Array.Empty<string>() : new[] { Mode == "unsupported" ? "Mục tiêu ngoài chương" : Objective },
                             blocks = new object[] { new { id="intro", type = "section", status = "ready",
                                 payload = new { intro = Evidence + " Khi a dương, parabol mở lên. Khi a âm, parabol mở xuống. Hãy xác định chiều mở khi a bằng hai." },
-                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : KnowledgeBase, snippet = Mode == "empty" ? "" : Evidence } }
+                                source_anchors = new[] { new { kind = "kb", kb_name = Mode == "foreign" ? "tpai-other" : KnowledgeBase,
+                                    @ref = Mode == "segment-ref" ? "tpai-document-segment-17" : null,
+                                    snippet = Mode == "empty" ? "" : Evidence } }
                             }, new { id="chart", type="figure", status="ready", payload = new {
                                 render_type="chartjs", code=new { content="""{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}""" } } } }
                         } };
@@ -65,6 +67,7 @@ public sealed class NativeDeepTutorTests
     [InlineData("empty")]
     [InlineData("unsupported")]
     [InlineData("unavailable")]
+    [InlineData("segment-ref")]
     public async Task Native_page_requires_evidence_and_resumes_same_book(string mode)
     {
         var root = Directory.CreateTempSubdirectory();
@@ -85,6 +88,13 @@ public sealed class NativeDeepTutorTests
             Task<BlueprintLesson[]> Generate() => BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null),
                 staging, client, client, default);
 
+            if (mode == "segment-ref")
+            {
+                var segmentRefRow = Assert.Single(await Generate());
+                Assert.Equal(source.KnowledgeBaseName, segmentRefRow.Kb);
+                Assert.Equal("COMPLETED", Assert.Single(await staging.ListJobsAsync(default)).Status);
+                return;
+            }
             if (mode == "unavailable") await Assert.ThrowsAsync<DeepTutorUpstreamException>(Generate);
             else await Assert.ThrowsAsync<AcademicValidationException>(Generate);
             var failed = Assert.Single(await staging.ListJobsAsync(default));
