@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "auditStatus": "PARTIAL_SOURCE_FIXTURES_UNAVAILABLE",
+  "productionSourceAvailable": false,
+  "sourceSha256": null,
+  "sourcePdfPageLabels": null,
+  "items": [
+    {
+      "id": "synthetic-math9-linear-system",
+      "subject": "Math 9",
+      "fixture": "backend/src/TPAI.Tests/Fixtures/academic-integrity-manifest-cases.json#mathSystem",
+      "sourceItemId": null,
+      "sourcePdfHash": null,
+      "pageIndex": 1,
+      "pageLabel": null,
+      "kind": "EXAMPLE_AND_WORKED_SOLUTION",
+      "syntheticSourceLines": 4,
+      "syntheticCoveredBlocks": 4,
+      "testState": "COVERED_SYNTHETIC_FIXTURE",
+      "productionState": "UNKNOWN",
+      "semanticEquivalenceVerified": false,
+      "notes": "Synthetic fixture includes 2x+3y=210, 3x+2y=240, x+y=90, x=60, y=30, and substitution checks. It is not an original PDF extract."
+    },
+    {
+      "id": "synthetic-physics9-ohms-law",
+      "subject": "Physics 9",
+      "fixture": "backend/src/TPAI.Tests/Fixtures/academic-integrity-manifest-cases.json#physicsOhm",
+      "sourceItemId": null,
+      "sourcePdfHash": null,
+      "pageIndex": 2,
+      "pageLabel": null,
+      "kind": "WORKED_SOLUTION",
+      "syntheticSourceLines": 3,
+      "syntheticCoveredBlocks": 3,
+      "testState": "COVERED_SYNTHETIC_FIXTURE",
+      "productionState": "UNKNOWN",
+      "semanticEquivalenceVerified": false,
+      "notes": "Synthetic fixture includes I=0.2 A, R=40 ohm, and U=8 V. It does not cover Physics exercises A-F."
+    },
+    {
+      "id": "math9-adult-student-ticket-exercise",
+      "subject": "Math 9",
+      "fixture": null,
+      "sourceItemId": null,
+      "sourcePdfHash": null,
+      "pageIndex": null,
+      "pageLabel": null,
+      "kind": "SOURCE_EXERCISE",
+      "testState": "UNAVAILABLE_SOURCE_FIXTURE",
+      "productionState": "UNKNOWN",
+      "semanticEquivalenceVerified": false,
+      "notes": "No local original PDF or source-backed fixture was found for this exercise."
+    },
+    {
+      "id": "physics9-exercises-a-through-f",
+      "subject": "Physics 9",
+      "fixture": null,
+      "sourceItemId": null,
+      "sourcePdfHash": null,
+      "pageIndex": null,
+      "pageLabel": null,
+      "kind": "SOURCE_EXERCISE_SET",
+      "testState": "UNAVAILABLE_SOURCE_FIXTURE",
+      "productionState": "UNKNOWN",
+      "semanticEquivalenceVerified": false,
+      "notes": "The synthetic Ohm's law example is not a substitute for the six requested source exercises."
+    }
+  ]
+}
