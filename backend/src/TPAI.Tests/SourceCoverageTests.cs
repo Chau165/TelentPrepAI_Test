@@ -59,9 +59,9 @@ public sealed class SourceCoverageTests
         Assert.Equal("NEEDS_REVIEW", coverage.State);
         using var assessment = JsonDocument.Parse(JsonSerializer.Serialize(coverage, WebJson));
         Assert.Equal("EXACT", assessment.RootElement.GetProperty("textMatch").GetString());
-        Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("sourceAlignment").GetString());
-        Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("instructionalCoverage").GetString());
-        Assert.Equal("UNASSESSED", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("academicCorrectness").GetString());
+        Assert.Equal("UNASSESSED", assessment.RootElement.GetProperty("sourceAlignment").GetString());
+        Assert.Equal("UNASSESSED", assessment.RootElement.GetProperty("instructionalCoverage").GetString());
+        Assert.Equal("UNASSESSED", assessment.RootElement.GetProperty("academicCorrectness").GetString());
     }
 
     [Fact]
@@ -235,7 +235,8 @@ public sealed class SourceCoverageTests
         var coverage = SourceCoverage.Evaluate([sourceRequirement], [lesson]).Single();
 
         Assert.Equal("NEEDS_REVIEW", coverage.State);
-        Assert.Equal("EXACT", JsonDocument.Parse(JsonSerializer.Serialize(coverage)).RootElement.GetProperty("textMatch").GetString());
+        using var assessment = JsonDocument.Parse(JsonSerializer.Serialize(coverage, WebJson));
+        Assert.Equal("EXACT", assessment.RootElement.GetProperty("textMatch").GetString());
         Assert.Equal(["1/block-1"], coverage.Blocks);
     }
 

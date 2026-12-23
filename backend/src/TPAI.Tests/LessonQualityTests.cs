@@ -180,7 +180,7 @@ public class LessonQualityTests
             : SourceCoverage.Read(path,default);
         var matrix = SourceCoverage.Evaluate(pdf.Targets(), [Row()]);
         foreach (var name in new[] { "Bài A", "Bài B", "Bài C" })
-            Assert.Contains(matrix, i => i.PdfPage == 6 && i.Label.StartsWith(name) && i.State == "MISSING");
+            Assert.Contains(matrix, i => i.PdfPage == 6 && i.Label.StartsWith(name) && i.State == "NEEDS_REVIEW" && i.TextMatch == "NONE");
     }
 
     [Fact]

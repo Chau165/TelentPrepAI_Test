@@ -119,6 +119,14 @@ public static class BlueprintBook
             var contentChanged = old.Domain != next.Domain || old.Topic != next.Topic || old.Skill != next.Skill ||
                 old.Objective != next.Objective || old.Chapter != next.Chapter || old.Title != next.Title || old.Body != next.Body ||
                 !SameSkills(old, next) || !old.Requires.SequenceEqual(next.Requires);
+            var coverageEdit = next.Coverage is { Length: > 0 } && !SameCoverageReview(old.Coverage, next.Coverage);
+            if (coverageEdit)
+            {
+                if (!reviewer.HasValue || reviewer == Guid.Empty || !NonEmpty(next.ReviewNote, 1500) ||
+                    contentChanged || changed.Count > 0 || !SameCoverageScope(old.Coverage, next.Coverage))
+                    throw new AcademicValidationException("Đánh giá coverage cần người duyệt, ghi chú và cùng phiên bản nội dung.");
+                ValidateCoverageReview(next, reviewer.Value);
+            }
             var invalidate = contentChanged || changed.Count > 0;
             var unaffected = changed.Count > 0 && !contentChanged
                 ? IndependentCitations(old, changed) : [];
@@ -133,15 +141,26 @@ public static class BlueprintBook
                 Title = next.Title.Trim(),
                 Body = blocks.Length == 0 ? next.Body : LessonBlock.Body(blocks),
                 Blocks = blocks,
-                Resolution = contentChanged || changed.Count > 0 ? null : old.Resolution,
+                Resolution = contentChanged || changed.Count > 0 || coverageEdit ? null : old.Resolution,
                 Locked = next.Locked,
                 SkillProposals = next.SkillProposals,
+                Coverage = invalidate
+                    ? ReopenCoverage(old.Coverage)
+                    : coverageEdit
+                        ? next.Coverage.Select(c => c with
+                        {
+                            State = "NEEDS_REVIEW",
+                            ReviewedBy = reviewer,
+                            ReviewedAt = DateTime.UtcNow,
+                            ReviewNote = next.ReviewNote!.Trim()
+                        }).ToArray()
+                        : old.Coverage,
                 CitationReviewRequired = old.CitationReviewRequired || invalidate,
                 CitationReviews = invalidate
                     ? CitationsForReview(old).Select(c => unaffected.Contains(c.Text) ? c : c with { Status = "UNVERIFIED", Evidence = null, ReviewedBy = null, ReviewedAt = null, Note = null }).ToArray()
                     : old.CitationReviews
             };
-            if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote))
+            if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote) && !coverageEdit)
             {
                 if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || LessonQuality.Review(updated).State == "BLOCKED")
                     throw new AcademicValidationException("Lưu sửa đổi và xử lý lỗi chặn trước khi ghi nhận rà soát.");
@@ -182,8 +201,14 @@ public static class BlueprintBook
 
     static BlueprintLesson[] ReviewRows(BlueprintLesson[] rows)
     {
-        var matrix = rows.GroupBy(r => r.SourceId).ToDictionary(g => g.Key,
-            g => SourceCoverage.Evaluate(g.First().Coverage, g));
+        var matrix = rows.GroupBy(r => r.SourceId).ToDictionary(g => g.Key, g =>
+        {
+            var targets = g.SelectMany(r => r.Coverage)
+                .GroupBy(item => (item.PdfPage, item.Label, item.Excerpt))
+                .Select(items => items.OrderByDescending(item => item.ReviewedAt ?? DateTime.MinValue).First())
+                .ToArray();
+            return SourceCoverage.Evaluate(targets, g);
+        });
         return rows.Select(row =>
         {
             if (row.SchemaVersion == 0) return row;
@@ -197,6 +222,42 @@ public static class BlueprintBook
     private static bool SameSkills(BlueprintLesson left, BlueprintLesson right) =>
         SkillsForLesson(left).Select(x => $"{x.Name.Trim()}\n{string.Join("\n", x.Objectives.Select(o => o.Trim()))}")
             .SequenceEqual(SkillsForLesson(right).Select(x => $"{x.Name.Trim()}\n{string.Join("\n", x.Objectives.Select(o => o.Trim()))}"), StringComparer.Ordinal);
+
+    private static bool SameCoverageScope(CoverageItem[] left, CoverageItem[] right) =>
+        left.Length == right.Length && left.Zip(right).All(pair =>
+            pair.First.PdfPage == pair.Second.PdfPage && pair.First.Label == pair.Second.Label && pair.First.Excerpt == pair.Second.Excerpt);
+
+    private static bool SameCoverageReview(CoverageItem[] left, CoverageItem[] right) =>
+        SameCoverageScope(left, right) && left.Zip(right).All(pair =>
+            pair.First.SourceAlignment == pair.Second.SourceAlignment &&
+            pair.First.InstructionalCoverage == pair.Second.InstructionalCoverage &&
+            pair.First.AcademicCorrectness == pair.Second.AcademicCorrectness &&
+            pair.First.Blocks.SequenceEqual(pair.Second.Blocks, StringComparer.Ordinal));
+
+    private static void ValidateCoverageReview(BlueprintLesson row, Guid reviewer)
+    {
+        var availableBlocks = row.Blocks.Select(block => $"{row.Page}/{block.Id}").ToHashSet(StringComparer.Ordinal);
+        foreach (var item in row.Coverage)
+        {
+            if (item.SourceAlignment is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
+                item.InstructionalCoverage is not ("COVERED" or "NOT_COVERED" or "NOT_VERIFIABLE") ||
+                item.AcademicCorrectness is not ("CORRECT" or "INCORRECT" or "NOT_VERIFIABLE") ||
+                item.Blocks.Any(blockId => !availableBlocks.Contains(blockId)) ||
+                item.SourceAlignment == "SUPPORTED" && item.Blocks.Length == 0)
+                throw new AcademicValidationException("Đánh giá coverage cần trạng thái hợp lệ và block evidence thuộc đúng bài.");
+        }
+    }
+
+    private static CoverageItem[] ReopenCoverage(CoverageItem[] coverage) => coverage.Select(item => item with
+    {
+        State = "NEEDS_REVIEW",
+        SourceAlignment = "UNASSESSED",
+        InstructionalCoverage = "UNASSESSED",
+        AcademicCorrectness = "UNASSESSED",
+        ReviewedBy = null,
+        ReviewedAt = null,
+        ReviewNote = null
+    }).ToArray();
 
     public static BlueprintLesson SelectTargetProposal(BlueprintLesson target, IReadOnlyCollection<BlueprintLesson> candidates)
     {

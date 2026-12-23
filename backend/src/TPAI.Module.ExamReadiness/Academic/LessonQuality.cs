@@ -88,8 +88,10 @@ public static class LessonQuality
             catch (RegexMatchTimeoutException) { Add("LIMIT","Biểu thức quá phức tạp"); }
         }
 
-        if (coverage?.Any(x => x.State != "COVERED") == true)
-            Add("COVERAGE","Đối chiếu các mục thiếu hoặc chưa xác minh","REVIEW");
+        if (coverage?.Any(x => x.State == "BLOCKED") == true)
+            Add("COVERAGE_ACADEMIC_ERROR","Có mục coverage bị đánh giá sai hoặc mâu thuẫn với nguồn");
+        else if (coverage?.Any(x => x.State != "COVERED") == true)
+            Add("COVERAGE_ASSESSMENT","Mỗi yêu cầu cần đánh giá riêng source alignment, instructional coverage và academic correctness");
         if (math && domain != null && (domain.Equals("Toán",StringComparison.OrdinalIgnoreCase) || domain == topic))
             Add("DOMAIN","Mạch kiến thức trùng môn hoặc chủ đề. Kiểm tra phân loại trước khi duyệt.","REVIEW");
         foreach (var skill in skills ?? [])

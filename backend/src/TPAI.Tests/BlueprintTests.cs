@@ -53,14 +53,15 @@ public sealed class BlueprintTests
     [Fact]
     public void Coverage_review_is_audited_and_only_passes_when_all_three_dimensions_pass()
     {
-        const string text = "Bài học trình bày cách tìm tọa độ đỉnh của đồ thị hàm số bậc hai.";
-        using var anchor = JsonDocument.Parse("""{"kind":"kb","kb_name":"kb","snippet":"Bài học trình bày cách tìm tọa độ đỉnh của đồ thị hàm số bậc hai."}""");
+        var text = "Bài học trình bày cách tìm tọa độ đỉnh của đồ thị hàm số bậc hai. " +
+            string.Join(" ", Enumerable.Repeat("Phương pháp được giải thích bằng ví dụ và từng bước tính toán.", 3));
+        var anchor = JsonSerializer.SerializeToElement(new { kind = "kb", kb_name = "kb", snippet = text });
         var lesson = Lesson("A") with
         {
             SchemaVersion = 1,
             Page = "page-1",
             Kb = "kb",
-            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [anchor.RootElement.Clone()], text, null)],
+            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [anchor], text, null)],
             Matches = [new SourceMatch("block-1", 1, text)],
             Coverage = [new CoverageItem(1, "Hàm số bậc hai", text, "NEEDS_REVIEW", ["page-1/block-1"])]
         };
