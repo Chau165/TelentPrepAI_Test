@@ -32,6 +32,24 @@ public sealed class SourceCoverageTests
     }
 
     [Fact]
+    public void Copying_the_source_answer_does_not_cover_a_lesson_with_a_conflicting_solution()
+    {
+        const string sourceExcerpt = "Giải phương trình x² - 5x + 6 = 0. Nghiệm là x = 2 và x = 3.";
+        var target = new CoverageItem(1, "Phương trình bậc hai", sourceExcerpt, "MISSING", []);
+        var lessonText = sourceExcerpt + " Lời giải: x = 2 và x = 4.";
+        var lesson = new BlueprintLesson(
+            Guid.NewGuid(), "Đại số", "Phương trình", "Giải phương trình bậc hai", "Tìm nghiệm", [],
+            "Chương 1", "Bài 1", lessonText, false, Guid.NewGuid(), "source.pdf", "hash", "book", "1", "source")
+        {
+            Blocks = [new LessonBlock("block-1", "text", "ready", "", default, [], lessonText, null)]
+        };
+
+        var coverage = SourceCoverage.Evaluate([target], [lesson]).Single();
+
+        Assert.Equal("NEEDS_REVIEW", coverage.State);
+    }
+
+    [Fact]
     public void Explicitly_negated_exact_requirement_is_not_reported_as_covered()
     {
         var sourceRequirement = new CoverageItem(
