@@ -597,6 +597,8 @@ public static class BlueprintBook
         var math = flow.Grade == 9 && flow.Subject.Contains("Toán", StringComparison.OrdinalIgnoreCase);
         var prompt = $"Soạn bài môn {flow.Subject} lớp {flow.Grade} bằng tiếng Việt. Bám sát từng mục tiêu, ví dụ và bài tập gốc, kèm lời giải, đơn vị và kiểm tra đáp án. " +
             "Mỗi khối cần đoạn trích nguyên văn và KB đúng. Không đoán số trang PDF hay quy chế tuyển sinh. Đánh dấu ví dụ bổ sung AI_ENRICHMENT. " +
+            "Trong spine, mỗi chương và mỗi trang phải có learning_objectives là mảng các mục tiêu đo lường được, có căn cứ trực tiếp trong KB đã chọn; mục tiêu trang phải trùng nguyên văn một mục tiêu chương. " +
+            "Gắn source_anchors với kb_name đúng và snippet trích từ nguồn. Không để trống mục tiêu khi tài liệu có căn cứ; nếu không đủ căn cứ, không tự suy đoán. " +
             "Tách mạch kiến thức, chủ đề và kỹ năng đo được của học sinh. Không đưa yêu cầu vận hành hoặc metadata vào mục tiêu. Dùng LaTeX chuẩn, hình ở khối figure riêng.";
         if (math) prompt += " Toán 9: giữ đúng điều kiện, thay nghiệm vào từng phương trình, kiểm tra bảng giá trị, biệt thức và hệ thức Vi-ét nếu có trong tài liệu.";
         if (target?.Resolution != null || target != null && CitationsForReview(target).Any(c => c.Status != "UNVERIFIED"))

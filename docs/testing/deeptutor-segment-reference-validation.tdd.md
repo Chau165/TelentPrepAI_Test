@@ -14,6 +14,11 @@
 
 ## Coverage and limits
 
+- Follow-up diagnosis of the real incident job `ae7d0067-7eca-4c44-a5cc-d15ed37ba439` confirmed the screenshot is its persisted `FAILED / COMPILING_PAGES` state from `2026-12-23 11:54:45` with `0/4` drafts. A read-only GET of the existing DeepTutor page showed `ready`, matching titles, 8 matching KB anchors with nonempty snippets, and zero page/chapter `learning_objectives`. All seven block `params.objectives` arrays were also empty. No source text or credential values were recorded.
+- The prior segment-reference fix was not the cause of this incident. The confirmed incident failure was missing objectives, while the book-generation prompt did not request the `learning_objectives` field. The prompt now requests measurable, source-grounded chapter and page objectives with exact page-to-chapter alignment. The existing validator remains fail-closed when the provider returns none.
+- Because the prompt is part of the idempotency key, the next generation request creates a new job and book instead of reusing the failed objective-less book. The existing failed job remains historical.
+- TDD follow-up RED: `dotnet test backend/src/TPAI.Tests/TPAI.Tests.csproj --no-restore --filter FullyQualifiedName~Native_page_requires_evidence_and_resumes_same_book -p:BaseOutputPath=C:\Users\Surface\AppData\Local\Temp\tpai-test-bin\ -p:UseAppHost=false -m:1 --verbosity minimal` — failed 6, passed 1 because the captured `user_intent` omitted `learning_objectives`.
+- TDD follow-up GREEN: the focused three-class command recorded above — passed 20, failed 0, skipped 0 after adding the prompt requirement.
 - Coverage percentage was not collected. `TPAI.Tests.csproj` does not declare a coverage collector, and this change only modifies one predicate with focused behavior coverage.
-- The actual `pg_2ffa3b635e` provider payload and persisted incident job were unavailable in local staging. This proves the segment-reference defect against a deterministic schema-shaped fixture, but does not prove that this predicate caused the screenshot incident.
+- The real page payload was inspected read-only, but the corrected flow has not yet been generated end-to-end. The configured browser bridge is offline, and no new DeepTutor book-generation request was issued during verification.
 - No schema, migration, API, or frontend changes were made.
