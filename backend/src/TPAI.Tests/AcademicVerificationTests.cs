@@ -77,4 +77,16 @@ public sealed class AcademicVerificationTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             AcademicVerificationEngine.Verify(Numeric() with { Tolerance = -0.01m }, "numeric-v1", VerifiedAt));
     }
+
+    [Fact]
+    public void Extreme_finite_values_are_compared_without_overflowing_the_verifier()
+    {
+        var input = Numeric(
+            claimed: "79228162514264337593543950335",
+            expected: "-79228162514264337593543950335");
+
+        var record = AcademicVerificationEngine.Verify(input, "numeric-v1", VerifiedAt);
+
+        Assert.Equal(AcademicVerificationStatus.INCORRECT, record.Status);
+    }
 }
