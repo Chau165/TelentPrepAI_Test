@@ -100,12 +100,12 @@ public sealed class BlueprintPublicationPolicyTests
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
             citation with { Note = " " }));
 
-        BlueprintPublicationPolicy.ValidateCitation(citation with
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(citation with
         {
             Status = "ACCEPTED_UNRESOLVED",
             Evidence = null,
             Note = "Không truy xuất được bản in, người duyệt chấp nhận có ghi nhận."
-        });
+        }));
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateCitation(
             citation with { Status = "ACCEPTED_UNRESOLVED", Evidence = null, Note = null }));
     }
@@ -126,8 +126,8 @@ public sealed class BlueprintPublicationPolicyTests
             [.. citations, new BlueprintCitationEvidence("Trang chưa rà", "UNVERIFIED", null, null, null, null)],
             flowCount: 3, approvedFlowCount: 3));
 
-        BlueprintPublicationPolicy.ValidatePublication(
-            RuleSource(), "Trường A", "01", 2027, citations, flowCount: 3, approvedFlowCount: 3);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidatePublication(
+            RuleSource(), "Trường A", "01", 2027, citations, flowCount: 3, approvedFlowCount: 3));
     }
 
     [Fact]
