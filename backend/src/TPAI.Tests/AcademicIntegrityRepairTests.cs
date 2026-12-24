@@ -439,8 +439,8 @@ public sealed class AcademicIntegrityRepairTests
         Assert.Equal("1.7.7", exact.ProviderVersion);
         Assert.Equal(1.0, exact.Confidence);
         Assert.Contains(exact.EvidencePointers, pointer => pointer.Kind == "PDF_PAGE" && pointer.PdfPage == 3);
-        Assert.Equal("SOURCE_DERIVED", derived.Origin);
-        Assert.Equal("SOURCE_PARAPHRASED", paraphrased.Origin);
+        Assert.Equal("UNVERIFIED", derived.Origin);
+        Assert.Equal("UNVERIFIED", paraphrased.Origin);
         Assert.Equal("AI_ENRICHMENT", ai.Origin);
         Assert.Equal("UNVERIFIED", unverified.Origin);
         Assert.Null(unverified.Confidence);
@@ -461,6 +461,8 @@ public sealed class AcademicIntegrityRepairTests
             EvidencePointers = [new ClaimEvidencePointer("PDF_PAGE", "pdf-page:3", 3, "b-ai")],
             ReviewHistory = [new ClaimReviewHistory(ReviewedAt, Manager, "SUPPORTED", "Đã kiểm tra.", "AI_ENRICHMENT", "VERIFIED")]
         };
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(reviewedBase));
+        reviewedBase = reviewedBase.WithException();
         BlueprintPublicationPolicy.ValidateClaimForPublication(reviewedBase);
 
         var unverifiedOrigin = reviewedBase with { Origin = "UNVERIFIED", VerificationStatus = "UNREVIEWED" };

@@ -122,11 +122,14 @@ function Block({ block }: { block:LessonBlock }) {
       <section key={i}><div className="font-semibold">{prose(s.heading)}</div>{prose(s.body)}</section>)}
       {prose(p.key_takeaway)}</>;
     case 'figure': return <><LessonFigure content={block.editedFigureContent ?? code} format={str(p.render_type)} />{prose(p.description)}</>;
-    case 'interactive': return <p>Bản tương tác HTML đã tắt để bảo vệ phiên làm việc.</p>;
+    case 'interactive': return <aside>Bản tương tác HTML đã tắt để bảo vệ phiên làm việc.{prose(p.description)}</aside>;
     case 'code': return <pre><code>{code}</code></pre>;
-    case 'quiz': return <ol>{list(p.questions).map((q,i) => <li key={i}>{prose(q.question || q.stem)}
-      {Object.entries(obj(q.options)).map(([key,value]) => <div key={key}>{prose(key+'. '+str(value))}</div>)}
-      <details><summary>Đáp án và lời giải</summary>{prose(q.correct_answer || q.answer)}{prose(q.explanation)}</details></li>)}</ol>;
+    case 'quiz': return <aside>
+      <strong>Chưa kiểm định · Đã khóa đáp án và chấm điểm.</strong>
+      <ol>{list(p.questions).map((q,i) => <li key={i}>
+        {/\[generation failed\]/i.test(str(q.question)) ? 'Câu lỗi đã cách ly.' : prose(q.question || q.stem)}
+      </li>)}</ol>
+    </aside>;
     case 'flash_cards': case 'flashcards': return <>{list(p.cards).map((c,i) =>
       <details key={i}><summary>{prose(c.front)}</summary>{prose(c.back)}</details>)}</>;
     default: return <p>Loại khối chưa được hỗ trợ.</p>;
@@ -145,7 +148,7 @@ export function LessonPreview({ body, blocks }: { body?: string; blocks?: unknow
   return <div className="lesson-reading">
     {Array.isArray(blocks) && blocks.length ? blocks.slice(0,100).map((b,i) =>
       <SafeReading key={i+'-'+str(obj(b).id)}>
-        <section>{prose(obj(b).title)}<Block block={b} /><Diagnostics value={b} /></section>
+        <section>{prose(obj(b).title)}<Block block={b} />{obj(b).type !== 'quiz' && <Diagnostics value={b} />}</section>
       </SafeReading>) : <SafeReading key={body}>{prose(body)}{artifact.test(str(body)) && <Diagnostics value={body} />}</SafeReading>}
   </div>;
 }

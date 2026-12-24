@@ -32,6 +32,10 @@ public static class LessonQuality
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var issues = report.Issues.ToList();
+        foreach (var block in row.Blocks.Where(b => b.Type == "quiz" ||
+                     (b.Payload.ValueKind == JsonValueKind.Object && b.Payload.TryGetProperty("questions", out _))))
+            issues.Add(new("QUIZ_UNVERIFIED", "BLOCKER", block.Id,
+                "Câu hỏi chưa có bằng chứng kiểm định độc lập từng đáp án."));
         foreach (var issue in row.ContractIssues)
             if (!issues.Any(existing => existing.Code == issue.Code && existing.BlockId == issue.BlockId))
                 issues.Add(issue);
@@ -60,9 +64,9 @@ public static class LessonQuality
         if (provenanceV2 && row.SchemaVersion > 0 && claims.Any(claim => claim.Origin == "UNVERIFIED"))
             issues.Add(new("CLAIM_PROVENANCE", "BLOCKER", "lesson",
                 "Có claim/block chưa xác định được nguồn gốc (UNVERIFIED). Không thể phê duyệt hoặc xuất bản."));
-        if (provenanceV2 && row.SchemaVersion > 0 && claims.Any(claim => claim.VerificationStatus is { Length: > 0 } status && status != "VERIFIED"))
+        if (claims.Length == 0 || claims.Any(claim => claim.AcademicGateStatus == "BLOCKED"))
             issues.Add(new("CLAIM_VERIFICATION", "BLOCKER", "lesson",
-                "Có claim/block chưa được xác minh độc lập (VerificationStatus khác VERIFIED)."));
+                "Cần xác minh độc lập hoặc ngoại lệ có ghi nhận cho từng nội dung."));
         if (conflated.Length > 0)
             issues.Add(new("SKILL_OBJECTIVE_CONFLATION", "BLOCKER", "lesson",
                 $"Skill và learning objective phải được phân tách trước khi phê duyệt: {string.Join(", ", conflated)}"));

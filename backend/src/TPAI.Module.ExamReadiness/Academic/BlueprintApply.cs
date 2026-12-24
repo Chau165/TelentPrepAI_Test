@@ -29,9 +29,12 @@ public static class BlueprintApply
             throw new AcademicValidationException("Thiếu lịch sử bản thiết kế.");
         var rows = currentHistory[current.Revision - 1].Lessons;
         BlueprintBook.Validate(rows);
+        BlueprintPublicationPolicy.RequireCoverage(rows);
         foreach (var row in rows)
         {
             LessonQuality.RequireReview(row, staging.ProvenanceV2);
+            foreach (var claim in BlueprintBook.ClaimsForReview(row))
+                BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
             if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null || b.EditedFigureContent != null))
                 ValidateLessonCitations(ExtractRequiredLessonCitations(row));
         }
@@ -61,6 +64,7 @@ public static class BlueprintApply
                     throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
                 var memberLessons = history[member.Revision - 1].Lessons;
                 BlueprintBook.Validate(memberLessons);
+                BlueprintPublicationPolicy.RequireCoverage(memberLessons);
                 foreach (var row in memberLessons) LessonQuality.RequireReview(row, staging.ProvenanceV2);
                 cohortRows.Add((member, memberLessons));
             }
@@ -267,6 +271,9 @@ public static class BlueprintApply
                         blockId = claim.BlockId,
                         claimText = claim.ClaimText,
                         machineResult = claim.MachineResult,
+                        claim.AcademicGateStatus,
+                        claim.MachineVerificationStatus,
+                        claim.HumanReviewStatus,
                         reviewerDecision = claim.ReviewerDecision,
                         sourceId = claim.SourceId,
                         sourceReference = claim.SourceReference,
@@ -457,6 +464,9 @@ public static class BlueprintApply
             blockId = claim.BlockId,
             claimText = claim.ClaimText,
             machineResult = claim.MachineResult,
+            claim.AcademicGateStatus,
+            claim.MachineVerificationStatus,
+            claim.HumanReviewStatus,
             reviewerDecision = claim.ReviewerDecision,
             sourceId = claim.SourceId,
             sourceReference = claim.SourceReference!.Trim(),

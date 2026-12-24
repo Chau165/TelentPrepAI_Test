@@ -27,7 +27,7 @@ public static class BlueprintFlow
     public record RuleSourceReviewRequest(int Revision, string SourceType, string? Evidence, string Decision, string? Note);
     public record CitationReviewDecision(Guid LessonId, string Text, string Decision, string? Evidence, string? Note);
     public record ClaimReviewDecision(Guid LessonId, string BlockId, string Decision, string? SourceReference,
-        string? SourcePage, string? SourceExcerpt, string? Note);
+        string? SourcePage, string? SourceExcerpt, string? Note, bool HumanException = false);
     public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
@@ -249,7 +249,14 @@ public static class BlueprintFlow
             ClaimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim =>
             {
                 var decision = byClaim[(row.Id, claim.BlockId)];
-                var verification = decision.Decision == "SUPPORTED" ? "VERIFIED" : decision.Decision;
+                var verification = BlueprintBook.VerificationStatusForDecision(decision.Decision);
+                if (decision.HumanException)
+                {
+                    if (claim.MachineResult != "NOT_RUN" || decision.Decision != "SUPPORTED" ||
+                        claim.Origin == "UNVERIFIED" || string.IsNullOrWhiteSpace(decision.Note))
+                        throw new AcademicValidationException("Ngoại lệ cần căn cứ và không được ghi đè kết quả máy.");
+                    verification = "HUMAN_EXCEPTION";
+                }
                 var result = claim with
                 {
                     ReviewerDecision = decision.Decision,

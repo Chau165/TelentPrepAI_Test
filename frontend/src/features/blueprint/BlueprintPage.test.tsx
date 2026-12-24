@@ -19,7 +19,7 @@ it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', asy
     blocks: [{ id: 'b', type: 'section', status: 'ready', payload: { intro: '**Nội dung có ví dụ.**' } }],
     claimEvidence: [{
       blockId: '$lesson', claimText: '{"type":"line","data":{"datasets":[]}}', machineResult: 'NOT_RUN',
-      reviewerDecision: 'SUPPORTED', sourceId: 'source-1', sourceReference: 'Sách Toán 9', sourcePage: '42',
+      verificationStatus: 'HUMAN_EXCEPTION', reviewerDecision: 'SUPPORTED', sourceId: 'source-1', sourceReference: 'Sách Toán 9', sourcePage: '42',
       sourceExcerpt: 'Nguồn hỗ trợ nội dung.', reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: 'Đã đối chiếu.'
     }],
     requires: [],
@@ -138,8 +138,9 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
           text: citation.text, status: citation.decision, evidence: citation.evidence,
           reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: citation.note
         }));
-        lesson.claimEvidence = body.claims.map((claim: { blockId: string; decision: string; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string }) => ({
+        lesson.claimEvidence = body.claims.map((claim: { humanException?: boolean; blockId: string; decision: string; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string }) => ({
           blockId: claim.blockId, claimText: lesson.body, machineResult: 'NOT_RUN', reviewerDecision: claim.decision,
+          verificationStatus: claim.humanException ? 'HUMAN_EXCEPTION' : 'NEEDS_REVIEW',
           sourceId: lesson.sourceId, sourceReference: claim.sourceReference, sourcePage: claim.sourcePage,
           sourceExcerpt: claim.sourceExcerpt, reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: claim.note
         }));
@@ -166,6 +167,9 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
   fireEvent.change(screen.getByLabelText('Nguồn cho claim $lesson'), { target: { value: 'Sách Toán 9' } });
   fireEvent.change(screen.getByLabelText('Trang cho claim $lesson'), { target: { value: '42' } });
   fireEvent.change(screen.getByLabelText('Evidence trích dẫn cho claim $lesson'), { target: { value: 'Đoạn hướng dẫn và ví dụ ở trang 42.' } });
+  const exception = screen.getByRole('checkbox', {name:/Cho phép ngoại lệ riêng/});
+  expect(exception).not.toBeChecked();
+  await user.click(exception);
   fireEvent.change(screen.getByLabelText('Ghi chú cho claim $lesson'), { target: { value: 'Đã xác minh claim với evidence.' } });
   await user.click(screen.getByRole('button', { name: 'Lưu rà soát citation và claim' }));
 

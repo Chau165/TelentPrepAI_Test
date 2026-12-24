@@ -392,7 +392,7 @@ async def test_chapters_are_reordered_to_follow_concept_dependencies(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_cyclic_concepts_preserve_the_chapter_count(monkeypatch) -> None:
+async def test_cyclic_concepts_reject_the_plan(monkeypatch) -> None:
     payload = {
         "concept_graph": {
             "nodes": [
@@ -411,13 +411,10 @@ async def test_cyclic_concepts_preserve_the_chapter_count(monkeypatch) -> None:
     }
     _replay(monkeypatch, [json.dumps(payload)])
 
-    spine = await SpineSynthesizer(max_rounds=1).synthesize(
-        book_id="bk_11", proposal=_proposal(), exploration=None
-    )
-
-    assert len(spine.chapters) == 2
-    assert [c.title for c in spine.chapters] == ["Alpha", "Beta"]
-    assert [c.order for c in spine.chapters] == [0, 1]
+    with pytest.raises(ValueError, match="cycle"):
+        await SpineSynthesizer(max_rounds=1).synthesize(
+            book_id="bk_11", proposal=_proposal(), exploration=None
+        )
 
 
 def test_coerce_chapters_skips_unusable_entries() -> None:
@@ -431,6 +428,9 @@ def test_coerce_chapters_skips_unusable_entries() -> None:
         {"title": "Matrices"},
     ]
 
+    with pytest.raises(ValueError, match="alias"):
+        SpineSynthesizer._coerce_chapters(raw, ConceptGraph())
+    del raw[4]
     chapters = SpineSynthesizer._coerce_chapters(raw, ConceptGraph())
 
     assert [c.title for c in chapters] == ["Vectors", "Matrices"]
@@ -460,7 +460,7 @@ def test_coerce_chapters_clamps_and_normalizes_llm_noise() -> None:
 
     assert first.title == "T" * 160 + "…"
     assert len(first.learning_objectives) == 6
-    assert len(first.prerequisites) == 4
+    assert len(first.prerequisites) == 6
     assert len(first.source_anchors) == 6
     assert first.source_anchors[0].kb_name == "math"
     assert first.summary == "S" * 400 + "…"
@@ -476,22 +476,31 @@ def test_coerce_graph_drops_unusable_nodes_and_edges() -> None:
             {"id": "matrices", "label": "Matrices", "weight": "oops"},  # bad weight → 1.0
             {"label": ""},  # no label → dropped
             "not-a-dict",  # skipped
-            {"id": "vectors", "label": "Vectors again"},  # duplicate id → dropped
+            {"id": "vectors", "label": "Vectors again"},  # duplicate id → rejected
         ],
         "edges": [
             {"src": "vectors", "dst": "matrices", "relation": "EXTENDS", "rationale": "r"},
-            {"src": "vectors", "dst": "vectors"},  # self edge → dropped
-            {"src": "vectors", "dst": "ghost"},  # unknown node → dropped
+            {"src": "vectors", "dst": "vectors"},  # self edge → rejected
+            {"src": "vectors", "dst": "ghost"},  # unknown node → rejected
             {
                 "src": "vectors",
                 "dst": "matrices",
                 "relation": "extends",
                 "rationale": "r",
             },  # duplicate → dropped
-            {"src": "vectors", "dst": "matrices", "relation": "weird"},  # → depends_on
+            {"src": "vectors", "dst": "matrices", "relation": "weird"},  # unknown relation → rejected
         ],
     }
 
+    with pytest.raises(ValueError):
+        SpineSynthesizer._coerce_graph(raw)
+    raw["nodes"].pop()
+    with pytest.raises(ValueError, match="Invalid prerequisite"):
+        SpineSynthesizer._coerce_graph(raw)
+    del raw["edges"][1:3]
+    with pytest.raises(ValueError, match="Unknown"):
+        SpineSynthesizer._coerce_graph(raw)
+    raw["edges"][-1]["relation"] = "REQUIRES_BEFORE"
     graph = SpineSynthesizer._coerce_graph(raw)
 
     assert [n.id for n in graph.nodes] == ["vectors", "matrices"]
@@ -508,7 +517,7 @@ def test_coerce_graph_drops_unusable_nodes_and_edges() -> None:
     assert also_empty.nodes == []
 
 
-def test_remove_cycles_drops_the_least_justified_edge() -> None:
+def test_rejects_hard_cycle() -> None:
     graph = ConceptGraph(
         nodes=[ConceptNode(id=n, label=n.upper()) for n in ("a", "b", "c")],
         edges=[
@@ -518,11 +527,11 @@ def test_remove_cycles_drops_the_least_justified_edge() -> None:
         ],
     )
 
-    result = _remove_cycles(graph)
-
-    assert [(e.src, e.dst) for e in result.edges] == [("b", "c"), ("c", "a")]
+    with pytest.raises(ValueError, match="cycle"):
+        _remove_cycles(graph)
+    assert len(graph.edges) == 3
     # The nodes are untouched.
-    assert [n.id for n in result.nodes] == ["a", "b", "c"]
+    assert [n.id for n in graph.nodes] == ["a", "b", "c"]
 
 
 def test_uncovered_concept_joins_the_most_relevant_chapter() -> None:

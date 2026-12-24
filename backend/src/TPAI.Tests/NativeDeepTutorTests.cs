@@ -50,6 +50,11 @@ public sealed class NativeDeepTutorTests
                             new { id = "ch_a", title = Topic, content_type = "concept",
                                 learning_objectives = Mode == "incident-empty-objectives" ? Array.Empty<string>() : new[] { Objective }, page_ids = new[] { "pg_a" } }
                         } } };
+                    case "/api/books/bk_a":
+                        return new { id = "bk_a", status = "ready",
+                            metadata = Mode == "academic-blocked"
+                                ? new Dictionary<string, string> { ["academic_status"] = "BLOCKED", ["academic_gate"] = "ACADEMIC_BLOCKED" }
+                                : new Dictionary<string, string>() };
                     case "/api/books/compile-page": Compiled++; goto case "/api/books/bk_a/pages/pg_a";
                     case "/api/books/bk_a/pages/pg_a":
                         return new { page = new {
@@ -158,6 +163,32 @@ public sealed class NativeDeepTutorTests
             Assert.False(books.AutoCompile);
             Assert.Equal(0, books.Compiled);
             Assert.Equal("COMPLETED", Assert.Single(await staging.ListJobsAsync(default)).Status);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Academically_blocked_book_is_not_ingested_into_talentprep()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            var books = new Books(source.KnowledgeBaseName) { Mode = "academic-blocked" };
+            using var http = new HttpClient(books);
+            var client = new DeepTutorClient(http, new DeepTutorOptions { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+
+            var ex = await Assert.ThrowsAsync<AcademicValidationException>(() =>
+                BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null), staging, client, client, default));
+            Assert.Contains("ACADEMIC_BLOCKED", ex.Message);
         }
         finally { root.Delete(true); }
     }

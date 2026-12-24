@@ -146,20 +146,26 @@ class SectionGenerator(BlockGenerator):
 
         anchors = list(rag.anchors)
         # Add anchors for any per-subsection chunks not yet covered.
-        seen_refs = {(a.kind, a.ref) for a in anchors}
+        from ..source_manifest import anchor_from_chunk
+
+        seen_keys = {(a.kind, a.ref, a.chunk_id, a.item_id) for a in anchors}
         for ch in relevant_chunks:
-            key = (ch.source or "kb", str(ch.ref or ch.chunk_id or ""))
-            if key in seen_refs:
-                continue
-            seen_refs.add(key)
-            anchors.append(
-                SourceAnchor(
+            canonical = anchor_from_chunk(ch)
+            if canonical:
+                anchor_obj = SourceAnchor(**canonical)
+                anchor_obj.kb_name = anchor_obj.kb_name or str(ctx.primary_kb or "")[:120]
+            else:
+                anchor_obj = SourceAnchor(
                     kind=ch.source or "kb",
                     kb_name=str(ch.kb_name or ctx.primary_kb or "")[:120],
-                    ref=str(ch.ref or ch.chunk_id or "")[:200],
+                    ref=str(ch.ref or ch.chunk_id or "").replace("\\", "/").split("/")[-1][:200],
                     snippet=_clip(ch.text or "", 300),
                 )
-            )
+            key = (anchor_obj.kind, anchor_obj.ref, anchor_obj.chunk_id, anchor_obj.item_id)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            anchors.append(anchor_obj)
 
         metadata = {
             "subsection_count": len(filled),
@@ -189,7 +195,7 @@ class SectionGenerator(BlockGenerator):
         none_label = _none_label(ctx.language)
         obj_block = "\n".join(f"- {o}" for o in objectives) or none_label
         rag_section = (
-            f"\n[Relevant source evidence]\n{_clip(rag_context, 1800)}\n" if rag_context else ""
+            f"\n[Relevant source evidence]\n{_clip(rag_context, 5000)}\n" if rag_context else ""
         )
         user_prompt = get_book_prompt(prompts, "outline_user").format(
             chapter_title=chapter_title,
@@ -285,7 +291,10 @@ class SectionGenerator(BlockGenerator):
 
         evidence_block = ""
         if slice_chunks:
-            evidence_block = "\n".join(f"- {_clip(c.text or '', 320)}" for c in slice_chunks)
+            evidence_block = "\n".join(
+                f"- {_clip(c.text or '', 900 if (c.metadata or {}).get('item_id') else 320)}"
+                for c in slice_chunks
+            )
 
         prompts = load_book_prompts("section", ctx.language)
         none_label = _none_label(ctx.language)

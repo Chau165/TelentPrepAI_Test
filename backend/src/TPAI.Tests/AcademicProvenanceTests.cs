@@ -24,6 +24,17 @@ public sealed class AcademicProvenanceTests
         var origin = BlueprintBook.ClassifyProvenanceOrigin(lesson, block.Text, block, false, []);
 
         Assert.Equal("UNVERIFIED", origin);
+        Assert.Equal("UNVERIFIED", BlueprintBook.ClassifyProvenanceOrigin(lesson,
+            "U = I × R = 8 V nhưng kết quả là 17 V", block, false, []));
+    }
+
+    [Fact]
+    public void Page_and_block_aliases_keep_their_scope()
+    {
+        var page = Json("""{"params":{"anchors":[{"ref":"page"}]},"blocks":[{"id":"b","type":"text","sourceAnchors":[{"ref":"one"}],"params":{"anchors":[{"ref":"two"}]},"payload":{"text":"Nội dung"}}]}""");
+        var lesson = Assert.Single(BookContentExtractor.ExtractLessons(page));
+        Assert.Equal("page", LessonBlock.Field(Assert.Single(lesson.SourceAnchors), "ref"));
+        Assert.Equal(["one","two"], Assert.Single(lesson.Blocks).SourceAnchors.Select(a => LessonBlock.Field(a,"ref")));
     }
 
     private static JsonElement Json(string value)

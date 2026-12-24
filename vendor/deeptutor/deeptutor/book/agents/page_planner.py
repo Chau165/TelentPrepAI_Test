@@ -183,6 +183,13 @@ def _build_block(
         "chapter_summary": chapter.summary,
         "objectives": chapter.learning_objectives,
         "anchors": [a.model_dump() for a in chapter.source_anchors],
+        # Hợp đồng source-first: mục bắt buộc của chương đi xuống từng block
+        # để generator (đặc biệt quiz) phải bảo toàn đúng dữ kiện/đầu ra.
+        "source_item_ids": list(
+            getattr(chapter, "source_item_ids", None)
+            or (getattr(chapter, "__pydantic_extra__", {}) or {}).get("source_item_ids")
+            or []
+        ),
         **params,
     }
     metadata: dict[str, Any] = {}

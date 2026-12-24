@@ -158,7 +158,7 @@ const claimsFor = (lesson: Lesson): ClaimEvidence[] => {
 
 type RuleSourceDraft = { sourceType: string; decision: string; evidence: string; note: string };
 type CitationDraft = { decision: string; evidence: string; note: string };
-type ClaimDraft = { decision: string; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string };
+type ClaimDraft = { decision: string; humanException?: boolean; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string };
 type GenerationRun = { startedAt: number; knowledgeBaseName?: string };
 type UploadProgress = { current: number; total: number; fileName: string; phase: 'staging' | 'indexing' };
 type GenerationJobSummary = Awaited<ReturnType<typeof academicApi.listJobs>>[number];
@@ -325,7 +325,8 @@ export function BlueprintPage() {
       !!citation.evidence?.trim());
   };
   const claimsReviewed = (lesson: Lesson) => claimsFor(lesson).length > 0 && claimsFor(lesson).every((claim) =>
-    claim.reviewerDecision === 'SUPPORTED' && !!claim.reviewedBy && !!claim.reviewedAt && !!claim.note?.trim() &&
+    claim.reviewerDecision === 'SUPPORTED' && claim.verificationStatus === 'HUMAN_EXCEPTION' &&
+    claim.machineResult === 'NOT_RUN' && !!claim.reviewedBy && !!claim.reviewedAt && !!claim.note?.trim() &&
     !!claim.sourceReference?.trim() && !!claim.sourcePage?.trim() && !!claim.sourceExcerpt?.trim());
   const needsCitationReview = rows.some(lesson =>
     (lesson.citationReviewRequired || lesson.blocks?.some(b => b.editedText != null || b.editedFigureContent != null)) && !reviewed(lesson));
@@ -1334,7 +1335,7 @@ export function BlueprintPage() {
                           <select
                             aria-label={`Kết luận evidence cho claim ${claim.blockId}`}
                             value={draft.decision}
-                            onChange={(e) => updateClaim(lesson.id, claim, { decision: e.target.value })}
+                            onChange={(e) => updateClaim(lesson.id, claim, { decision: e.target.value, humanException: false })}
                           >
                             <option value="">Chọn kết luận</option>
                             <option value="SUPPORTED">Evidence hỗ trợ claim</option>
@@ -1343,6 +1344,15 @@ export function BlueprintPage() {
                             <option value="NOT_VERIFIABLE">Không thể xác minh</option>
                           </select>
                         </label>
+                        {draft.decision === 'SUPPORTED' && claim.machineResult === 'NOT_RUN' &&
+                          claim.origin !== 'UNVERIFIED' && (
+                          <label>
+                            <input type="checkbox" checked={draft.humanException ?? false}
+                              onChange={e => updateClaim(lesson.id, claim, {humanException:e.target.checked})}/>
+                            Cho phép ngoại lệ riêng cho nội dung này. Ghi lý do bên dưới.
+                            Máy vẫn chưa xác minh. Ngoại lệ không mở khóa câu hỏi.
+                          </label>
+                        )}
                         <label>
                           {`Nguồn cho claim ${claim.blockId}`}
                           <input

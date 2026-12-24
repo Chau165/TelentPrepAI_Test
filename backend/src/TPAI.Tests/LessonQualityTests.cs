@@ -230,7 +230,7 @@ public class LessonQualityTests
             TaxonomyStatus = "APPROVED", TaxonomyReviewedBy = Guid.NewGuid(),
             TaxonomyReviewedAt = DateTime.UtcNow, TaxonomyReviewNote = "Đã xác nhận taxonomy.",
             ClaimEvidence = blocks.Select(block => new BlueprintClaimEvidence(block.Id, block.Text, "NOT_RUN", "SUPPORTED",
-                sourceId, "Sách giáo khoa", "Trang 12", block.Text, Guid.NewGuid(), DateTime.UtcNow, "Đã đối chiếu.")).ToArray(),
+                sourceId, "Sách giáo khoa", "Trang 12", block.Text, Guid.NewGuid(), DateTime.UtcNow, "Đã đối chiếu.").WithException()).ToArray(),
             CitationReviews = blocks.Select(b => new BlueprintCitationEvidence(b.Id,"VERIFIED","proof",Guid.NewGuid(),DateTime.UtcNow,"ok")).ToArray()
         };
     }

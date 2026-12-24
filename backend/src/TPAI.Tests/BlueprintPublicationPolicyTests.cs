@@ -12,6 +12,50 @@ public sealed class BlueprintPublicationPolicyTests
         "OFFICIAL_DOCUMENT", "SCHOOL", 2027, "Trường A", "01", "Quyết định 123/QĐ-SGDĐT",
         "https://example.gov.vn/quyet-dinh-123", "VERIFIED", Manager, ReviewedAt, "Đã đối chiếu văn bản của Sở.");
 
+    [Fact]
+    public void Quiz_without_prose_cannot_bypass_review()
+    {
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(new { questions = new[] { new { question = "[Generation failed]" } } });
+        var row = Lesson() with { Blocks = [new LessonBlock("q", "quiz", "ready", "", payload, [], "", null)] };
+        Assert.Contains(LessonQuality.Review(row, false).Issues, i => i.Code == "QUIZ_UNVERIFIED");
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage([row]));
+    }
+
+    [Fact]
+    public void Required_coverage_is_recomputed_from_current_blocks()
+    {
+        var lesson = Lesson();
+        const string text = "Bài tập E: Tính điện năng 100 W trong 3 giờ theo kWh và J.";
+        var manifest = SourceCoverageManifest.BuildFromPages([text], lesson.Hash,
+            sourceId: lesson.SourceId.ToString(), bookId: lesson.Book);
+        var block = new LessonBlock("b", "text", "ready", "", default, [], text, null);
+        var row = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] };
+        BlueprintPublicationPolicy.RequireCoverage([row]);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
+            [row with { Blocks = [block with { EditedText = text.Replace("100 W","10 W") }] }]));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
+            [row with { SourceId = Guid.NewGuid() }]));
+    }
+
+    [Fact]
+    public void DeepTutor_academic_blocked_book_cannot_enter_talentprep()
+    {
+        BlueprintPublicationPolicy.RequireBookGateNotBlocked("NEEDS_REVIEW", "NEEDS_REVIEW");
+        BlueprintPublicationPolicy.RequireBookGateNotBlocked(null, null);
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.RequireBookGateNotBlocked("BLOCKED", "ACADEMIC_BLOCKED"));
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintPublicationPolicy.RequireBookGateNotBlocked("NEEDS_REVIEW", "ACADEMIC_BLOCKED"));
+
+        using var blocked = System.Text.Json.JsonDocument.Parse(
+            """{"id":"bk_a","status":"ready","metadata":{"academic_status":"BLOCKED","academic_gate":"ACADEMIC_BLOCKED"}}""");
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintBook.RequireBookGateNotBlocked(blocked.RootElement));
+        using var open = System.Text.Json.JsonDocument.Parse(
+            """{"id":"bk_a","status":"ready","metadata":{"academic_status":"NEEDS_REVIEW"}}""");
+        BlueprintBook.RequireBookGateNotBlocked(open.RootElement);
+    }
+
     private static BlueprintLesson Lesson() => new(
         Guid.NewGuid(), "Đại số", "Phương trình", "Giải phương trình", "Giải phương trình bậc nhất", [],
         "Chương 1", "Bài 1", new string('a', 200), false, Guid.NewGuid(), "toan.pdf", new string('a', 64),
@@ -140,7 +184,9 @@ public sealed class BlueprintPublicationPolicyTests
             Manager, ReviewedAt, "Đã đối chiếu từng bước giải với nguồn.");
 
         BlueprintPublicationPolicy.ValidateClaimReview(claim);
-        BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(claim));
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(claim with { VerificationStatus = "VERIFIED" }));
+        Assert.Equal("NEEDS_REVIEW", BlueprintBook.VerificationStatusForDecision("SUPPORTED"));
         BlueprintPublicationPolicy.ValidateClaimReview(claim with { ReviewerDecision = "CONTRADICTED" });
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(
             claim with { ReviewerDecision = "CONTRADICTED" }));

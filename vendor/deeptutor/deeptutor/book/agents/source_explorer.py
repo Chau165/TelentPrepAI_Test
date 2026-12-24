@@ -215,6 +215,47 @@ class SourceExplorer(BookAgent):
 
         chunks = self._dedupe_and_clip(chunks)
 
+        # ── Source-first: dựng SourceContentManifest xác định từ tệp gốc ──
+        # Trước khi LLM tổng hợp/lập kế hoạch, mọi bài tập gốc, ví dụ có lời
+        # giải, công thức và mục tiêu trong PDF đều trở thành chunk có định
+        # danh ổn định, SHA-256 và số trang vật lí — truy hồi theo chủ đề
+        # chung không còn là con đường duy nhất để nội dung bắt buộc xuất hiện.
+        source_manifests: list[dict[str, Any]] = []
+        if kb_list:
+            try:
+                from deeptutor.book.source_manifest import build_manifests_for_kbs
+
+                source_manifests = build_manifests_for_kbs(kb_list)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"SourceContentManifest skipped: {exc}")
+            for manifest in source_manifests:
+                for item in manifest.get("items", []):
+                    if item.get("kind") not in {
+                        "EXERCISE", "WORKED_EXAMPLE", "FORMULA",
+                        "LEARNING_OBJECTIVE", "ANSWER", "DEFINITION",
+                    }:
+                        continue
+                    chunks.append(
+                        SourceChunk(
+                            chunk_id=str(item.get("chunk_id") or item["id"]),
+                            kb_name=str(manifest.get("kb_name") or kb_list[0]),
+                            source="kb",
+                            ref=str(manifest.get("document_id") or ""),
+                            text=f"[Trang {item.get('pdf_page')} {item.get('kind')} {item.get('label', '')}] {item.get('quote', '')}",
+                            score=0.9 if item.get("required") else 0.6,
+                            query="source-manifest",
+                            metadata={
+                                "item_id": item.get("id", ""),
+                                "item_kind": item.get("kind", ""),
+                                "pdf_page": item.get("pdf_page"),
+                                "chunk_id": item.get("chunk_id", ""),
+                                "document_sha256": manifest.get("document_sha256", ""),
+                                "document_id": manifest.get("document_id", ""),
+                            },
+                        )
+                    )
+            chunks = self._dedupe_and_clip(chunks)
+
         coverage: dict[str, int] = {}
         for ch in chunks:
             coverage[ch.source] = coverage.get(ch.source, 0) + 1
@@ -244,6 +285,7 @@ class SourceExplorer(BookAgent):
             coverage=coverage,
             candidate_concepts=concepts,
             notes=notes,
+            source_manifests=source_manifests,
         )
 
     # ------------------------------------------------------------------ #
@@ -447,28 +489,39 @@ class SourceExplorer(BookAgent):
             for idx, src in enumerate(sources[: self.chunks_per_query]):
                 if not isinstance(src, dict):
                     continue
-                ref = (
+                raw_ref = (
                     src.get("id")
                     or src.get("doc_id")
                     or src.get("path")
                     or src.get("source")
                     or f"{kb}#{idx}"
                 )
+                # Không lưu đường dẫn tuyệt đối lọt vào sách: chỉ giữ tên tệp và
+                # định danh chunk ổn định theo nội dung.
+                ref = str(raw_ref).replace("\\", "/").split("/")[-1][:200]
                 text = src.get("text") or src.get("snippet") or src.get("content") or ""
                 score = src.get("score") or src.get("similarity") or 0.0
                 try:
                     score_f = float(score)
                 except (TypeError, ValueError):
                     score_f = 0.0
+                import hashlib as _hashlib
+
+                digest = _hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:12]
                 out.append(
                     SourceChunk(
-                        chunk_id=str(ref)[:200],
+                        chunk_id=f"{kb}::{ref}::{digest}",
                         kb_name=kb,
                         source="kb",
-                        ref=str(ref)[:200],
+                        ref=ref,
                         text=_clip(str(text), 1200),
                         score=score_f,
                         query=query,
+                        metadata={
+                            key: value
+                            for key, value in (src.get("metadata") or {}).items()
+                            if key not in {"path", "source_path", "file_path"}
+                        } if isinstance(src.get("metadata"), dict) else {},
                     )
                 )
             # If RAG returned an answer but no usable sources, surface it as
@@ -662,7 +715,12 @@ class SourceExplorer(BookAgent):
                 continue
             seen.add(key)
             deduped.append(ch)
-        return deduped[:96]
+        if len(deduped) <= 96:
+            return deduped
+        # Chunk manifest nguồn là bằng chứng bắt buộc: giữ chúng trước khi cắt.
+        priority = [c for c in deduped if c.query == "source-manifest"]
+        rest = [c for c in deduped if c.query != "source-manifest"]
+        return (priority + rest)[:96]
 
     # ------------------------------------------------------------------ #
     # Step 5 — synthesis LLM call
@@ -691,7 +749,7 @@ class SourceExplorer(BookAgent):
         # so ranking them together let one KB's numbers crowd out every other.
         slice_chunks = _balanced_slice(chunks, limit=24)
         chunks_block = "\n".join(
-            f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {_clip(c.text, 320)}"
+            f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {_clip(c.text, 700)}"
             for c in slice_chunks
         )
         coverage_block = ", ".join(f"{k}={v}" for k, v in coverage.items()) or "(none)"

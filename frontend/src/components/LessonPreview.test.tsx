@@ -63,7 +63,7 @@ it('đọc các khối học tập và dùng bản sửa của quản lý', () =
   expect(preview('section',{subsections:[{heading:'Ví dụ',body:'Giải phương trình'}],key_takeaway:'Kết luận'}))
     .toHaveTextContent('Kết luận');
   expect(preview('quiz',{ questions:[{question:'Chọn số',options:{A:'2'},correct_answer:'A',explanation:'Số chẵn'}] }))
-    .toHaveTextContent('Số chẵn');
+    .not.toHaveTextContent('Số chẵn');
   expect(preview('flash_cards',{cards:[{front:'Tổng',back:'5'}]})).toHaveTextContent('Tổng5');
   const view = render(<LessonPreview blocks={[{ id:'b',type:'section',status:'ready',editedText:'Đã sửa',payload:{intro:'Cũ'} }]} />);
   expect(view.container).toHaveTextContent('Đã sửa');
@@ -192,4 +192,19 @@ it('giữ thứ tự và khoảng cách theo x, hiển thị bảng dữ liệu'
   const x = Array.from(view.querySelectorAll('circle'), el => Number(el.getAttribute('cx')));
   expect(x).toEqual([580,60,190]);
   expect(view.querySelector('table')).toHaveTextContent('3 → -1');
+});
+
+it('cách ly câu lỗi và không tin nhãn xác minh do mô hình tự khai', () => {
+  const view = preview('quiz', { academic_status:'VERIFIED', questions:[
+    { question:'[Generation failed]', correct_answer:'N/A' },
+    { question:'Bài thử', correct_answer:'Đáp án sai', explanation:'Lời giải sai' },
+  ] });
+  expect(view).toHaveTextContent('Chưa kiểm định');
+  expect(view).not.toHaveTextContent(/Generation failed|Đáp án sai|Lời giải sai/);
+});
+
+it('không thực thi mã HTML hay tự tải tài nguyên ngoài', () => {
+  const view = preview('interactive',{code:{content:'<iframe src="https://example.org"></iframe>'},description:'![ảnh](https://example.org/a.png)'});
+  expect(view.querySelector('iframe,img,script')).toBeNull();
+  expect(view).toHaveTextContent('đã tắt');
 });

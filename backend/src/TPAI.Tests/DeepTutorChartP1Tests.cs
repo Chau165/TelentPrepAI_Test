@@ -76,7 +76,7 @@ public sealed class DeepTutorChartP1Tests
             ClaimEvidence =
             [
                 new BlueprintClaimEvidence("text-1", prose, "NOT_RUN", "SUPPORTED", sourceId,
-                    "math9-synthetic.pdf", "12", prose, Guid.NewGuid(), DateTime.UtcNow, "Khớp nội dung fixture.")
+                    "math9-synthetic.pdf", "12", prose, Guid.NewGuid(), DateTime.UtcNow, "Khớp nội dung fixture.").WithException()
             ],
             CitationReviews = blocks.Select(b =>
                 new BlueprintCitationEvidence(b.Id, "VERIFIED", "proof", Guid.NewGuid(), DateTime.UtcNow, "ok")).ToArray()

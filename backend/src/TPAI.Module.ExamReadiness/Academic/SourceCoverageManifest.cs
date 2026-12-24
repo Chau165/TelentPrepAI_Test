@@ -60,13 +60,14 @@ public sealed class SourceCoverageManifest
     public static readonly string[] AllStates =
         [Covered, Partial, Missing, Transformed, NotVerifiable, IntentionallyExcluded];
     public static readonly string[] ContentTypes =
-        ["CONCEPT", "DEFINITION", "THEOREM", "EXAMPLE", "EXERCISE", "ANSWER", "TABLE", "FIGURE", "EQUATION"];
+        ["OBJECTIVE", "CONCEPT", "DEFINITION", "THEOREM", "EXAMPLE", "EXERCISE", "ANSWER", "TABLE", "FIGURE", "EQUATION"];
 
     public string ManifestVersion { get; set; } = CurrentVersion;
     public string SourceHash { get; set; } = "";
     public string SourceId { get; set; } = "";
     public string BookId { get; set; } = "";
     public int PageCount { get; set; }
+    public bool Truncated { get; set; }
     public SourceManifestItem[] Items { get; set; } = [];
     public string ManifestHash { get; set; } = "";
     public CoverageRegenerateProposal[] RegenerateProposals { get; set; } = [];
@@ -192,7 +193,7 @@ public sealed class SourceCoverageManifest
                     currentType = type;
                     current.Add(line);
                 }
-                else if (current.Count < 8 && (currentType is "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION"))
+                else if (current.Count < 8 && (currentType is "OBJECTIVE" or "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION"))
                 {
                     current.Add(line);
                 }
@@ -217,6 +218,7 @@ public sealed class SourceCoverageManifest
             SourceId = sourceId,
             BookId = bookId,
             PageCount = pageCount,
+            Truncated = items.Count > 400,
             Items = items.Take(400).ToArray()
         };
         return manifest.Seal();
@@ -240,6 +242,7 @@ public sealed class SourceCoverageManifest
     public static string ClassifyLine(string text)
     {
         var trimmed = text.Trim();
+        if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective|Skill\s+\d+)\b", RegexOptions.IgnoreCase)) return "OBJECTIVE";
         if (Regex.IsMatch(trimmed, @"^(?:Định nghĩa|Khái niệm|Definition|Concept)\b", RegexOptions.IgnoreCase)) return "DEFINITION";
         if (Regex.IsMatch(trimmed, @"^(?:Định lý|Tính chất|Hệ quả|Theorem|Property|Corollary)\b", RegexOptions.IgnoreCase)) return "THEOREM";
         if (Regex.IsMatch(trimmed, @"^(?:Ví dụ|Example)\b", RegexOptions.IgnoreCase)) return "EXAMPLE";
@@ -401,6 +404,7 @@ public sealed class SourceCoverageManifest
             SourceHash = SourceHash,
             SourceId = SourceId,
             BookId = BookId,
+            Truncated = Truncated,
             PageCount = PageCount,
             Items = evaluated,
             ManifestHash = ManifestHash
@@ -459,7 +463,8 @@ public sealed class SourceCoverageManifest
         var copy = new SourceCoverageManifest
         {
             ManifestVersion = manifest.ManifestVersion, SourceHash = manifest.SourceHash,
-            SourceId = manifest.SourceId, BookId = manifest.BookId, PageCount = manifest.PageCount,
+            SourceId = manifest.SourceId, BookId = manifest.BookId, Truncated = manifest.Truncated,
+            PageCount = manifest.PageCount,
             Items = items, ManifestHash = manifest.ManifestHash
         };
         copy.RegenerateProposals = SuggestRegeneration(copy);

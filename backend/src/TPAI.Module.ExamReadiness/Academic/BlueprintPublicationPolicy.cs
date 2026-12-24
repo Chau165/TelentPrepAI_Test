@@ -97,12 +97,12 @@ public static class BlueprintPublicationPolicy
     private static readonly HashSet<string> AllowedOrigins =
         new(StringComparer.Ordinal) { "SOURCE_EXACT", "SOURCE_PARAPHRASED", "SOURCE_DERIVED", "AI_ENRICHMENT", "UNVERIFIED" };
     private static readonly HashSet<string> AllowedVerificationStatuses =
-        new(StringComparer.Ordinal) { "UNREVIEWED", "VERIFIED", "CONTRADICTED", "INSUFFICIENT", "NOT_VERIFIABLE" };
+        new(StringComparer.Ordinal) { "UNREVIEWED", "NEEDS_REVIEW", "HUMAN_EXCEPTION", "CONTRADICTED", "INSUFFICIENT", "NOT_VERIFIABLE" };
 
     public static void ValidateClaimReview(BlueprintClaimEvidence claim)
     {
         if (!Has(claim.BlockId, 200) || !Has(claim.ClaimText, 100000) || claim.SourceId == Guid.Empty ||
-            claim.MachineResult != "NOT_RUN" || claim.ReviewerDecision is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
+            claim.MachineResult is not ("NOT_RUN" or "INCORRECT" or "INCONCLUSIVE") || claim.ReviewerDecision is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
             claim.ReviewedBy is null || claim.ReviewedBy == Guid.Empty || claim.ReviewedAt is null ||
             claim.ReviewedAt > DateTime.UtcNow.AddMinutes(1) || !Has(claim.Note, 2000))
             throw new AcademicValidationException("Claim cần mã block, nội dung, kết quả người duyệt và dấu vết kiểm toán riêng.");
@@ -123,15 +123,46 @@ public static class BlueprintPublicationPolicy
             throw new AcademicValidationException("Không thể xuất bản khi claim còn mâu thuẫn, thiếu bằng chứng hoặc chưa xác minh.");
         if (claim.Origin == "UNVERIFIED")
             throw new AcademicValidationException("Không thể xuất bản claim có nguồn gốc UNVERIFIED.");
-        if (claim.VerificationStatus is { Length: > 0 } verification && verification != "VERIFIED")
-            throw new AcademicValidationException("Không thể xuất bản claim chưa được xác minh độc lập.");
-        if (claim.VerificationStatus == "VERIFIED")
+        if (claim.AcademicGateStatus != "EXCEPTION")
+            throw new AcademicValidationException("Chưa có xác minh độc lập hoặc ngoại lệ được ghi nhận.");
+    }
+
+    public static void RequireCoverage(BlueprintLesson[] rows)
+    {
+        foreach (var group in rows.Where(row => row.File.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                     .GroupBy(row => row.SourceId))
         {
-            if (claim.EvidencePointers.Length == 0)
-                throw new AcademicValidationException("Claim đã xác minh cần evidence pointer tới nguồn.");
-            if (claim.ReviewHistory.Length == 0)
-                throw new AcademicValidationException("Claim đã xác minh cần lịch sử rà soát.");
+            var first = group.First();
+            var manifest = first.SourceManifest;
+            if (manifest == null || manifest.Truncated || manifest.Items.Length == 0 ||
+                manifest.SourceId != first.SourceId.ToString("D") || manifest.BookId != first.Book ||
+                manifest.ManifestVersion != SourceCoverageManifest.CurrentVersion ||
+                !string.Equals(manifest.SourceHash, first.Hash, StringComparison.OrdinalIgnoreCase) ||
+                manifest.ManifestHash != SourceCoverageManifest.ComputeManifestHash(
+                    manifest.ManifestVersion, manifest.SourceHash, manifest.Items) ||
+                group.Any(row => row.SourceCoverageManifestHash != manifest.ManifestHash || row.Hash != first.Hash || row.Book != first.Book))
+                throw new AcademicValidationException("Thiếu danh mục nguồn PDF hợp lệ.");
+            var required = manifest.Evaluate(group.ToArray()).Items.Where(i =>
+                i.ContentType is "EXERCISE" or "ANSWER" or "OBJECTIVE" or "EXAMPLE").ToArray();
+            if (required.Length == 0 || required.Any(i => i.State != SourceCoverageManifest.Covered &&
+                !(i.State == SourceCoverageManifest.IntentionallyExcluded && i.ReviewedBy is Guid actor &&
+                  actor != Guid.Empty && i.ReviewedAt <= DateTime.UtcNow && !string.IsNullOrWhiteSpace(i.ReviewNote))))
+                throw new AcademicValidationException("Còn mục bắt buộc chưa được đối chiếu với PDF.");
         }
+    }
+
+    /// <summary>
+    /// Cổng học thuật phía DeepTutor: sách đã biên dịch kỹ thuật nhưng bị
+    /// chặn học thuật (thiếu nội dung nguồn bắt buộc, tiên quyết đảo ngược,
+    /// câu hỏi hỏng...) không được đưa vào luồng duyệt của TalentPrep.
+    /// </summary>
+    public static void RequireBookGateNotBlocked(string? academicStatus, string? academicGate)
+    {
+        if (string.Equals(academicStatus, "BLOCKED", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(academicStatus, "ACADEMIC_BLOCKED", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(academicGate, "ACADEMIC_BLOCKED", StringComparison.OrdinalIgnoreCase))
+            throw new AcademicValidationException(
+                "Sách DeepTutor đã bị chặn học thuật (ACADEMIC_BLOCKED): còn nội dung bắt buộc thiếu, tiên quyết sai hoặc câu hỏi chưa đạt. Không nạp vào TalentPrep cho đến khi sinh lại và kiểm định đạt.");
     }
 
     private static bool Has(string? value, int max) => !string.IsNullOrWhiteSpace(value) && value.Trim().Length <= max;

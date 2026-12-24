@@ -62,7 +62,7 @@ public sealed class BlueprintCitationSyncTests
         {
             CitationReviews = reviews,
             ClaimEvidence = [new BlueprintClaimEvidence("$lesson", body, "NOT_RUN", "SUPPORTED", materialId,
-                "Sách Toán 9", "Trang in 12", body, ManagerId, ReviewedAt, "Đã đối chiếu với nguồn." )],
+                "Sách Toán 9", "Trang in 12", body, ManagerId, ReviewedAt, "Đã đối chiếu với nguồn." ).WithException()],
             SkillProposals = [new BlueprintSkillProposal("Giải phương trình bậc nhất", ["Giải phương trình ax + b = 0"])]
         };
     }

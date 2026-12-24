@@ -1,0 +1,37 @@
+[
+  {
+    "question_id": "q_1",
+    "question": "Phương trình nào dưới đây là phương trình bậc hai một ẩn?",
+    "question_type": "choice",
+    "options": {
+      "A": "$2x^2-3x+1=0$",
+      "B": "$0x^2+3x-1=0$",
+      "C": "$2x^3-x+1=0$",
+      "D": "$2x^2-3x+1=1$"
+    },
+    "correct_answer": "A",
+    "explanation": "Phương trình bậc hai một ẩn có dạng $ax^2+bx+c=0$, trong đó $a\\ne0$. Chỉ phương trình A đúng dạng này với hệ số của $x^2$ khác $0$.",
+    "difficulty": "medium",
+    "concentration": "Nhận biết phương trình bậc hai qua dạng tổng quát và điều kiện của các hệ số."
+  },
+  {
+    "question_id": "q_2",
+    "question": "Tính biệt thức $Δ=b^2-4ac$ của phương trình $2x^2-3x+1=0$. Giá trị của $Δ$ là ____.",
+    "question_type": "fill_in_blank",
+    "options": {},
+    "correct_answer": "1",
+    "explanation": "Với $a=2$, $b=-3$, $c=1$, ta có $\\Delta=(-3)^2-4\\cdot2\\cdot1=9-8=1$.",
+    "difficulty": "medium",
+    "concentration": "Tính biệt thức Δ của một phương trình bậc hai cụ thể."
+  },
+  {
+    "question_id": "q_3",
+    "question": "[Generation failed] Đánh giá mệnh đề về việc dùng biệt thức Δ để xét nghiệm của phương trình bậc hai.",
+    "question_type": "concept",
+    "options": {},
+    "correct_answer": "N/A",
+    "explanation": "N/A",
+    "difficulty": "medium",
+    "concentration": "Đánh giá mệnh đề về việc dùng biệt thức Δ để xét nghiệm của phương trình bậc hai."
+  }
+]

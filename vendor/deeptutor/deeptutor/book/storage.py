@@ -231,6 +231,28 @@ class BookStorage:
             logger.warning(f"Failed to validate ExplorationReport {book_id}: {exc}")
             return None
 
+    # ── Source manifest (source-first) ─────────────────────────────────────
+
+    def _source_manifest_path(self, book_id: str) -> Path:
+        return self.book_root(book_id) / "source-manifest.json"
+
+    def save_source_manifest(self, book_id: str, manifests: list[dict[str, Any]]) -> None:
+        self.ensure_book_root(book_id)
+        _atomic_write_json(self._source_manifest_path(book_id), manifests)
+
+    def load_source_manifest(self, book_id: str) -> list[dict[str, Any]]:
+        data = _read_json(self._source_manifest_path(book_id))
+        return data if isinstance(data, list) else []
+
+    def export_book_zip(self, book_id: str, out_path: Path) -> list[str]:
+        """ZIP thuần một sách: chỉ thư mục book_<id>, không lẫn sách khác."""
+        from .export import write_book_zip
+
+        root = self.book_root(book_id)
+        if not root.is_dir():
+            raise ValueError(f"Book not found: {book_id}")
+        return write_book_zip(root, Path(out_path))
+
     # ── Progress ─────────────────────────────────────────────────────────
 
     def save_progress(self, progress: Progress) -> None:

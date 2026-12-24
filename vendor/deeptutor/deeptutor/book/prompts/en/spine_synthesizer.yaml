@@ -41,6 +41,14 @@ draft_system: |
   }
 
   Guidelines:
+  - Edge direction is strict: for ``depends_on``, ``src`` is the prerequisite that must be mastered FIRST and
+    ``dst`` is the dependent concept. Never point an edge from an advanced concept (e.g. power/energy) to a
+    foundational one (e.g. electrical quantities U/I/R or Ohm's law), and never make a foundation chapter
+    depend on chapters that build on it. Review/synthesis chapters come last and are never prerequisites of
+    foundational chapters.
+  - If a "Required source items" block is present, EVERY listed exercise, worked example, formula and
+    learning objective MUST be covered by some chapter's ``covers``/objectives, preserving all givens,
+    requested outputs and units. Do not drop a source exercise because the topic is similar.
   - Number of chapters should match the proposal's ``estimated_chapters`` (±1).
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.

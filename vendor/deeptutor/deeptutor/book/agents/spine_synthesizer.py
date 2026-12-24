@@ -123,6 +123,7 @@ class SpineSynthesizer(BookAgent):
         proposal: BookProposal,
         exploration: ExplorationReport | None,
         on_round: Callable[[str, dict[str, Any]], Awaitable[None] | None] | None = None,
+        source_manifests: list[dict[str, Any]] | None = None,
     ) -> Spine:
         proposal_block = self._render_proposal(proposal)
         exploration_summary = (exploration.summary if exploration else "") or "(none)"
@@ -132,6 +133,19 @@ class SpineSynthesizer(BookAgent):
             else "(none)"
         )
         chunks_block = self._render_chunks(exploration)
+        # Source-first: danh mục bắt buộc từ tệp gốc đi vào prompt lập kế hoạch
+        # trước mọi suy luận của LLM, không phụ thuộc may rủi của truy hồi.
+        if source_manifests is None and exploration is not None:
+            source_manifests = list(getattr(exploration, "source_manifests", []) or [])
+        if source_manifests:
+            from ..source_manifest import render_manifest_block
+
+            chunks_block = (
+                chunks_block
+                + "\n\n[Required source items — every listed exercise/example/formula/objective "
+                "MUST be covered by a chapter; preserve all givens, requested outputs and units]\n"
+                + render_manifest_block(source_manifests)
+            )
 
         # ── Round 1: Draft ─────────────────────────────────────────────
         draft = await self._draft(
@@ -170,13 +184,33 @@ class SpineSynthesizer(BookAgent):
                 if on_round:
                     await _maybe_await(on_round(f"revise_{round_idx}", current))
 
-        spine = self._materialise(
-            book_id=book_id,
-            proposal=proposal,
-            payload=current,
-            exploration=exploration,
-        )
-        return spine
+        last_error: ValueError | None = None
+        for attempt in range(3):
+            try:
+                return self._materialise(
+                    book_id=book_id,
+                    proposal=proposal,
+                    payload=current,
+                    exploration=exploration,
+                    source_manifests=source_manifests or [],
+                )
+            except ValueError as exc:
+                # Bản nháp vẫn không hợp lệ (chu trình/tiên quyết ngữ nghĩa):
+                # cho LLM sửa tường minh với lỗi cụ thể, tối đa 3 lượt.
+                # Không lặng lẽ xóa cạnh hay giữ thứ tự sai như hành vi cũ.
+                last_error = exc
+                revised = await self._revise(
+                    proposal_block=proposal_block,
+                    draft=current,
+                    critique={"issues": [str(exc)], "verdict": "revise"},
+                )
+                if not revised:
+                    raise
+                if on_round:
+                    await _maybe_await(on_round(f"revise_materialise_{attempt}", revised))
+                current = revised
+        assert last_error is not None
+        raise last_error
 
     # ------------------------------------------------------------------ #
     # Round helpers
@@ -309,6 +343,7 @@ class SpineSynthesizer(BookAgent):
         proposal: BookProposal,
         payload: dict[str, Any],
         exploration: ExplorationReport | None,
+        source_manifests: list[dict[str, Any]] | None = None,
     ) -> Spine:
         raw_graph = self._coerce_graph(payload.get("concept_graph"))
         chapters_raw = payload.get("chapters")
@@ -330,11 +365,73 @@ class SpineSynthesizer(BookAgent):
 
         # ── Validation passes (uses the raw LLM concept graph) ────────
         raw_graph = _remove_cycles(raw_graph)
-        chapters = _topological_sort(chapters, raw_graph)
         raw_graph = _ensure_full_coverage(chapters, raw_graph)
+        cycle_fallback: dict[str, Any] | None = None
+        try:
+            chapters = _topological_sort(chapters, raw_graph)
+        except ValueError as exc:
+            if "cycle" not in str(exc).casefold():
+                raise
+            # Chu trình ở tầng chương do cạnh prerequisites tường minh mâu
+            # thuẫn với đồ thị khái niệm: bỏ các cạnh tường minh đó cho việc
+            # sắp xếp (giữ trong kiểm toán), vẫn tôn trọng cạnh khái niệm,
+            # rồi để kiểm định ngữ nghĩa phía dưới phán quyết cuối cùng.
+            dropped = [p for chapter in chapters for p in (chapter.prerequisites or [])]
+            cycle_fallback = {
+                "error": str(exc)[:300],
+                "dropped_explicit_prerequisites": dropped,
+                "policy": "concept_graph_edges_only_for_ordering",
+            }
+            for chapter in chapters:
+                chapter.prerequisites = []
+            chapters = _topological_sort(chapters, raw_graph)
 
         for idx, chapter in enumerate(chapters):
             chapter.order = idx
+
+        # ── Kiểm định tiên quyết ngữ nghĩa (không chỉ DAG) ────────────
+        # Topo-sort bảo toàn thứ tự theo cạnh LLM khai báo; nếu cạnh/ thứ tự
+        # đảo ngược về sư phạm, dừng lại giữ bằng chứng thay vì lặng lẽ
+        # sắp xếp sai (giống cách xử lý chu trình cứng ở trên).
+        if source_manifests is None and exploration is not None:
+            source_manifests = list(getattr(exploration, "source_manifests", []) or [])
+        from ..prerequisites import hints_from_manifest, validate_prerequisites
+
+        prerequisite_audit = validate_prerequisites(
+            chapters,
+            concept_graph=raw_graph,
+            hints=hints_from_manifest(source_manifests or []),
+        )
+        if cycle_fallback:
+            prerequisite_audit["fallback"] = cycle_fallback
+            prerequisite_audit.setdefault("warnings", []).append({
+                "code": "CHAPTER_CYCLE_EXPLICIT_PREREQUISITES_DROPPED",
+                "detail": cycle_fallback["error"],
+            })
+        if not prerequisite_audit["valid"]:
+            details = "; ".join(v["detail"] for v in prerequisite_audit["violations"][:4])
+            raise ValueError(f"Semantic prerequisite violation: {details}")
+
+        # ── Gán mục nguồn bắt buộc cho từng chương (hợp đồng sinh nội dung) ──
+        if source_manifests:
+            from ..source_manifest import anchor_for_item, match_items_to_chapter
+
+            for chapter in chapters:
+                matched: list[str] = []
+                for manifest in source_manifests:
+                    matched.extend(
+                        match_items_to_chapter(chapter.title, chapter.learning_objectives, manifest))
+                chapter.source_item_ids = list(dict.fromkeys(matched))
+                by_id: dict[str, dict[str, Any]] = {}
+                for manifest in source_manifests:
+                    for item in manifest.get("items", []):
+                        by_id[item["id"]] = item
+                extra_anchors = [
+                    SourceAnchor(**anchor_for_item(by_id[iid], kb_name=by_id[iid].get("kb_name", "")))
+                    for iid in chapter.source_item_ids[:6] if iid in by_id
+                ]
+                if extra_anchors:
+                    chapter.source_anchors = (extra_anchors + list(chapter.source_anchors))[:8]
 
         # ── Build a chapter-level mind map for the Overview page ──────
         # The raw concept graph served its purpose (topological ordering).
@@ -350,7 +447,11 @@ class SpineSynthesizer(BookAgent):
             book_id=book_id,
             chapters=chapters,
             concept_graph=chapter_map,
+            dependency_evidence=raw_graph.model_dump(),
             exploration_summary=(exploration.summary if exploration else ""),
+            source_manifests=list(source_manifests or []),
+            source_manifest=(source_manifests[0] if source_manifests and len(source_manifests) == 1 else {}),
+            prerequisite_audit=prerequisite_audit,
         )
 
     # ------------------------------------------------------------------ #
@@ -373,7 +474,9 @@ class SpineSynthesizer(BookAgent):
             if not label:
                 continue
             nid = _slug(str(item.get("id") or label))
-            if not nid or nid in seen_ids:
+            if nid in seen_ids:
+                raise ValueError(f"Duplicate concept alias: {nid}")
+            if not nid:
                 continue
             seen_ids.add(nid)
             try:
@@ -396,13 +499,20 @@ class SpineSynthesizer(BookAgent):
                 continue
             src = _slug(str(item.get("src") or ""))
             dst = _slug(str(item.get("dst") or ""))
+            if (not str(item.get("src") or "").strip() or not str(item.get("dst") or "").strip()
+                    or src == dst or src not in seen_ids or dst not in seen_ids) and str(
+                item.get("relation") or "depends_on"
+            ).strip().lower() not in ("extends", "related"):
+                raise ValueError(f"Invalid prerequisite: {src} -> {dst}")
             if not src or not dst or src == dst:
                 continue
             if src not in seen_ids or dst not in seen_ids:
                 continue
             relation = str(item.get("relation") or "depends_on").strip().lower()
+            relation = {"requires_before":"depends_on", "related_to":"related",
+                        "recommended_sequence":"related"}.get(relation, relation)
             if relation not in {"depends_on", "extends", "related"}:
-                relation = "depends_on"
+                raise ValueError(f"Unknown concept relation: {relation}")
             key = (src, dst, relation)
             if key in seen_edges:
                 continue
@@ -429,7 +539,9 @@ class SpineSynthesizer(BookAgent):
             if not isinstance(item, dict):
                 continue
             title = _clip(str(item.get("title") or ""), 160)
-            if not title or title.lower() in seen_titles:
+            if title.lower() in seen_titles:
+                raise ValueError(f"Duplicate chapter alias: {title}")
+            if not title:
                 continue
             seen_titles.add(title.lower())
 
@@ -444,12 +556,26 @@ class SpineSynthesizer(BookAgent):
                 for anchor_item in anchors_raw[:6]:
                     if not isinstance(anchor_item, dict):
                         continue
+                    # ref không được chứa đường dẫn tuyệt đối của máy sinh sách.
+                    safe_ref = (
+                        str(anchor_item.get("ref") or "").replace("\\", "/").split("/")[-1]
+                    )
                     anchors.append(
                         SourceAnchor(
                             kind=_clip(str(anchor_item.get("kind") or "manual"), 32),
                             kb_name=_clip(str(anchor_item.get("kb_name") or ""), 120),
-                            ref=_clip(str(anchor_item.get("ref") or ""), 200),
+                            ref=_clip(safe_ref, 200),
                             snippet=_clip(str(anchor_item.get("snippet") or ""), 300),
+                            quote=_clip(str(anchor_item.get("quote") or ""), 700),
+                            pdf_page=anchor_item.get("pdf_page") if isinstance(anchor_item.get("pdf_page"), int) else None,
+                            chunk_id=_clip(str(anchor_item.get("chunk_id") or ""), 200),
+                            item_id=_clip(str(anchor_item.get("item_id") or ""), 200),
+                            document_id=_clip(str(anchor_item.get("document_id") or safe_ref), 200),
+                            document_sha256=_clip(str(anchor_item.get("document_sha256") or ""), 64),
+                            source_document_sha256=_clip(
+                                str(anchor_item.get("source_document_sha256") or anchor_item.get("document_sha256") or ""), 64),
+                            origin=_clip(str(anchor_item.get("origin") or ""), 32),
+                            verification_status=_clip(str(anchor_item.get("verification_status") or ""), 32),
                         )
                     )
 
@@ -466,7 +592,7 @@ class SpineSynthesizer(BookAgent):
 
             prereq_raw = item.get("prerequisites") or []
             prerequisites = (
-                [_clip(str(p), 160) for p in prereq_raw if str(p or "").strip()][:4]
+                [_clip(str(p), 160) for p in prereq_raw if str(p or "").strip()]
                 if isinstance(prereq_raw, list)
                 else []
             )
@@ -561,6 +687,7 @@ def _build_chapter_map(
 
         slug_of[ch.id] = slug
         title_to_slug[ch.title.strip().lower()] = slug
+        title_to_slug[ch.id.lower()] = slug
         for cid in (ch.__pydantic_extra__ or {}).get("covers") or []:
             concept_to_slug.setdefault(cid, slug)
 
@@ -631,7 +758,7 @@ def _build_chapter_map(
 
 
 def _remove_cycles(graph: ConceptGraph) -> ConceptGraph:
-    """Drop the weakest ``depends_on`` edge in any detected cycle."""
+    """Reject hard cycles with a witness."""
     if not graph.edges:
         return graph
 
@@ -668,30 +795,18 @@ def _remove_cycles(graph: ConceptGraph) -> ConceptGraph:
                     return cyc
         return None
 
-    safety = 0
-    while safety < 20:
-        cycle = _find_cycle(edges)
-        if cycle is None:
-            break
-        cycle_pairs = set(zip(cycle, cycle[1:]))
-        candidates = [e for e in edges if (e.src, e.dst) in cycle_pairs]
-        if not candidates:
-            break
-        # Drop the edge with the least rationale (proxy for confidence).
-        weakest = min(candidates, key=lambda e: len(e.rationale or ""))
-        edges.remove(weakest)
-        logger.debug(f"SpineSynthesizer dropped cycle edge {weakest.src}→{weakest.dst}")
-        safety += 1
-
-    return ConceptGraph(nodes=graph.nodes, edges=edges)
+    cycle = _find_cycle(edges)
+    if cycle:
+        raise ValueError("Hard prerequisite cycle: " + " -> ".join(cycle))
+    return graph
 
 
 def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chapter]:
     """Re-order chapters so that ``covers`` follow concept-graph dependencies.
 
-    Falls back to original order on any inconsistency.
+    Resolve exact IDs or unique titles. Preserve soft relations separately.
     """
-    if not chapters or not graph.nodes:
+    if not chapters:
         return chapters
 
     # Map each concept id → first chapter index that covers it.
@@ -717,6 +832,32 @@ def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chap
         chapter_adj[src_idx].add(dst_idx)
         indeg[dst_idx] += 1
 
+    aliases = defaultdict(set)
+    for i, chapter in enumerate(chapters):
+        for alias in (chapter.id, chapter.title):
+            aliases[alias.strip().casefold()].add(i)
+        # LLM thường đặt slug khái niệm (thay vì tên chương) vào prerequisites:
+        # phân giải qua covers/nhãn khái niệm khi khớp duy nhất một chương.
+        for nid in (chapter.__pydantic_extra__ or {}).get("covers") or []:
+            aliases[str(nid).strip().casefold()].add(i)
+    node_by_id = {n.id: n for n in graph.nodes}
+    for i, chapter in enumerate(chapters):
+        for nid in (chapter.__pydantic_extra__ or {}).get("covers") or []:
+            node = node_by_id.get(nid)
+            if node is not None and node.label.strip():
+                aliases[node.label.strip().casefold()].add(i)
+    for i, chapter in enumerate(chapters):
+        for name in chapter.prerequisites:
+            matches = aliases[name.strip().casefold()]
+            if len(matches) != 1 or i in matches:
+                raise ValueError(f"Unresolved prerequisite: {name} -> {chapter.id}")
+            source = next(iter(matches))
+            if i not in chapter_adj[source]:
+                chapter_adj[source].add(i)
+                indeg[i] += 1
+    for i, chapter in enumerate(chapters):
+        chapter.prerequisite_ids = [chapters[j].id for j in range(n) if i in chapter_adj[j]]
+
     # Kahn — break ties by original order to keep author intent.
     ready = sorted([i for i in range(n) if indeg[i] == 0])
     ordered: list[int] = []
@@ -730,8 +871,14 @@ def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chap
                 ready.sort()
 
     if len(ordered) != n:
-        # Cycle in chapter graph → bail out, keep original order.
-        return chapters
+        path = []
+        i = next(j for j in range(n) if indeg[j])
+        while i not in path:
+            path.append(i)
+            i = next(j for j in range(n) if indeg[j] and i in chapter_adj[j])
+        raise ValueError("Chapter cycle: " + " -> ".join(
+            chapters[j].id for j in reversed(path[path.index(i):] + [i])
+        ))
     return [chapters[i] for i in ordered]
 
 
