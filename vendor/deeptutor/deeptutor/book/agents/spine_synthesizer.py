@@ -830,11 +830,26 @@ def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chap
             node = node_by_id.get(nid)
             if node is not None and node.label.strip():
                 aliases[node.label.strip().casefold()].add(i)
+    valid_refs = ", ".join(f"{c.id} ({c.title!r})" for c in chapters)
     for i, chapter in enumerate(chapters):
         for name in chapter.prerequisites:
             matches = aliases[name.strip().casefold()]
-            if len(matches) != 1 or i in matches:
-                raise ValueError(f"Unresolved prerequisite: {name} -> {chapter.id}")
+            if not matches:
+                raise ValueError(
+                    f"Unresolved prerequisite: {name!r} -> {chapter.id} ({chapter.title!r}). "
+                    f"Valid chapter titles/ids: {valid_refs}"
+                )
+            if len(matches) > 1:
+                colliding = ", ".join(f"{chapters[j].id} ({chapters[j].title!r})" for j in sorted(matches))
+                raise ValueError(
+                    f"Ambiguous prerequisite: {name!r} -> {chapter.id} ({chapter.title!r}) "
+                    f"matches multiple chapters: {colliding}. Use exact chapter id."
+                )
+            if i in matches:
+                raise ValueError(
+                    f"Self-prerequisite forbidden: {chapter.id} ({chapter.title!r}) "
+                    f"cannot list itself ({name!r}) in prerequisites; remove it."
+                )
             source = next(iter(matches))
             if i not in chapter_adj[source]:
                 chapter_adj[source].add(i)

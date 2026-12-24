@@ -126,7 +126,13 @@ class QuizGenerator(BlockGenerator):
             logger.warning(f"QuizGenerator failed: {exc}", exc_info=True)
             raise GenerationFailure(f"quiz generation failed: {exc}") from exc
 
-        questions = self._extract_questions(summary)
+        questions = self._extract_questions(
+            summary,
+            book_id=ctx.book_id,
+            page_id=ctx.page.id,
+            block_id=ctx.block.id,
+            chapter_id=ctx.chapter.id,
+        )
         if summary.get("failed") or quiz_status(questions, num_questions) == "INVALID":
             raise GenerationFailure("invalid_quiz: incomplete or invalid questions")
 
@@ -157,7 +163,10 @@ class QuizGenerator(BlockGenerator):
                 if row.get("pointer"):
                     idx = int(str(row["pointer"])[1:])
                     if 0 <= idx < len(questions):
+                        questions[idx]["source_item_id"] = row["item_id"]
                         questions[idx]["source_item_ids"] = [row["item_id"]]
+                        if isinstance(questions[idx].get("provenance"), dict):
+                            questions[idx]["provenance"]["origin"] = "SOURCE_ADAPTED"
 
         return (
             {"questions": questions, "topic": topic},
@@ -294,12 +303,20 @@ class QuizGenerator(BlockGenerator):
         return questions, [item for item, _answer in selected]
 
     @staticmethod
-    def _extract_questions(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    def _extract_questions(
+        summary: dict[str, Any],
+        *,
+        book_id: str = "",
+        page_id: str = "",
+        block_id: str = "",
+        chapter_id: str = "",
+        generation_version: str = "ai-pipeline-v2",
+    ) -> list[dict[str, Any]]:
         results = summary.get("results") or []
         if not isinstance(results, list):
             return []
         out: list[dict[str, Any]] = []
-        for item in results:
+        for idx, item in enumerate(results):
             if not isinstance(item, dict):
                 continue
             # The legacy facade derived `success` from the absence of an error
@@ -315,9 +332,35 @@ class QuizGenerator(BlockGenerator):
             qa = item.get("qa_pair") or {}
             if not isinstance(qa, dict):
                 continue
+            orig_qid = str(qa.get("question_id") or f"q_{idx + 1}").strip()
+            stem = str(qa.get("question") or "")
+            ans = str(qa.get("correct_answer") or "")
+            content_hash = hashlib.sha256(
+                f"{book_id}|{chapter_id}|{stem}|{ans}|{generation_version}".encode("utf-8")
+            ).hexdigest()
+            scoped_qid = (
+                f"q-{hashlib.sha256(f'{book_id}|{page_id}|{block_id}|{orig_qid}|{idx}|{content_hash}'.encode('utf-8')).hexdigest()[:12]}"
+                if (book_id or page_id or block_id)
+                else orig_qid
+            )
+            instance_id = f"qi-{hashlib.sha256(f'{book_id}|{page_id}|{block_id}|{scoped_qid}|{idx}'.encode('utf-8')).hexdigest()[:12]}"
             out.append(
                 {
-                    "question_id": qa.get("question_id", ""),
+                    "question_id": scoped_qid,
+                    "question_instance_id": instance_id,
+                    "primary_owner_chapter_id": chapter_id,
+                    "placement_chapter_id": chapter_id,
+                    "primary_skill_ids": [],
+                    "placement_skill_ids": [],
+                    "reuse_type": "PRIMARY",
+                    "reuse_reason": "",
+                    "content_hash": content_hash,
+                    "generation_version": generation_version,
+                    "provenance": {
+                        "origin": "AI_ADDED",
+                        "original_question_id": orig_qid,
+                        "verification_status": "UNVERIFIED",
+                    },
                     "question": qa.get("question", ""),
                     "question_type": qa.get("question_type", ""),
                     "options": qa.get("options") or {},

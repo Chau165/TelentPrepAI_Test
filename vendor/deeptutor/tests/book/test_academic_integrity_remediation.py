@@ -476,3 +476,89 @@ def test_p0a_quiz_generator_emits_canonical_ownership_and_instance_ids():
     assert q2["question_id"] == q["question_id"]
     assert q2["question_instance_id"] != q["question_instance_id"]
     assert q2["reuse_type"] == "CUMULATIVE_ASSESSMENT"
+
+
+def test_live_bug_ai_pipeline_questions_get_scoped_ids_and_provenance():
+    """Live Math 9 bk_1a14567c35 regression: unscoped q_1 from two AI quiz blocks collided."""
+    summary_a = {
+        "results": [
+            {
+                "success": True,
+                "qa_pair": {
+                    "question_id": "q_1",
+                    "question": "Phương trình bậc hai nào có Δ = 1?",
+                    "question_type": "short_answer",
+                    "correct_answer": "2x^2 - 3x + 1 = 0",
+                    "explanation": "Δ = 9 - 8 = 1",
+                },
+            }
+        ]
+    }
+    summary_b = {
+        "results": [
+            {
+                "success": True,
+                "qa_pair": {
+                    "question_id": "q_1",
+                    "question": "Giải hệ x + y = 5 và x - y = 1.",
+                    "question_type": "short_answer",
+                    "correct_answer": "x = 3, y = 2",
+                    "explanation": "Cộng hai phương trình được 2x = 6.",
+                },
+            }
+        ]
+    }
+    qa = QuizGenerator._extract_questions(
+        summary_a, book_id="bk_m", page_id="pg_1", block_id="blk_1", chapter_id="ch_1"
+    )
+    qb = QuizGenerator._extract_questions(
+        summary_b, book_id="bk_m", page_id="pg_2", block_id="blk_2", chapter_id="ch_2"
+    )
+    assert qa[0]["question_id"] != qb[0]["question_id"]
+    assert qa[0]["question_id"].startswith("q-")
+    assert qa[0]["question_instance_id"].startswith("qi-")
+    assert qa[0]["primary_owner_chapter_id"] == "ch_1"
+    assert qa[0]["placement_chapter_id"] == "ch_1"
+    assert qa[0]["reuse_type"] == "PRIMARY"
+    assert qa[0]["provenance"]["origin"] == "AI_ADDED"
+    assert len(qa[0]["content_hash"]) == 64
+
+    pages = [
+        {"id": "pg_1", "chapter_id": "ch_1", "blocks": [{"id": "blk_1", "type": "quiz", "payload": {"questions": qa}}]},
+        {"id": "pg_2", "chapter_id": "ch_2", "blocks": [{"id": "blk_2", "type": "quiz", "payload": {"questions": qb}}]},
+    ]
+    chapters = [{"id": "ch_1", "title": "PT bậc hai"}, {"id": "ch_2", "title": "Hệ PT"}]
+    own = integrity.validate_question_ownership(pages, chapters)
+    assert own["valid"] is True, own["violations"]
+
+
+def test_live_bug_unresolved_and_self_prerequisite_diagnostics():
+    """Live Physics 9 bk_fc543baf77 regression: _topological_sort must distinguish self, missing, and ambiguous refs."""
+    from deeptutor.book.agents.spine_synthesizer import _topological_sort
+
+    ch_ohm = Chapter(id="ch_ohm", title="Định luật Ohm", order=0, prerequisites=[])
+    ch_pow_self = Chapter(id="ch_pow", title="Công suất điện", order=1, prerequisites=["Công suất điện"])
+    with pytest.raises(ValueError, match="Self-prerequisite forbidden"):
+        _topological_sort([ch_ohm, ch_pow_self], ConceptGraph(nodes=[], edges=[]))
+
+    ch_pow_miss = Chapter(id="ch_pow", title="Công suất điện và điện năng", order=1, prerequisites=["Điện trở"])
+    with pytest.raises(ValueError, match="Valid chapter titles/ids"):
+        _topological_sort([ch_ohm, ch_pow_miss], ConceptGraph(nodes=[], edges=[]))
+
+    ch_dup1 = Chapter(id="ch_a", title="Tổng quan", order=0, prerequisites=[])
+    ch_dup2 = Chapter(id="ch_b", title="Tổng quan", order=1, prerequisites=[])
+    ch_c = Chapter(id="ch_c", title="Ứng dụng", order=2, prerequisites=["Tổng quan"])
+    with pytest.raises(ValueError, match="Ambiguous prerequisite"):
+        _topological_sort([ch_dup1, ch_dup2, ch_c], ConceptGraph(nodes=[], edges=[]))
+
+
+def test_live_bug_confirm_proposal_returns_422_for_validation_error():
+    """Validation ValueError in confirm_proposal must return 422, not 404."""
+    import pathlib
+
+    src = pathlib.Path(r"p:\TelentPrepAI_Test\vendor\deeptutor\deeptutor\api\routers\book.py").read_text(encoding="utf-8")
+    idx = src.index('async def confirm_proposal(')
+    snippet = src[idx : idx + 1200]
+    assert "422" in snippet
+    assert "not found" in snippet.lower()
+

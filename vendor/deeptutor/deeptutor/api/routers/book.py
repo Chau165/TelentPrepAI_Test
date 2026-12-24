@@ -907,7 +907,8 @@ async def confirm_proposal(req: ConfirmProposalRequest) -> dict[str, Any]:
     try:
         book, spine = await engine.confirm_proposal(book_id=req.book_id, edited_proposal=edited)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        status = 404 if "not found" in str(exc).casefold() else 422
+        raise HTTPException(status_code=status, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         logger.error(f"confirm_proposal failed: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -943,7 +944,8 @@ async def confirm_spine(req: ConfirmSpineRequest) -> dict[str, Any]:
             auto_compile=req.auto_compile,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        status = 404 if "not found" in str(exc).casefold() else 422
+        raise HTTPException(status_code=status, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         logger.error(f"confirm_spine failed: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -969,7 +971,8 @@ async def compile_page(req: CompilePageRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        status = 404 if "not found" in str(exc).casefold() else 422
+        raise HTTPException(status_code=status, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         logger.error(f"compile_page failed: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -1651,7 +1654,8 @@ async def resume_book(req: ResumeBookRequest) -> dict[str, Any]:
     try:
         pages = await engine.resume_book(book_id=req.book_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        status = 404 if "not found" in str(exc).casefold() else 422
+        raise HTTPException(status_code=status, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         logger.error(f"resume_book failed: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -1673,7 +1677,8 @@ async def pause_book(req: PauseBookRequest) -> dict[str, Any]:
     try:
         pages = await engine.pause_book(book_id=req.book_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        status = 404 if "not found" in str(exc).casefold() else 422
+        raise HTTPException(status_code=status, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         logger.error(f"pause_book failed: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -1694,7 +1699,8 @@ async def rebuild_book(req: RebuildBookRequest) -> dict[str, Any]:
     try:
         pages = await engine.rebuild_book(book_id=req.book_id, auto_compile=req.auto_compile)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        status = 404 if "not found" in str(exc).casefold() else 422
+        raise HTTPException(status_code=status, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         logger.error(f"rebuild_book failed: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
