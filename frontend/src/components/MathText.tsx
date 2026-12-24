@@ -58,11 +58,25 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
           return <React.Fragment key={index}>{seg.value}</React.Fragment>;
         }
 
-        const html = katex.renderToString(seg.value, {
-          displayMode: seg.kind === 'display',
-          throwOnError: false,
-          strict: false
-        });
+        let html = '';
+        try {
+          html = katex.renderToString(seg.value, {
+            displayMode: seg.kind === 'display',
+            throwOnError: true,
+            trust: false,
+            maxExpand: 200,
+            maxSize: 15,
+            strict: 'error'
+          });
+        } catch {
+          return seg.kind === 'display' ? (
+            <div key={index} className="my-2 overflow-x-auto text-sm">
+              {seg.value}
+            </div>
+          ) : (
+            <span key={index}>{seg.value}</span>
+          );
+        }
 
         return seg.kind === 'display' ? (
           <div

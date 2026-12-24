@@ -17,7 +17,81 @@ public enum AcademicVerificationStatus
 public enum AcademicVerificationMethod
 {
     NONE,
-    DETERMINISTIC_NUMERIC_COMPARISON
+    DETERMINISTIC_NUMERIC_COMPARISON,
+    MATH_PARABOLA_ORACLE,
+    MATH_QUADRATIC_VIETE_ORACLE,
+    MATH_LINEAR_SYSTEM_2X2_ORACLE,
+    PHYSICS_OHM_ORACLE,
+    PHYSICS_SERIES_ORACLE,
+    PHYSICS_PARALLEL_ORACLE,
+    PHYSICS_POWER_ORACLE,
+    PHYSICS_ENERGY_ORACLE,
+    UNIT_CONVERSION_ORACLE
+}
+
+public sealed record AcademicHumanOverride(
+    Guid Id,
+    Guid ItemId,
+    string ContentHash,
+    Guid ReviewerId,
+    string Decision,
+    string Reason,
+    string SourceReference,
+    string SourcePage,
+    string SourceExcerpt,
+    DateTime CreatedAt);
+
+public interface IAcademicVerificationAuditStore
+{
+    void AppendVerification(AcademicVerificationRecord record);
+    void AppendOverride(AcademicHumanOverride humanOverride);
+    IReadOnlyList<AcademicVerificationRecord> GetVerifications(Guid itemId);
+    IReadOnlyList<AcademicHumanOverride> GetOverrides(Guid itemId);
+}
+
+/// <summary>
+/// Thread-safe append-only in-memory store for verification records and hash-scoped human overrides.
+/// Overrides never mutate or erase deterministic INCORRECT verification records.
+/// </summary>
+public sealed class InMemoryAcademicVerificationAuditStore : IAcademicVerificationAuditStore
+{
+    private readonly object _gate = new();
+    private readonly List<AcademicVerificationRecord> _verifications = [];
+    private readonly List<AcademicHumanOverride> _overrides = [];
+
+    public void AppendVerification(AcademicVerificationRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        lock (_gate) _verifications.Add(record);
+    }
+
+    public void AppendOverride(AcademicHumanOverride humanOverride)
+    {
+        ArgumentNullException.ThrowIfNull(humanOverride);
+        if (humanOverride.ReviewerId == Guid.Empty || string.IsNullOrWhiteSpace(humanOverride.Reason) ||
+            humanOverride.ContentHash.Length != 64)
+            throw new ArgumentException("Override requires reviewer, reason, and 64-char SHA-256 content hash.");
+        lock (_gate)
+        {
+            var blockedByDeterministic = _verifications.Any(v =>
+                v.ItemId == humanOverride.ItemId &&
+                string.Equals(v.ContentHash, humanOverride.ContentHash, StringComparison.OrdinalIgnoreCase) &&
+                v.Status == AcademicVerificationStatus.INCORRECT);
+            if (blockedByDeterministic)
+                throw new InvalidOperationException("Cannot override a deterministic INCORRECT verification record.");
+            _overrides.Add(humanOverride);
+        }
+    }
+
+    public IReadOnlyList<AcademicVerificationRecord> GetVerifications(Guid itemId)
+    {
+        lock (_gate) return _verifications.Where(v => v.ItemId == itemId).ToArray();
+    }
+
+    public IReadOnlyList<AcademicHumanOverride> GetOverrides(Guid itemId)
+    {
+        lock (_gate) return _overrides.Where(o => o.ItemId == itemId).ToArray();
+    }
 }
 
 public sealed record AcademicVerificationInput(
@@ -156,4 +230,213 @@ public static class AcademicVerificationEngine
         StringSplitOptions.RemoveEmptyEntries));
 
     private static string Clean(string? value) => value?.Trim() ?? "";
+
+    private static string CanonicalUnit(string? unit) => NormalizeUnit(unit).Replace(" ", "").ToLowerInvariant() switch
+    {
+        "ohm" or "ôn" or "ôm" or "ω" => "Ω",
+        "watt" => "W",
+        "ampe" => "A",
+        "volt" => "V",
+        "joule" => "J",
+        "giờ" or "gio" => "h",
+        "giây" or "giay" => "s",
+        "kvnd" or "nghìnđồng" or "nghindong" => "kVND",
+        "vnd" or "đồng" or "dong" or "đ" => "VND",
+        "kwh" => "kWh",
+        "kw" => "kW",
+        _ => NormalizeUnit(unit)
+    };
+
+    public static decimal? ConvertUnit(decimal value, string fromUnit, string toUnit)
+    {
+        var fu = CanonicalUnit(fromUnit);
+        var tu = CanonicalUnit(toUnit);
+        if (string.Equals(fu, tu, StringComparison.OrdinalIgnoreCase)) return value;
+        return (fu, tu) switch
+        {
+            ("kW", "W") => value * 1000m,
+            ("W", "kW") => value / 1000m,
+            ("h", "s") => value * 3600m,
+            ("s", "h") => value / 3600m,
+            ("kWh", "J") => value * 3_600_000m,
+            ("J", "kWh") => value / 3_600_000m,
+            ("kVND", "VND") => value * 1000m,
+            ("VND", "kVND") => value / 1000m,
+            _ => null
+        };
+    }
+
+    private static AcademicVerificationRecord MakeOracleRecord(
+        Guid itemId, string itemType, string subject, string claim, string? evidenceRef,
+        AcademicVerificationMethod method, AcademicVerificationStatus status, string evidence,
+        string verifierVersion = "domain-oracle-v1")
+    {
+        var ts = DateTime.UtcNow;
+        var canonical = string.Join("\n", itemId.ToString("D"), itemType, subject, claim, method, status, evidence, verifierVersion);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        return new AcademicVerificationRecord(
+            itemId, itemType, subject, "ORACLE_DERIVED", null, Clean(evidenceRef),
+            method, verifierVersion, status,
+            status == AcademicVerificationStatus.INCORRECT ? "CRITICAL" : status == AcademicVerificationStatus.VERIFIED ? "INFO" : "REVIEW",
+            status is AcademicVerificationStatus.VERIFIED or AcademicVerificationStatus.INCORRECT ? 1.0 : 0.0,
+            ts, hash, evidence);
+    }
+
+    public static AcademicVerificationRecord VerifyParabola(
+        Guid itemId, decimal a, decimal[] xs, decimal[] claimedYs,
+        (decimal X, decimal Y)? point = null, bool? claimedOnGraph = null, string? evidenceRef = null)
+    {
+        if (a == 0 || xs.Length != claimedYs.Length)
+            return MakeOracleRecord(itemId, "PARABOLA", "Math", $"y={a}x^2", evidenceRef,
+                AcademicVerificationMethod.MATH_PARABOLA_ORACLE, AcademicVerificationStatus.INCORRECT,
+                "Parabola requires a != 0 and matching x/y lengths.");
+        for (var i = 0; i < xs.Length; i++)
+        {
+            var ey = a * xs[i] * xs[i];
+            if (ey != claimedYs[i])
+                return MakeOracleRecord(itemId, "PARABOLA", "Math", $"y={a}x^2", evidenceRef,
+                    AcademicVerificationMethod.MATH_PARABOLA_ORACLE, AcademicVerificationStatus.INCORRECT,
+                    $"At x={xs[i]}, expected y={ey}, got {claimedYs[i]}.");
+        }
+        if (point is { } pt && claimedOnGraph is { } claimed)
+        {
+            var actual = a * pt.X * pt.X == pt.Y;
+            if (actual != claimed)
+                return MakeOracleRecord(itemId, "PARABOLA", "Math", $"y={a}x^2", evidenceRef,
+                    AcademicVerificationMethod.MATH_PARABOLA_ORACLE, AcademicVerificationStatus.INCORRECT,
+                    $"Point ({pt.X},{pt.Y}) membership is {actual}, claimed {claimed}.");
+        }
+        return MakeOracleRecord(itemId, "PARABOLA", "Math", $"y={a}x^2", evidenceRef,
+            AcademicVerificationMethod.MATH_PARABOLA_ORACLE, AcademicVerificationStatus.VERIFIED,
+            "All parabola evaluations and point membership match exact oracle.");
+    }
+
+    public static AcademicVerificationRecord VerifyQuadraticViete(
+        Guid itemId, decimal a, decimal b, decimal c,
+        decimal[]? claimedRoots = null, decimal? claimedSum = null,
+        decimal? claimedProduct = null, decimal? claimedDiffSq = null, string? evidenceRef = null)
+    {
+        if (a == 0)
+            return MakeOracleRecord(itemId, "QUADRATIC_VIETE", "Math", $"{a}x^2+{b}x+{c}=0", evidenceRef,
+                AcademicVerificationMethod.MATH_QUADRATIC_VIETE_ORACLE, AcademicVerificationStatus.INCONCLUSIVE, "a must be nonzero.");
+        var disc = b * b - 4 * a * c;
+        var sum = -b / a;
+        var prod = c / a;
+        var diffSq = sum * sum - 4 * prod;
+        if (claimedRoots is not null)
+        {
+            if (disc < 0 || claimedRoots.Length == 0 || claimedRoots.Any(r => a * r * r + b * r + c != 0) ||
+                (disc > 0 && claimedRoots.Distinct().Count() != 2))
+                return MakeOracleRecord(itemId, "QUADRATIC_VIETE", "Math", $"{a}x^2+{b}x+{c}=0", evidenceRef,
+                    AcademicVerificationMethod.MATH_QUADRATIC_VIETE_ORACLE, AcademicVerificationStatus.INCORRECT,
+                    $"Roots mismatch for discriminant {disc}.");
+        }
+        if ((claimedSum is { } cs && cs != sum) || (claimedProduct is { } cp && cp != prod) ||
+            (claimedDiffSq is { } cd && cd != diffSq))
+            return MakeOracleRecord(itemId, "QUADRATIC_VIETE", "Math", $"{a}x^2+{b}x+{c}=0", evidenceRef,
+                AcademicVerificationMethod.MATH_QUADRATIC_VIETE_ORACLE, AcademicVerificationStatus.INCORRECT,
+                $"Viete mismatch: expected sum={sum}, prod={prod}, diffSq={diffSq}.");
+        return MakeOracleRecord(itemId, "QUADRATIC_VIETE", "Math", $"{a}x^2+{b}x+{c}=0", evidenceRef,
+            AcademicVerificationMethod.MATH_QUADRATIC_VIETE_ORACLE, AcademicVerificationStatus.VERIFIED,
+            $"Verified: delta={disc}, sum={sum}, prod={prod}, diffSq={diffSq}.");
+    }
+
+    public static AcademicVerificationRecord VerifyLinearSystem2x2(
+        Guid itemId, decimal a1, decimal b1, decimal c1, decimal a2, decimal b2, decimal c2,
+        decimal claimedX, decimal claimedY, string? evidenceRef = null)
+    {
+        var det = a1 * b2 - a2 * b1;
+        if (det == 0)
+            return MakeOracleRecord(itemId, "LINEAR_SYSTEM_2X2", "Math", "2x2 system", evidenceRef,
+                AcademicVerificationMethod.MATH_LINEAR_SYSTEM_2X2_ORACLE, AcademicVerificationStatus.INCONCLUSIVE, "Singular system.");
+        var ex = (c1 * b2 - c2 * b1) / det;
+        var ey = (a1 * c2 - a2 * c1) / det;
+        var ok = claimedX == ex && claimedY == ey;
+        return MakeOracleRecord(itemId, "LINEAR_SYSTEM_2X2", "Math", "2x2 system", evidenceRef,
+            AcademicVerificationMethod.MATH_LINEAR_SYSTEM_2X2_ORACLE,
+            ok ? AcademicVerificationStatus.VERIFIED : AcademicVerificationStatus.INCORRECT,
+            ok ? $"Verified ({ex}, {ey})." : $"Expected ({ex}, {ey}), got ({claimedX}, {claimedY}).");
+    }
+
+    public static AcademicVerificationRecord VerifyOhm(
+        Guid itemId, decimal? u, decimal? i, decimal? r, decimal claimedValue, string claimedUnit, string? evidenceRef = null)
+    {
+        decimal expected;
+        string unit;
+        if (u is { } uv && r is { } rv && i is null && rv != 0) { expected = uv / rv; unit = "A"; }
+        else if (i is { } iv && r is { } rv2 && u is null) { expected = iv * rv2; unit = "V"; }
+        else if (u is { } uv2 && i is { } iv2 && r is null && iv2 != 0) { expected = uv2 / iv2; unit = "Ω"; }
+        else return MakeOracleRecord(itemId, "OHM_LAW", "Physics", "U=I*R", evidenceRef,
+            AcademicVerificationMethod.PHYSICS_OHM_ORACLE, AcademicVerificationStatus.INCONCLUSIVE, "Provide exactly two nonzero values.");
+        var ok = string.Equals(CanonicalUnit(claimedUnit), unit, StringComparison.OrdinalIgnoreCase) && claimedValue == expected;
+        return MakeOracleRecord(itemId, "OHM_LAW", "Physics", "U=I*R", evidenceRef,
+            AcademicVerificationMethod.PHYSICS_OHM_ORACLE,
+            ok ? AcademicVerificationStatus.VERIFIED : AcademicVerificationStatus.INCORRECT,
+            ok ? $"Verified {expected} {unit}." : $"Expected {expected} {unit}, got {claimedValue} {claimedUnit}.");
+    }
+
+    public static AcademicVerificationRecord VerifySeriesCircuit(
+        Guid itemId, decimal r1, decimal r2, decimal? u, decimal claimedReq, string reqUnit,
+        decimal? claimedI = null, string iUnit = "A", string? evidenceRef = null)
+    {
+        if (r1 <= 0 || r2 <= 0)
+            return MakeOracleRecord(itemId, "SERIES_CIRCUIT", "Physics", "R=R1+R2", evidenceRef,
+                AcademicVerificationMethod.PHYSICS_SERIES_ORACLE, AcademicVerificationStatus.INCONCLUSIVE, "Positive resistances required.");
+        var req = r1 + r2;
+        if (CanonicalUnit(reqUnit) != "Ω" || claimedReq != req)
+            return MakeOracleRecord(itemId, "SERIES_CIRCUIT", "Physics", "R=R1+R2", evidenceRef,
+                AcademicVerificationMethod.PHYSICS_SERIES_ORACLE, AcademicVerificationStatus.INCORRECT,
+                $"Expected Req={req} Ω, got {claimedReq} {reqUnit}.");
+        if (u is { } uv)
+        {
+            var ei = uv / req;
+            if (claimedI is not { } ci || CanonicalUnit(iUnit) != "A" || ci != ei)
+                return MakeOracleRecord(itemId, "SERIES_CIRCUIT", "Physics", "R=R1+R2; I=U/R", evidenceRef,
+                    AcademicVerificationMethod.PHYSICS_SERIES_ORACLE, AcademicVerificationStatus.INCORRECT,
+                    $"Expected I={ei} A, got {claimedI} {iUnit}.");
+        }
+        return MakeOracleRecord(itemId, "SERIES_CIRCUIT", "Physics", "R=R1+R2", evidenceRef,
+            AcademicVerificationMethod.PHYSICS_SERIES_ORACLE, AcademicVerificationStatus.VERIFIED,
+            $"Verified Req={req} Ω" + (u is { } v ? $", I={v / req} A." : "."));
+    }
+
+    public static AcademicVerificationRecord VerifyParallelResistors(
+        Guid itemId, decimal r1, decimal r2, decimal claimedReq, string reqUnit = "Ω", string? evidenceRef = null)
+    {
+        if (r1 <= 0 || r2 <= 0)
+            return MakeOracleRecord(itemId, "PARALLEL_RESISTORS", "Physics", "1/R=1/R1+1/R2", evidenceRef,
+                AcademicVerificationMethod.PHYSICS_PARALLEL_ORACLE, AcademicVerificationStatus.INCONCLUSIVE, "Positive resistances required.");
+        var req = (r1 * r2) / (r1 + r2);
+        var ok = CanonicalUnit(reqUnit) == "Ω" && claimedReq == req;
+        return MakeOracleRecord(itemId, "PARALLEL_RESISTORS", "Physics", "1/R=1/R1+1/R2", evidenceRef,
+            AcademicVerificationMethod.PHYSICS_PARALLEL_ORACLE,
+            ok ? AcademicVerificationStatus.VERIFIED : AcademicVerificationStatus.INCORRECT,
+            ok ? $"Verified Req={req} Ω." : $"Expected Req={req} Ω, got {claimedReq} {reqUnit}.");
+    }
+
+    public static AcademicVerificationRecord VerifyElectricPower(
+        Guid itemId, decimal u, decimal i, decimal claimedP, string unit = "W", string? evidenceRef = null)
+    {
+        var ep = u * i;
+        var ok = CanonicalUnit(unit) == "W" && claimedP == ep;
+        return MakeOracleRecord(itemId, "ELECTRIC_POWER", "Physics", "P=U*I", evidenceRef,
+            AcademicVerificationMethod.PHYSICS_POWER_ORACLE,
+            ok ? AcademicVerificationStatus.VERIFIED : AcademicVerificationStatus.INCORRECT,
+            ok ? $"Verified P={ep} W." : $"Expected P={ep} W, got {claimedP} {unit}.");
+    }
+
+    public static AcademicVerificationRecord VerifyElectricEnergy(
+        Guid itemId, decimal powerW, decimal timeH, decimal? claimedKwh, decimal? claimedJ, string? evidenceRef = null)
+    {
+        if (powerW < 0 || timeH < 0)
+            return MakeOracleRecord(itemId, "ELECTRIC_ENERGY", "Physics", "E=P*t", evidenceRef,
+                AcademicVerificationMethod.PHYSICS_ENERGY_ORACLE, AcademicVerificationStatus.INCONCLUSIVE, "Non-negative values required.");
+        var ekwh = (powerW * timeH) / 1000m;
+        var ej = ekwh * 3_600_000m;
+        var ok = (claimedKwh is { } ck && ck == ekwh) && (claimedJ is { } cj && cj == ej);
+        return MakeOracleRecord(itemId, "ELECTRIC_ENERGY", "Physics", "E=P*t", evidenceRef,
+            AcademicVerificationMethod.PHYSICS_ENERGY_ORACLE,
+            ok ? AcademicVerificationStatus.VERIFIED : AcademicVerificationStatus.INCORRECT,
+            ok ? $"Verified {ekwh} kWh = {ej} J." : $"Expected {ekwh} kWh and {ej} J, got {claimedKwh} kWh and {claimedJ} J.");
+    }
 }

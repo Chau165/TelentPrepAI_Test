@@ -320,7 +320,7 @@ public sealed class SourceCoverageManifest
         }
         // Numbers with units (including units inside equations such as U = 8 V, R = 40 Ω).
         foreach (Match match in Regex.Matches(normalized,
-                     @"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*(A|V|ohm|W|J|N|m|cm|mm|km|kg|g|s|h|mol|Pa|Hz|°C|đồng|nghìn đồng)\b",
+                     @"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*(kWh|kW|kVND|A|V|ohm|W|J|N|m|cm|mm|km|kg|g|s|h|mol|Pa|Hz|°C|đồng|nghìn đồng|đ)\b",
                      RegexOptions.IgnoreCase))
             tokens.Add("UNIT:" + match.Groups[1].Value + ":" + match.Groups[2].Value.ToLowerInvariant());
         foreach (Match match in Regex.Matches(normalized, @"\\(?:frac|sqrt|Delta|sum)\b"))

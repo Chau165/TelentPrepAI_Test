@@ -144,7 +144,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var ruleSet = await db.AdmissionRuleSets.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (ruleSet is null) return NotFound("RuleSet");
-            if (ruleSet.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (ruleSet.Status != "DRAFT") return Conflict($"Không thể xuất bản RuleSet đang ở trạng thái {ruleSet.Status}.");
             ruleSet.Status = "PUBLISHED"; ruleSet.PublishedAt = DateTime.UtcNow; ruleSet.PublishedBy = principal!.UserId;
             await SaveOrConflictAsync(db, ct);

@@ -60,13 +60,20 @@ public sealed record BlueprintClaimEvidence(string BlockId, string ClaimText, st
     DateTime? ReviewedAt, string? Note)
 {
     public string Origin { get; init; } = "SOURCE_DERIVED";
+    public string SourceEvidenceStatus { get; init; } = "UNVERIFIED";
+    public string MachineVerifierVersion { get; init; } = "";
+    public string MachineContentHash { get; init; } = "";
     public string HumanReviewStatus => ReviewerDecision;
     public string MachineVerificationStatus => MachineResult;
-    public string AcademicGateStatus => ReviewerDecision == "SUPPORTED" && Origin != "UNVERIFIED" &&
-        MachineResult == "NOT_RUN" && VerificationStatus == "HUMAN_EXCEPTION" &&
-        ReviewHistory.Any(h => h.VerificationStatus == "HUMAN_EXCEPTION" && h.Reviewer == ReviewedBy &&
-            h.ReviewedAt == ReviewedAt && h.Decision == ReviewerDecision && h.Note == Note && h.Origin == Origin)
-        ? "EXCEPTION" : "BLOCKED";
+    public string AcademicGateStatus =>
+        MachineResult == "VERIFIED" && !string.IsNullOrWhiteSpace(MachineVerifierVersion) &&
+        MachineContentHash.Length == 64 && Origin != "UNVERIFIED"
+            ? "VERIFIED"
+            : ReviewerDecision == "SUPPORTED" && Origin != "UNVERIFIED" &&
+              MachineResult == "NOT_RUN" && VerificationStatus == "HUMAN_EXCEPTION" &&
+              ReviewHistory.Any(h => h.VerificationStatus == "HUMAN_EXCEPTION" && h.Reviewer == ReviewedBy &&
+                  h.ReviewedAt == ReviewedAt && h.Decision == ReviewerDecision && h.Note == Note && h.Origin == Origin)
+                ? "EXCEPTION" : "BLOCKED";
     public string VerificationStatus { get; init; } = "";
     public string ProviderName { get; init; } = "DeepTutor";
     public string ModelName { get; init; } = "";

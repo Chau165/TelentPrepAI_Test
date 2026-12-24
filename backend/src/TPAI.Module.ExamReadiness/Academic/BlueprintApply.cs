@@ -30,6 +30,10 @@ public static class BlueprintApply
         var rows = currentHistory[current.Revision - 1].Lessons;
         BlueprintBook.Validate(rows);
         BlueprintPublicationPolicy.RequireCoverage(rows);
+        var ownershipCheck = QuestionOwnershipValidator.ValidateLessons(rows);
+        if (!ownershipCheck.IsValid)
+            throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
+                string.Join("; ", ownershipCheck.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
         foreach (var row in rows)
         {
             LessonQuality.RequireReview(row, staging.ProvenanceV2);
@@ -65,6 +69,10 @@ public static class BlueprintApply
                 var memberLessons = history[member.Revision - 1].Lessons;
                 BlueprintBook.Validate(memberLessons);
                 BlueprintPublicationPolicy.RequireCoverage(memberLessons);
+                var memberOwnership = QuestionOwnershipValidator.ValidateLessons(memberLessons);
+                if (!memberOwnership.IsValid)
+                    throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
+                        string.Join("; ", memberOwnership.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
                 foreach (var row in memberLessons) LessonQuality.RequireReview(row, staging.ProvenanceV2);
                 cohortRows.Add((member, memberLessons));
             }

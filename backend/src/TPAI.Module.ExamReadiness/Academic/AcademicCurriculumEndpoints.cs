@@ -586,6 +586,11 @@ public static class AcademicCurriculumEndpoints
         var question = await db.Questions.FirstOrDefaultAsync(q => q.Id == id, ct);
         if (question is null) return NotFound("Câu hỏi");
         if (!from.Contains(question.ApprovalStatus)) return Conflict($"Không thể chuyển câu hỏi từ trạng thái {question.ApprovalStatus} sang {to}.");
+        if (to == "APPROVED")
+        {
+            if (string.IsNullOrWhiteSpace(question.PromptLatex) || string.IsNullOrWhiteSpace(question.AnswerKeyJson) || !IsValidJson(question.AnswerKeyJson))
+                return Validation("Câu hỏi cần đề bài và answerKeyJson hợp lệ trước khi phê duyệt.");
+        }
         question.ApprovalStatus = to;
         if (to == "APPROVED") { question.ApprovedBy = principal!.UserId; question.ApprovedAt = DateTime.UtcNow; }
         await db.SaveChangesAsync(ct);

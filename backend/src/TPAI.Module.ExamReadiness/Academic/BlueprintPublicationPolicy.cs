@@ -102,10 +102,15 @@ public static class BlueprintPublicationPolicy
     public static void ValidateClaimReview(BlueprintClaimEvidence claim)
     {
         if (!Has(claim.BlockId, 200) || !Has(claim.ClaimText, 100000) || claim.SourceId == Guid.Empty ||
-            claim.MachineResult is not ("NOT_RUN" or "INCORRECT" or "INCONCLUSIVE") || claim.ReviewerDecision is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
+            claim.MachineResult is not ("NOT_RUN" or "VERIFIED" or "INCORRECT" or "INCONCLUSIVE") ||
+            claim.ReviewerDecision is not ("SUPPORTED" or "CONTRADICTED" or "INSUFFICIENT" or "NOT_VERIFIABLE") ||
             claim.ReviewedBy is null || claim.ReviewedBy == Guid.Empty || claim.ReviewedAt is null ||
             claim.ReviewedAt > DateTime.UtcNow.AddMinutes(1) || !Has(claim.Note, 2000))
             throw new AcademicValidationException("Claim cần mã block, nội dung, kết quả người duyệt và dấu vết kiểm toán riêng.");
+        // Prevent human SUPPORTED -> machine VERIFIED conflation without a real verifier record hash.
+        if (claim.MachineResult == "VERIFIED" &&
+            (string.IsNullOrWhiteSpace(claim.MachineVerifierVersion) || claim.MachineContentHash.Length != 64))
+            throw new AcademicValidationException("MachineResult=VERIFIED yêu cầu verifier version và SHA-256 content hash độc lập.");
         if (!AllowedOrigins.Contains(claim.Origin))
             throw new AcademicValidationException("Nguồn gốc claim không được hỗ trợ: " + claim.Origin);
         if (claim.VerificationStatus is { Length: > 0 } status && !AllowedVerificationStatuses.Contains(status))
@@ -119,11 +124,13 @@ public static class BlueprintPublicationPolicy
     public static void ValidateClaimForPublication(BlueprintClaimEvidence claim)
     {
         ValidateClaimReview(claim);
+        if (claim.MachineResult == "INCORRECT")
+            throw new AcademicValidationException("Không thể xuất bản claim đã bị xác minh máy đánh dấu INCORRECT.");
         if (claim.ReviewerDecision != "SUPPORTED")
             throw new AcademicValidationException("Không thể xuất bản khi claim còn mâu thuẫn, thiếu bằng chứng hoặc chưa xác minh.");
         if (claim.Origin == "UNVERIFIED")
             throw new AcademicValidationException("Không thể xuất bản claim có nguồn gốc UNVERIFIED.");
-        if (claim.AcademicGateStatus != "EXCEPTION")
+        if (claim.AcademicGateStatus is not ("VERIFIED" or "EXCEPTION"))
             throw new AcademicValidationException("Chưa có xác minh độc lập hoặc ngoại lệ được ghi nhận.");
     }
 
