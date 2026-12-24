@@ -203,12 +203,84 @@ def _build_block(
     )
 
 
+def ensure_obligation_blocks(
+    blocks: list[Block],
+    chapter: Chapter,
+    manifests: list[dict[str, Any]] | None = None,
+    *,
+    depth: str | None = None,
+    allowed: set[BlockType] | None = None,
+) -> list[Block]:
+    """Guarantee a QUIZ block exists for every EXERCISE assigned to *chapter*.
+
+    Prose mentioning an exercise answer never fulfills the student-assessable
+    quiz obligation. If ``allowed`` explicitly excludes QUIZ, annotate the
+    missing obligation on the first block instead of silently dropping it.
+    """
+    assigned = [
+        str(x)
+        for x in (
+            getattr(chapter, "source_item_ids", None)
+            or (getattr(chapter, "__pydantic_extra__", {}) or {}).get("source_item_ids")
+            or []
+        )
+    ]
+    if not assigned:
+        return blocks
+    ex_ids: list[str] = []
+    if manifests:
+        ex_set = set()
+        for manifest in manifests:
+            for item in manifest.get("items") or []:
+                if item.get("kind") == "EXERCISE" and str(item.get("id") or "") in assigned:
+                    ex_set.add(str(item["id"]))
+        ex_ids = [sid for sid in assigned if sid in ex_set]
+    else:
+        ex_ids = [sid for sid in assigned if sid.startswith("exercise-")]
+    if not ex_ids:
+        return blocks
+
+    quiz_blocks = [b for b in blocks if b.type == BlockType.QUIZ]
+    if quiz_blocks:
+        qb = quiz_blocks[0]
+        cur = [str(x) for x in (qb.params.get("source_item_ids") or [])]
+        merged = list(dict.fromkeys(cur + ex_ids))
+        qb.params["source_item_ids"] = merged
+        qb.params["num_questions"] = max(int(qb.params.get("num_questions") or 1), len(ex_ids))
+        qb.params["obligation_kind"] = "source_exercise_quiz"
+        return blocks
+
+    if allowed is not None and BlockType.QUIZ not in allowed:
+        if blocks:
+            blocks[0].metadata["missing_quiz_obligation_ids"] = ex_ids
+        return blocks
+
+    quiz_block = _build_block(
+        BlockType.QUIZ,
+        {
+            "num_questions": max(1, len(ex_ids)),
+            "source_item_ids": ex_ids,
+            "obligation_kind": "source_exercise_quiz",
+            "transition_in": "Check your understanding with the required source exercises",
+        },
+        chapter,
+        depth=depth,
+    )
+    out = list(blocks)
+    insert_at = len(out)
+    if out and out[-1].type == BlockType.FLASH_CARDS:
+        insert_at = len(out) - 1
+    out.insert(insert_at, quiz_block)
+    return out
+
+
 def _static_plan(
     chapter: Chapter,
     *,
     phase: int,
     depth: str | None = None,
     allowed: set[BlockType] | None = None,
+    manifests: list[dict[str, Any]] | None = None,
 ) -> list[Block]:
     template = _TEMPLATES_V2.get(chapter.content_type) or _TEMPLATES_V2[ContentType.THEORY]
     blocks = [
@@ -216,16 +288,16 @@ def _static_plan(
         for bt, params in template
         if allowed is None or bt == BlockType.SECTION or bt in allowed
     ]
-    if blocks or allowed is None:
-        return blocks
-    return [
-        _build_block(
-            BlockType.SECTION,
-            {"role": "core", "target_words": 1700},
-            chapter,
-            depth=depth,
-        )
-    ]
+    if not blocks and allowed is not None:
+        blocks = [
+            _build_block(
+                BlockType.SECTION,
+                {"role": "core", "target_words": 1700},
+                chapter,
+                depth=depth,
+            )
+        ]
+    return ensure_obligation_blocks(blocks, chapter, manifests, depth=depth, allowed=allowed)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -330,8 +402,9 @@ class SectionArchitect:
         depth: str | None = None,
         allowed: set[BlockType] | None = None,
     ) -> list[Block]:
+        manifests = list(getattr(exploration, "source_manifests", []) or []) if exploration else []
         if not self.llm_enabled:
-            return self.plan_blocks(chapter, depth=depth, allowed=allowed)
+            return _static_plan(chapter, phase=self.phase, depth=depth, allowed=allowed, manifests=manifests)
 
         try:
             system_prompt, user_template = _architect_prompts(language)
@@ -410,7 +483,7 @@ class SectionArchitect:
                 ),
             )
 
-        return blocks
+        return ensure_obligation_blocks(blocks, chapter, manifests, depth=depth, allowed=allowed)
 
 
 def _safe_dict(value: Any) -> dict[str, Any]:
@@ -431,4 +504,5 @@ __all__ = [
     "PLANNER_DEFAULT_BLOCK_TYPES",
     "PagePlanner",
     "SectionArchitect",
+    "ensure_obligation_blocks",
 ]

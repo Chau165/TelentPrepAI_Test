@@ -90,6 +90,25 @@ class QuizGenerator(BlockGenerator):
             for item in required_items:
                 lines.append(f"- {item.get('quote', '')}")
             topic = topic + "\n\n" + "\n".join(lines)
+        # Also inject any chapter-assigned source items into the LLM prompt so
+        # AI practice questions are self-contained and never miss givens.
+        if not required_items and ctx.exploration and getattr(ctx.exploration, "source_manifests", None):
+            from .section import build_obligation_context
+
+            ob_text, _ = build_obligation_context(
+                list(ctx.block.params.get("source_item_ids") or []),
+                list(ctx.exploration.source_manifests or []),
+                max_chars=2400,
+            )
+            if ob_text:
+                topic = (
+                    topic
+                    + "\n\n[Source context — every generated question MUST be self-contained with all concrete numbers/equations needed to solve it; never refer to 'bài C' or 'dữ kiện trên' without repeating them]\n"
+                    + ob_text
+                )
+        recovery_hint = str(ctx.block.params.get("_recovery_hint") or "").strip()
+        if recovery_hint:
+            topic = f"{topic}\n\n[Recovery constraint] {recovery_hint}"
         question_types = [question_type] if question_type else []
 
         # Straight to QuestionPipeline. AgentCoordinator is a documented legacy
@@ -168,6 +187,29 @@ class QuizGenerator(BlockGenerator):
                         if isinstance(questions[idx].get("provenance"), dict):
                             questions[idx]["provenance"]["origin"] = "SOURCE_ADAPTED"
 
+        # Independent grounding & self-containment gate for AI/adapted quizzes.
+        from ..quiz_grounding import validate_quiz_block_grounding
+
+        source_by_id = {str(item.get("id") or ""): item for item in required_items if item.get("id")}
+        grounding = validate_quiz_block_grounding(questions, source_items_by_id=source_by_id)
+        if not grounding["valid"]:
+            bad_reasons = [
+                f"{r['question_id']}:{','.join(r['codes'])}"
+                for r in grounding["question_results"]
+                if not r["valid"]
+            ]
+            raise GenerationFailure(
+                f"invalid_quiz: grounding validation failed ({'; '.join(bad_reasons[:4])})"
+            )
+
+        approved_skill_map = ctx.block.params.get("approved_skill_map") if isinstance(ctx.block.params.get("approved_skill_map"), dict) else {}
+        for q in questions:
+            sids = q.get("source_item_ids") or ([q["source_item_id"]] if q.get("source_item_id") else [])
+            if sids and str(sids[0]) in approved_skill_map:
+                real_skills = [str(s) for s in (approved_skill_map[str(sids[0])] or []) if s]
+                q["primary_skill_ids"] = real_skills
+                q["placement_skill_ids"] = real_skills
+
         return (
             {"questions": questions, "topic": topic},
             anchors[:4],
@@ -177,6 +219,8 @@ class QuizGenerator(BlockGenerator):
                 "failed": summary.get("failed", 0),
                 "kb": ctx.primary_kb,
                 "source_item_ids": [item.get("id", "") for item in required_items],
+                "grounding_warnings": grounding["warnings"],
+                "option_distribution": grounding["option_distribution"],
             },
         )
 

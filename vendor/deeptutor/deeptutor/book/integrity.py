@@ -671,7 +671,8 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
         page_id = str(_get(page, "id", "") or "")
         for index, block in enumerate(_get(page, "blocks", []) or []):
             block_id = str(_get(block, "id", "") or "")
-            block_type = str(_get(block, "type", "") or "")
+            raw_type = _get(block, "type", "")
+            block_type = str(getattr(raw_type, "value", raw_type) or "").casefold()
             payload = _get(block, "payload", {}) or {}
             params = _get(block, "params", {}) or {}
             pointer = f"{page_id}#blocks/{index} ({block_id})"
@@ -691,9 +692,40 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
                                            " ".join(str(question.get(k, "")) for k in ("question", "correct_answer", "explanation"))))
 
     coverage = None
+    obligation_audit = None
+    grounding_warnings: list[str] = []
     if manifest:
+        from .coverage_plan import audit_obligations, build_coverage_plan
+
         coverage = coverage_audit(manifest, candidates)
         blockers.extend(f"source_coverage:{b}" for b in coverage["blockers"])
+        plan = build_coverage_plan(chapters or [], [manifest])
+        obligation_audit = audit_obligations(plan, pages or [])
+        for row in obligation_audit["rows"]:
+            if row["obligation_type"] == "quiz" and row["status"] not in ("EXACT", "EQUIVALENT_VERIFIED"):
+                msg = f"obligation:{row['status']}:{row['kind']}-{row['label'] or row['source_item_id']}:{row['reason']}"
+                if msg not in blockers:
+                    blockers.append(msg)
+
+    # Check quiz grounding & self-containment across all quiz blocks
+    from .quiz_grounding import validate_quiz_block_grounding
+
+    src_by_id = {str(it.get("id") or ""): it for it in (manifest or {}).get("items", []) if it.get("id")}
+    for page in pages or []:
+        page_id = str(_get(page, "id", "") or "")
+        for index, block in enumerate(_get(page, "blocks", []) or []):
+            raw_t = _get(block, "type", "")
+            if str(getattr(raw_t, "value", raw_t) or "").casefold() != "quiz":
+                continue
+            payload = _get(block, "payload", {}) or {}
+            qs = payload.get("questions") if isinstance(payload, dict) else None
+            if not isinstance(qs, list):
+                continue
+            g = validate_quiz_block_grounding(qs, source_items_by_id=src_by_id)
+            grounding_warnings.extend(g["warnings"])
+            for r in g["question_results"]:
+                if not r["valid"]:
+                    blockers.append(f"quiz_grounding:{page_id}/{r['question_id']}:{','.join(r['codes'])}")
 
     ownership = validate_question_ownership(pages or [], chapters or [], manifest=manifest)
     for ov in ownership["violations"]:
@@ -711,8 +743,12 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
         "academic_gate": "ACADEMIC_BLOCKED" if blocked else "NEEDS_REVIEW",
         "academic_blocked": blocked,
         "blockers": blockers,
+        "warnings": list(dict.fromkeys(grounding_warnings)),
         "coverage": ({"covered": coverage["covered"], "required_total": coverage["required_total"],
                       "blocked": coverage["blocked"]} if coverage else None),
+        "obligations": ({"covered": obligation_audit["covered"], "required_total": obligation_audit["required_total"],
+                         "blocked": obligation_audit["blocked"],
+                         "missing_quiz_items": obligation_audit["missing_quiz_items"]} if obligation_audit else None),
         "ownership_violations": len(ownership["violations"]),
         "prerequisite_violations": len(prereq["violations"]),
     }
