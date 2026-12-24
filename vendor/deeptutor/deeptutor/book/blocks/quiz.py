@@ -47,7 +47,17 @@ class QuizGenerator(BlockGenerator):
         all_required = self._required_source_items(ctx)
         if all_required:
             pairs = [(item, self._paired_answer(ctx, item)) for item in all_required]
-            built = self._source_preserving_questions(pairs, num_questions, ctx.block.id)
+            owner_map = dict((ctx.chapter.__pydantic_extra__ or {}).get("item_owners") or {})
+            built = self._source_preserving_questions(
+                pairs,
+                num_questions,
+                ctx.block.id,
+                book_id=ctx.book_id,
+                page_id=ctx.page.id,
+                chapter_id=ctx.chapter.id,
+                owner_map=owner_map,
+                reuse_map=ctx.block.params.get("reuse_map") if isinstance(ctx.block.params.get("reuse_map"), dict) else None,
+            )
             if built is not None:
                 questions, selected = built
                 if quiz_status(questions, len(questions)) != "INVALID":
@@ -211,8 +221,15 @@ class QuizGenerator(BlockGenerator):
         pairs: list[tuple[dict[str, Any], dict[str, Any] | None]],
         num_questions: int,
         block_id: str,
+        *,
+        book_id: str = "",
+        page_id: str = "",
+        chapter_id: str = "",
+        owner_map: dict[str, str] | None = None,
+        reuse_map: dict[str, dict[str, str]] | None = None,
+        generation_version: str = "source-preserving-v2",
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-        """Dựng câu hỏi từ bài gốc + đáp án gốc; None nếu thiếu đáp án bất kỳ bài nào."""
+        """Dựng câu hỏi từ bài gốc + đáp án gốc với định danh chuẩn, tách biệt instance."""
         if not pairs or any(answer is None for _item, answer in pairs):
             return None
         selected = list(pairs)
@@ -220,20 +237,59 @@ class QuizGenerator(BlockGenerator):
             start = int(hashlib.sha256(str(block_id or "").encode("utf-8")).hexdigest()[:8], 16) % len(selected)
             selected = [selected[(start + i) % len(selected)] for i in range(num_questions)]
         questions: list[dict[str, Any]] = []
-        for item, answer in selected:
+        for idx, (item, answer) in enumerate(selected):
             ans = QuizGenerator._answer_text(answer or {})
-            if not ans or not str(item.get("quote") or "").strip():
+            stem = str(item.get("quote") or "").strip()
+            if not ans or not stem:
                 return None
+            item_id = str(item["id"])
+            doc_sha = str(item.get("document_sha256") or "")
+            primary_owner = (owner_map or {}).get(item_id) or str(item.get("primary_owner_chapter_id") or chapter_id or "")
+            placement_ch = str(chapter_id or primary_owner)
+            reuse_info = (reuse_map or {}).get(item_id) or {}
+            if primary_owner and placement_ch and placement_ch != primary_owner:
+                reuse_type = str(reuse_info.get("reuse_type") or "UNJUSTIFIED")
+                reuse_reason = str(reuse_info.get("reuse_reason") or "")
+            else:
+                reuse_type = "PRIMARY"
+                reuse_reason = ""
+            content_hash = hashlib.sha256(
+                f"{item_id}|{stem}|{ans}|{doc_sha}|{generation_version}".encode("utf-8")
+            ).hexdigest()
+            canonical_qid = f"q-{hashlib.sha256(f'{book_id}|{doc_sha}|{item_id}|{generation_version}'.encode('utf-8')).hexdigest()[:12]}"
+            instance_id = f"qi-{hashlib.sha256(f'{book_id}|{page_id}|{block_id}|{canonical_qid}|{idx}'.encode('utf-8')).hexdigest()[:12]}"
+            primary_skills = list(item.get("primary_skill_ids") or [])
+            placement_skills = list(reuse_info.get("placement_skill_ids") or primary_skills)
             questions.append({
-                "question_id": f"{item['id']}-q",
-                "question": str(item.get("quote") or "").strip(),
+                "source_item_id": item_id,
+                "source_item_ids": [item_id],
+                "question_id": canonical_qid,
+                "question_instance_id": instance_id,
+                "primary_owner_chapter_id": primary_owner,
+                "placement_chapter_id": placement_ch,
+                "primary_skill_ids": primary_skills,
+                "placement_skill_ids": placement_skills,
+                "reuse_type": reuse_type,
+                "reuse_reason": reuse_reason,
+                "content_hash": content_hash,
+                "generation_version": generation_version,
+                "provenance": {
+                    "origin": "SOURCE_EXACT",
+                    "document_sha256": doc_sha,
+                    "document_id": str(item.get("document_id") or ""),
+                    "pdf_page": item.get("pdf_page"),
+                    "span": item.get("span"),
+                    "chunk_id": str(item.get("chunk_id") or ""),
+                    "answer_item_id": str((answer or {}).get("id") or ""),
+                    "verification_status": "UNVERIFIED",
+                },
+                "question": stem,
                 "question_type": "written",
                 "options": {},
                 "correct_answer": ans,
                 "explanation": ans,
                 "difficulty": "medium",
                 "concentration": str(item.get("kind") or ""),
-                "source_item_ids": [item["id"]],
             })
         return questions, [item for item, _answer in selected]
 

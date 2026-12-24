@@ -330,12 +330,33 @@ function injectBridge(html: string): string {
  * `colorScheme` is omitted for callers that don't theme (or that want the
  * widget's own declaration to stand alone).
  */
+export function injectCsp(html: string): string {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "'none'";
+  const policy = `default-src 'none'; script-src 'unsafe-inline' ${origin}; style-src 'unsafe-inline' ${origin}; font-src ${origin} data:; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`;
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
+  if (/http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) {
+    return html;
+  }
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/(<head[^>]*>)/i, `$1\n  ${meta}`);
+  }
+  if (html.includes("</head>")) {
+    return html.replace("</head>", `${meta}\n</head>`);
+  }
+  if (/<html[^>]*>/i.test(html)) {
+    return html.replace(/(<html[^>]*>)/i, `$1\n<head>\n  ${meta}\n</head>`);
+  }
+  return `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8">\n  ${meta}\n</head>\n<body>\n${html}\n</body>\n</html>`;
+}
+
 export function prepareIframeHtml(
   html: string,
   colorScheme?: WidgetColorScheme,
 ): string {
   const sanitized = sanitizeIframeHtml(injectKaTeX(html));
-  return injectBridge(
-    colorScheme ? injectColorScheme(sanitized, colorScheme) : sanitized,
-  );
+  const themed = colorScheme ? injectColorScheme(sanitized, colorScheme) : sanitized;
+  return injectBridge(injectCsp(themed));
 }

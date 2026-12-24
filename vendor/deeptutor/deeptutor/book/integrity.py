@@ -179,56 +179,450 @@ def sanitize_learner_text(text):
     return re.sub(r"[ \t]{2,}", " ", cleaned)
 
 
+def _to_fraction(val) -> Fraction | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, Fraction):
+        return val
+    if isinstance(val, int):
+        return Fraction(val)
+    if isinstance(val, float):
+        if val != val or val in (float("inf"), float("-inf")):
+            return None
+        return Fraction(str(val))
+    text = str(val).strip().replace(" ", "").replace(",", ".")
+    if not text:
+        return None
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:/\d+)?", text):
+        try:
+            return Fraction(text)
+        except (ValueError, ZeroDivisionError):
+            return None
+    return None
+
+
+def _norm_unit(unit: str | None) -> str:
+    u = unicodedata.normalize("NFKC", str(unit or "")).strip().replace(" ", "")
+    return {
+        "ohm": "Ω", "ôn": "Ω", "ôm": "Ω", "ω": "Ω",
+        "watt": "W", "ampe": "A", "volt": "V", "joule": "J",
+        "giờ": "h", "gio": "h", "giây": "s", "giay": "s",
+        "kvnd": "kVND", "nghìnđồng": "kVND", "nghindong": "kVND",
+        "vnd": "VND", "đồng": "VND", "dong": "VND", "đ": "VND",
+    }.get(u.casefold(), u)
+
+
+_UNIT_SCALE = {
+    ("kW", "W"): Fraction(1000),
+    ("W", "kW"): Fraction(1, 1000),
+    ("h", "s"): Fraction(3600),
+    ("s", "h"): Fraction(1, 3600),
+    ("kWh", "J"): Fraction(3600000),
+    ("J", "kWh"): Fraction(1, 3600000),
+    ("kVND", "VND"): Fraction(1000),
+    ("VND", "kVND"): Fraction(1, 1000),
+}
+
+
+def convert_unit(value, from_unit: str, to_unit: str) -> Fraction | None:
+    num = _to_fraction(value)
+    if num is None:
+        return None
+    fu, tu = _norm_unit(from_unit), _norm_unit(to_unit)
+    if fu.casefold() == tu.casefold():
+        return num
+    scale = _UNIT_SCALE.get((fu, tu))
+    return num * scale if scale is not None else None
+
+
+def verify_math_parabola(a, xs, claimed_ys, point=None, claimed_on_graph=None) -> dict:
+    fa = _to_fraction(a)
+    if fa is None or fa == 0:
+        return {"status": "INCONCLUSIVE", "oracle": "math_parabola_v1", "reason": "a must be nonzero rational."}
+    if len(xs) != len(claimed_ys):
+        return {"status": "INCORRECT", "oracle": "math_parabola_v1", "reason": "Input/output lengths differ."}
+    expected_ys = []
+    for x, cy in zip(xs, claimed_ys):
+        fx, fcy = _to_fraction(x), _to_fraction(cy)
+        if fx is None or fcy is None:
+            return {"status": "INCONCLUSIVE", "oracle": "math_parabola_v1", "reason": "Non-numeric parabola value."}
+        ey = fa * fx * fx
+        expected_ys.append(str(ey))
+        if ey != fcy:
+            return {"status": "INCORRECT", "oracle": "math_parabola_v1", "expected_ys": expected_ys, "reason": f"At x={fx}, expected y={ey}, got {fcy}."}
+    if point is not None and claimed_on_graph is not None:
+        px, py = _to_fraction(point[0]), _to_fraction(point[1])
+        if px is None or py is None:
+            return {"status": "INCONCLUSIVE", "oracle": "math_parabola_v1", "reason": "Invalid point coordinates."}
+        actual_on = (fa * px * px == py)
+        if bool(claimed_on_graph) != actual_on:
+            return {"status": "INCORRECT", "oracle": "math_parabola_v1", "expected_on_graph": actual_on, "reason": f"Point ({px},{py}) on graph is {actual_on}, claimed {claimed_on_graph}."}
+    return {"status": "VERIFIED", "oracle": "math_parabola_v1", "expected_ys": expected_ys}
+
+
+def verify_quadratic_viete(a, b, c, *, claimed_roots=None, claimed_sum=None, claimed_product=None, claimed_diff_sq=None) -> dict:
+    fa, fb, fc = _to_fraction(a), _to_fraction(b), _to_fraction(c)
+    if fa is None or fb is None or fc is None or fa == 0:
+        return {"status": "INCONCLUSIVE", "oracle": "math_quadratic_viete_v1", "reason": "Invalid quadratic coefficients."}
+    disc = fb * fb - 4 * fa * fc
+    expected_sum = -fb / fa
+    expected_prod = fc / fa
+    expected_diff_sq = expected_sum * expected_sum - 4 * expected_prod
+    derived = {"discriminant": str(disc), "sum": str(expected_sum), "product": str(expected_prod), "diff_sq": str(expected_diff_sq)}
+    if claimed_roots is not None:
+        if disc < 0:
+            return {"status": "INCORRECT", "oracle": "math_quadratic_viete_v1", "derived": derived, "reason": "Negative discriminant has no real roots."}
+        roots_f = [_to_fraction(r) for r in claimed_roots]
+        if any(r is None for r in roots_f) or not roots_f:
+            return {"status": "INCONCLUSIVE", "oracle": "math_quadratic_viete_v1", "derived": derived, "reason": "Unparseable roots."}
+        if any(fa * r * r + fb * r + fc != 0 for r in roots_f):
+            return {"status": "INCORRECT", "oracle": "math_quadratic_viete_v1", "derived": derived, "reason": "Claimed root does not satisfy equation."}
+        if disc > 0 and len({r for r in roots_f}) != 2:
+            return {"status": "INCORRECT", "oracle": "math_quadratic_viete_v1", "derived": derived, "reason": "Distinct real roots expected when discriminant > 0."}
+    for label, claimed, expected in (
+        ("sum", claimed_sum, expected_sum),
+        ("product", claimed_product, expected_prod),
+        ("diff_sq", claimed_diff_sq, expected_diff_sq),
+    ):
+        if claimed is not None:
+            cv = _to_fraction(claimed)
+            if cv is None:
+                return {"status": "INCONCLUSIVE", "oracle": "math_quadratic_viete_v1", "derived": derived, "reason": f"Unparseable {label}."}
+            if cv != expected:
+                return {"status": "INCORRECT", "oracle": "math_quadratic_viete_v1", "derived": derived, "reason": f"{label}: expected {expected}, got {cv}."}
+    return {"status": "VERIFIED", "oracle": "math_quadratic_viete_v1", "derived": derived}
+
+
+def verify_linear_system_2x2(a1, b1, c1, a2, b2, c2, *, claimed_x=None, claimed_y=None) -> dict:
+    vals = [_to_fraction(v) for v in (a1, b1, c1, a2, b2, c2)]
+    if any(v is None for v in vals):
+        return {"status": "INCONCLUSIVE", "oracle": "math_linear_system_2x2_v1", "reason": "Invalid system coefficients."}
+    fa1, fb1, fc1, fa2, fb2, fc2 = vals
+    det = fa1 * fb2 - fa2 * fb1
+    if det == 0:
+        return {"status": "INCONCLUSIVE", "oracle": "math_linear_system_2x2_v1", "reason": "Singular system (det=0)."}
+    ex = (fc1 * fb2 - fc2 * fb1) / det
+    ey = (fa1 * fc2 - fa2 * fc1) / det
+    fx, fy = _to_fraction(claimed_x), _to_fraction(claimed_y)
+    if fx is None or fy is None:
+        return {"status": "INCORRECT", "oracle": "math_linear_system_2x2_v1", "expected": {"x": str(ex), "y": str(ey)}, "reason": "Missing x or y solution."}
+    if fx != ex or fy != ey:
+        return {"status": "INCORRECT", "oracle": "math_linear_system_2x2_v1", "expected": {"x": str(ex), "y": str(ey)}, "reason": f"Expected ({ex}, {ey}), got ({fx}, {fy})."}
+    return {"status": "VERIFIED", "oracle": "math_linear_system_2x2_v1", "expected": {"x": str(ex), "y": str(ey)}}
+
+
+def verify_ohm(*, u=None, i=None, r=None, claimed_value=None, claimed_unit=None) -> dict:
+    fu, fi, fr, cv = _to_fraction(u), _to_fraction(i), _to_fraction(r), _to_fraction(claimed_value)
+    if cv is None:
+        return {"status": "INCORRECT", "oracle": "physics_ohm_v1", "reason": "Missing claimed numeric value."}
+    if fu is not None and fr is not None and fi is None:
+        if fr == 0:
+            return {"status": "INCONCLUSIVE", "oracle": "physics_ohm_v1", "reason": "Zero resistance."}
+        expected, unit = fu / fr, "A"
+    elif fi is not None and fr is not None and fu is None:
+        expected, unit = fi * fr, "V"
+    elif fu is not None and fi is not None and fr is None:
+        if fi == 0:
+            return {"status": "INCONCLUSIVE", "oracle": "physics_ohm_v1", "reason": "Zero current."}
+        expected, unit = fu / fi, "Ω"
+    else:
+        return {"status": "INCONCLUSIVE", "oracle": "physics_ohm_v1", "reason": "Supply exactly two of U, I, R."}
+    if _norm_unit(claimed_unit).casefold() != unit.casefold():
+        return {"status": "INCORRECT", "oracle": "physics_ohm_v1", "expected": f"{expected} {unit}", "reason": f"Unit mismatch: got {claimed_unit!r}, expected {unit!r}."}
+    if cv != expected:
+        return {"status": "INCORRECT", "oracle": "physics_ohm_v1", "expected": f"{expected} {unit}", "reason": f"Expected {expected}, got {cv}."}
+    return {"status": "VERIFIED", "oracle": "physics_ohm_v1", "expected": f"{expected} {unit}"}
+
+
+def verify_series_circuit(r1, r2, *, u=None, claimed_req=None, claimed_req_unit="Ω", claimed_i=None, claimed_i_unit="A") -> dict:
+    f1, f2 = _to_fraction(r1), _to_fraction(r2)
+    if f1 is None or f2 is None or f1 <= 0 or f2 <= 0:
+        return {"status": "INCONCLUSIVE", "oracle": "physics_series_v1", "reason": "Positive resistances required."}
+    req = f1 + f2
+    creq = _to_fraction(claimed_req)
+    if creq is None or _norm_unit(claimed_req_unit) != "Ω" or creq != req:
+        return {"status": "INCORRECT", "oracle": "physics_series_v1", "expected_req": f"{req} Ω", "reason": "Series Req missing, wrong value, or wrong unit."}
+    if u is not None:
+        fu = _to_fraction(u)
+        ei = fu / req if fu is not None else None
+        ci = _to_fraction(claimed_i)
+        if ei is None or ci is None or _norm_unit(claimed_i_unit) != "A" or ci != ei:
+            return {"status": "INCORRECT", "oracle": "physics_series_v1", "expected_req": f"{req} Ω", "expected_i": f"{ei} A", "reason": "Series current missing, wrong value, or wrong unit."}
+        return {"status": "VERIFIED", "oracle": "physics_series_v1", "expected_req": f"{req} Ω", "expected_i": f"{ei} A"}
+    return {"status": "VERIFIED", "oracle": "physics_series_v1", "expected_req": f"{req} Ω"}
+
+
+def verify_parallel_resistors(r1, r2, *, claimed_req=None, claimed_req_unit="Ω") -> dict:
+    f1, f2 = _to_fraction(r1), _to_fraction(r2)
+    if f1 is None or f2 is None or f1 <= 0 or f2 <= 0:
+        return {"status": "INCONCLUSIVE", "oracle": "physics_parallel_v1", "reason": "Positive resistances required."}
+    req = (f1 * f2) / (f1 + f2)
+    creq = _to_fraction(claimed_req)
+    if creq is None or _norm_unit(claimed_req_unit) != "Ω" or creq != req:
+        return {"status": "INCORRECT", "oracle": "physics_parallel_v1", "expected_req": f"{req} Ω", "reason": f"Expected {req} Ω, got {claimed_req} {claimed_req_unit}."}
+    return {"status": "VERIFIED", "oracle": "physics_parallel_v1", "expected_req": f"{req} Ω"}
+
+
+def verify_electric_power(*, u=None, i=None, r=None, claimed_p=None, claimed_unit="W") -> dict:
+    fu, fi, fr, cp = _to_fraction(u), _to_fraction(i), _to_fraction(r), _to_fraction(claimed_p)
+    if cp is None:
+        return {"status": "INCORRECT", "oracle": "physics_power_v1", "reason": "Missing claimed power."}
+    if fu is not None and fi is not None:
+        ep = fu * fi
+    elif fi is not None and fr is not None:
+        ep = fi * fi * fr
+    elif fu is not None and fr is not None and fr != 0:
+        ep = (fu * fu) / fr
+    else:
+        return {"status": "INCONCLUSIVE", "oracle": "physics_power_v1", "reason": "Insufficient power inputs."}
+    if _norm_unit(claimed_unit) != "W":
+        return {"status": "INCORRECT", "oracle": "physics_power_v1", "expected_p": f"{ep} W", "reason": f"Expected unit W, got {claimed_unit!r}."}
+    if cp != ep:
+        return {"status": "INCORRECT", "oracle": "physics_power_v1", "expected_p": f"{ep} W", "reason": f"Expected {ep} W, got {cp} W."}
+    return {"status": "VERIFIED", "oracle": "physics_power_v1", "expected_p": f"{ep} W"}
+
+
+def verify_electric_energy(power_w, time_h, *, claimed_kwh=None, claimed_j=None) -> dict:
+    fp, ft = _to_fraction(power_w), _to_fraction(time_h)
+    if fp is None or ft is None or fp < 0 or ft < 0:
+        return {"status": "INCONCLUSIVE", "oracle": "physics_energy_v1", "reason": "Non-negative W and h required."}
+    expected_kwh = (fp * ft) / Fraction(1000)
+    expected_j = expected_kwh * Fraction(3600000)
+    if claimed_kwh is not None:
+        ck = _to_fraction(claimed_kwh)
+        if ck is None or ck != expected_kwh:
+            return {"status": "INCORRECT", "oracle": "physics_energy_v1", "expected_kwh": str(expected_kwh), "expected_j": str(expected_j), "reason": f"kWh mismatch: expected {expected_kwh}, got {claimed_kwh}."}
+    if claimed_j is not None:
+        cj = _to_fraction(claimed_j)
+        if cj is None or cj != expected_j:
+            return {"status": "INCORRECT", "oracle": "physics_energy_v1", "expected_kwh": str(expected_kwh), "expected_j": str(expected_j), "reason": f"J mismatch: expected {expected_j}, got {claimed_j}."}
+    if claimed_kwh is None and claimed_j is None:
+        return {"status": "INCORRECT", "oracle": "physics_energy_v1", "expected_kwh": str(expected_kwh), "expected_j": str(expected_j), "reason": "No claimed energy values provided."}
+    return {"status": "VERIFIED", "oracle": "physics_energy_v1", "expected_kwh": str(expected_kwh), "expected_j": str(expected_j)}
+
+
+_VALID_REUSE_TYPES = {"PRIMARY", "REVISION", "PREREQUISITE_RECALL", "CUMULATIVE_ASSESSMENT"}
+
+
+def validate_question_ownership(pages, chapters, manifest=None) -> dict:
+    """Kiểm tra quyền sở hữu câu hỏi, trùng lặp nội dung, va chạm ID và tái sử dụng xuyên chương."""
+    violations: list[dict] = []
+    manifest_exercises: set[str] = set()
+    if manifest:
+        for item in manifest.get("items", []):
+            if item.get("kind") == "EXERCISE":
+                manifest_exercises.add(str(item.get("id")))
+
+    seen_instance_ids: dict[str, str] = {}
+    qid_hashes: dict[str, tuple[str, str]] = {}
+    prompt_to_qid: dict[str, tuple[str, str]] = {}
+    item_owners: dict[str, set[str]] = {}
+    owned_items_seen: set[str] = set()
+    total_questions = 0
+
+    def _get(obj, key, default=None):
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        val = getattr(obj, key, default)
+        if val is None and getattr(obj, "__pydantic_extra__", None):
+            return obj.__pydantic_extra__.get(key, default)
+        return val
+
+    for page in pages or []:
+        page_id = str(_get(page, "id", "") or "")
+        page_ch = str(_get(page, "chapter_id", "") or "")
+        for block in _get(page, "blocks", []) or []:
+            block_id = str(_get(block, "id", "") or "")
+            payload = _get(block, "payload", {}) or {}
+            if not isinstance(payload, dict):
+                continue
+            questions = payload.get("questions")
+            if not isinstance(questions, list):
+                continue
+            for qi, q in enumerate(questions):
+                if not isinstance(q, dict):
+                    continue
+                total_questions += 1
+                pointer = f"{page_id}/{block_id}/q{qi}"
+                qid = str(q.get("question_id") or "").strip()
+                instance_id = str(q.get("question_instance_id") or "").strip()
+                src_item_id = str(q.get("source_item_id") or "").strip()
+                if not src_item_id and isinstance(q.get("source_item_ids"), list) and q["source_item_ids"]:
+                    src_item_id = str(q["source_item_ids"][0] or "").strip()
+                owner_ch = str(q.get("primary_owner_chapter_id") or "").strip()
+                placement_ch = str(q.get("placement_chapter_id") or page_ch).strip()
+                reuse_type = str(q.get("reuse_type") or "").strip().upper()
+                reuse_reason = str(q.get("reuse_reason") or "").strip()
+                content_hash = str(q.get("content_hash") or "").strip()
+                prompt_norm = compact(str(q.get("question") or "")).casefold()
+                if not content_hash:
+                    content_hash = f"prompt:{prompt_norm}:{compact(str(q.get('correct_answer') or '')).casefold()}"
+
+                if instance_id:
+                    if instance_id in seen_instance_ids:
+                        violations.append({"code": "DUPLICATE_QUESTION_INSTANCE_ID", "pointer": pointer, "detail": f"question_instance_id {instance_id!r} bị trùng với {seen_instance_ids[instance_id]}."})
+                    else:
+                        seen_instance_ids[instance_id] = pointer
+
+                if qid:
+                    if qid in qid_hashes and qid_hashes[qid][0] != content_hash:
+                        violations.append({"code": "QUESTION_ID_CONTENT_DIVERGENCE", "pointer": pointer, "detail": f"question_id {qid!r} có nội dung khác nhau giữa {qid_hashes[qid][1]} và {pointer}."})
+                    else:
+                        qid_hashes.setdefault(qid, (content_hash, pointer))
+
+                if prompt_norm:
+                    if prompt_norm in prompt_to_qid and prompt_to_qid[prompt_norm][0] != qid:
+                        violations.append({"code": "DUPLICATE_PROMPT_DIFFERENT_ID", "pointer": pointer, "detail": f"Đề bài trùng với {prompt_to_qid[prompt_norm][1]} nhưng khác question_id ({prompt_to_qid[prompt_norm][0]!r} vs {qid!r})."})
+                    else:
+                        prompt_to_qid.setdefault(prompt_norm, (qid, pointer))
+
+                if src_item_id:
+                    owned_items_seen.add(src_item_id)
+                    if owner_ch:
+                        item_owners.setdefault(src_item_id, set()).add(owner_ch)
+                    if owner_ch and placement_ch and placement_ch != owner_ch:
+                        if reuse_type not in (_VALID_REUSE_TYPES - {"PRIMARY"}) or not reuse_reason:
+                            violations.append({"code": "UNJUSTIFIED_CROSS_CHAPTER_REUSE", "pointer": pointer, "detail": f"Câu {src_item_id!r} sở hữu bởi {owner_ch!r} bị đặt sang {placement_ch!r} không có reuse_type/reuse_reason hợp lệ."})
+                    elif not owner_ch and manifest_exercises and src_item_id in manifest_exercises:
+                        violations.append({"code": "MISSING_PRIMARY_OWNER", "pointer": pointer, "detail": f"Câu nguồn {src_item_id!r} thiếu primary_owner_chapter_id."})
+
+                prov = q.get("provenance")
+                if isinstance(prov, dict):
+                    origin = str(prov.get("origin") or "").upper()
+                    if origin == "AI_ADDED" and src_item_id:
+                        violations.append({"code": "CONFLICTING_PROVENANCE", "pointer": pointer, "detail": f"Câu {qid!r} ghi AI_ADDED nhưng vẫn gắn source_item_id {src_item_id!r}."})
+
+    for item_id, owners in item_owners.items():
+        if len(owners) > 1:
+            violations.append({"code": "MULTIPLE_PRIMARY_OWNERS", "pointer": item_id, "detail": f"Mục nguồn {item_id!r} có nhiều chương chủ sở hữu: {sorted(owners)}."})
+
+    if not seen_instance_ids and total_questions > len(qid_hashes) and qid_hashes:
+        violations.append({"code": "LEGACY_DUPLICATE_QUESTION_ID", "pointer": "book", "detail": f"{total_questions} lượt câu hỏi chỉ có {len(qid_hashes)} question_id duy nhất (thiếu question_instance_id và reuse metadata)."})
+
+    for ex_id in sorted(manifest_exercises - owned_items_seen):
+        violations.append({"code": "ORPHAN_SOURCE_EXERCISE", "pointer": ex_id, "detail": f"Bài tập nguồn {ex_id!r} chưa được gán vào câu hỏi nào trong sách."})
+
+    return {
+        "valid": not violations,
+        "total_questions": total_questions,
+        "unique_question_ids": len(qid_hashes),
+        "violations": violations,
+    }
+
+
+def grade_quiz_answer(question: dict, user_answer, *, default_tolerance: float = 0.0) -> dict:
+    """Chấm điểm xác định phía máy chủ; không tin cờ is_correct từ trình duyệt."""
+    qtype = str(question.get("question_type") or "").casefold()
+    expected = question.get("correct_answer")
+    if qtype in ("written", "essay"):
+        return {"is_correct": None, "method": "MANUAL_REVIEW_REQUIRED", "feedback": "Câu tự luận cần giáo viên hoặc tự đối chiếu rubric."}
+    if qtype in ("choice", "single_choice") or (qtype == "concept" and question.get("options")):
+        ok = str(user_answer or "").strip().casefold() == str(expected or "").strip().casefold()
+        return {"is_correct": ok, "method": "EXACT_OPTION", "feedback": "Đúng." if ok else "Chưa đúng."}
+    if qtype == "multiple_choice":
+        if not isinstance(user_answer, list) or not isinstance(expected, list):
+            return {"is_correct": False, "method": "EXACT_OPTION_SET", "feedback": "Định dạng lựa chọn không hợp lệ."}
+        ok = {str(x).strip().casefold() for x in user_answer} == {str(x).strip().casefold() for x in expected}
+        return {"is_correct": ok, "method": "EXACT_OPTION_SET", "feedback": "Đúng." if ok else "Tập lựa chọn chưa khớp."}
+    if qtype == "true_false":
+        def _b(v):
+            if isinstance(v, bool):
+                return v
+            s = str(v or "").strip().casefold()
+            if s in ("true", "đúng", "dung", "1"):
+                return True
+            if s in ("false", "sai", "0"):
+                return False
+            return None
+        ub, eb = _b(user_answer), _b(expected)
+        ok = ub is not None and eb is not None and ub == eb
+        return {"is_correct": ok, "method": "BOOLEAN", "feedback": "Đúng." if ok else "Chưa đúng."}
+    if qtype == "matching":
+        if not isinstance(user_answer, dict) or not isinstance(expected, dict):
+            return {"is_correct": False, "method": "MATCHING_MAP", "feedback": "Cần ánh xạ đầy đủ các cặp."}
+        ok = {k: str(v).strip().casefold() for k, v in user_answer.items()} == {k: str(v).strip().casefold() for k, v in expected.items()}
+        return {"is_correct": ok, "method": "MATCHING_MAP", "feedback": "Đúng." if ok else "Có cặp ghép chưa chính xác."}
+    if qtype in ("numeric", "fill_in", "fill_in_blank", "short_answer"):
+        exp_m = re.fullmatch(r"\s*([+-]?\d+(?:[.,]\d+)?)\s*([^\d\s]*)\s*", str(expected or ""))
+        usr_m = re.fullmatch(r"\s*([+-]?\d+(?:[.,]\d+)?)\s*([^\d\s]*)\s*", str(user_answer or ""))
+        if exp_m and usr_m:
+            ev = _to_fraction(exp_m.group(1))
+            uv = _to_fraction(usr_m.group(1))
+            eu = _norm_unit(question.get("unit") or exp_m.group(2))
+            uu = _norm_unit(usr_m.group(2))
+            if eu and uu.casefold() != eu.casefold():
+                return {"is_correct": False, "method": "NUMERIC_WITH_UNIT", "feedback": f"Sai đơn vị (kỳ vọng {eu})."}
+            tol = _to_fraction(question.get("tolerance", default_tolerance)) or Fraction(0)
+            ok = ev is not None and uv is not None and abs(uv - ev) <= tol
+            return {"is_correct": ok, "method": "NUMERIC_WITH_UNIT", "feedback": "Đúng." if ok else "Giá trị chưa đúng."}
+        ok = compact(str(user_answer or "")).casefold() == compact(str(expected or "")).casefold()
+        return {"is_correct": ok, "method": "NORMALIZED_TEXT", "feedback": "Đúng." if ok else "Chưa đúng."}
+    return {"is_correct": None, "method": "UNSUPPORTED_TYPE", "feedback": "Loại câu hỏi chưa có bộ chấm tự động."}
+
+
 _EXTERNAL_REF = re.compile(
-    r"(?:src|href)\s*=\s*[\"']\s*(?:https?:)?//|url\(\s*[\"']?\s*(?:https?:)?//|javascript\s*:",
+    r"(?:src|href|srcdoc)\s*=\s*[\"']\s*(?:https?:)?//|url\(\s*[\"']?\s*(?:https?:)?//|javascript\s*:|data\s*:\s*text/html|@import\b",
+    re.I,
+)
+
+_HTML_UNSAFE_SINK = re.compile(
+    r"\b(?:window\.(?:parent|top)|parent\.postMessage|localStorage|sessionStorage|document\.cookie|indexedDB|XMLHttpRequest|WebSocket|sendBeacon)\b|\b(?:fetch|eval|Function)\s*\(",
     re.I,
 )
 
 
 def interactive_safety(code, render_type):
-    """Kiểm tra payload hình/tương tác có an toàn để lưu trữ hay không.
-
-    Trả về (an_toàn, [lý do]). HTML tự chứa với script nội bộ vẫn được coi là
-    cần sandbox khi hiển thị, nhưng tài nguyên ngoài, iframe/object/form và
-    javascript: URL bị chặn ngay từ tầng sinh. SVG cấm script, foreignObject
-    và trình xử lý sự kiện.
-    """
+    """Kiểm tra payload hình/tương tác có an toàn để lưu trữ hay không."""
     text = str(code or "")
     kind = str(render_type or "").casefold()
     reasons: list[str] = []
     if not text.strip():
         return False, ["payload rỗng"]
     if kind == "svg":
-        if "<script" in text.casefold():
-            reasons.append("SVG chứa <script>")
-        if "<foreignobject" in text.casefold():
-            reasons.append("SVG chứa <foreignObject>")
+        low = text.casefold()
+        for bad_tag, label in (
+            ("<script", "<script>"),
+            ("<foreignobject", "<foreignObject>"),
+            ("<feimage", "<feImage>"),
+            ("<iframe", "<iframe>"),
+            ("<object", "<object>"),
+            ("<embed", "<embed>"),
+        ):
+            if bad_tag in low:
+                reasons.append(f"SVG chứa {label}")
         if re.search(r"\bon\w+\s*=", text, re.I):
             reasons.append("SVG chứa trình xử lý sự kiện on*")
+        if re.search(r"attributeName\s*=\s*[\"']\s*(?:on\w+|(?:xlink:)?href)\s*[\"']", text, re.I):
+            reasons.append("SVG animate/set thay đổi thuộc tính nguy hiểm")
+        if re.search(r"@import\b|url\(\s*[\"']?\s*(?:https?:)?//|data\s*:\s*text/html|javascript\s*:", text, re.I):
+            reasons.append("SVG chứa CSS/URL nguy hiểm")
         for url in re.findall(r"(?:href|xlink:href)\s*=\s*[\"']([^\"']+)[\"']", text, re.I):
             if not (url.startswith("#") or url.startswith("data:image/")):
                 reasons.append(f"SVG tham chiếu ngoài: {url[:60]}")
     elif kind == "html":
         if _EXTERNAL_REF.search(text):
-            reasons.append("HTML tham chiếu tài nguyên ngoài hoặc javascript:")
+            reasons.append("HTML tham chiếu tài nguyên ngoài, @import, srcdoc hoặc javascript:")
+        if _HTML_UNSAFE_SINK.search(text):
+            reasons.append("HTML truy cập parent/top, storage, mạng hoặc eval/Function")
         low = text.casefold()
-        for tag in ("<iframe", "<object", "<embed", "<form"):
+        for tag in ("<iframe", "<object", "<embed", "<form", "http-equiv=\"refresh\"", "http-equiv='refresh'", "srcdoc="):
             if tag in low:
                 reasons.append(f"HTML chứa {tag}")
-        if "document.cookie" in low:
-            reasons.append("HTML truy cập document.cookie")
     elif kind == "mermaid":
-        if "javascript:" in text.casefold():
-            reasons.append("Mermaid chứa javascript:")
+        low = text.casefold()
+        if "javascript:" in low or "<script" in low:
+            reasons.append("Mermaid chứa javascript: hoặc <script>")
+        if "%%{" in text:
+            reasons.append("Mermaid chứa directive %%{...}%% không an toàn")
         for line in text.splitlines():
-            if line.strip().lower().startswith("click") and re.search(r"https?://", line):
-                reasons.append("Mermaid click tới URL ngoài")
+            stripped = line.strip().lower()
+            if stripped.startswith("click") and (re.search(r"https?://", stripped) or "call " in stripped or "javascript:" in stripped):
+                reasons.append("Mermaid click tới URL/call/javascript không an toàn")
                 break
     else:
         if "javascript:" in text.casefold():
             reasons.append("Payload chứa javascript:")
     return (not reasons), reasons
-
 
 def payload_safety(payload):
     """Đánh giá an toàn cho payload khối figure/interactive/animation."""
@@ -301,6 +695,10 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
         coverage = coverage_audit(manifest, candidates)
         blockers.extend(f"source_coverage:{b}" for b in coverage["blockers"])
 
+    ownership = validate_question_ownership(pages or [], chapters or [], manifest=manifest)
+    for ov in ownership["violations"]:
+        blockers.append(f"ownership:{ov['code']}: {ov['detail']}")
+
     prereq = validate_prerequisites(chapters or [], concept_graph=concept_graph,
                                     hints=hints_from_manifest([manifest]) if manifest else None)
     for violation in prereq["violations"]:
@@ -315,6 +713,7 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
         "blockers": blockers,
         "coverage": ({"covered": coverage["covered"], "required_total": coverage["required_total"],
                       "blocked": coverage["blocked"]} if coverage else None),
+        "ownership_violations": len(ownership["violations"]),
         "prerequisite_violations": len(prereq["violations"]),
     }
 

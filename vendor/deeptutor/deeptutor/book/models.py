@@ -248,7 +248,11 @@ class SourceAnchor(BaseModel):
     snippet: str = ""  # short preview (≤300 chars)
     # ── Bằng chứng nguồn chuẩn (source-first, không phá tương thích cũ) ──
     quote: str = ""  # trích đoạn nguyên văn từ nguồn
+    normalized_quote: str = ""
     pdf_page: int | None = None  # số trang vật lí trong PDF (từ 1)
+    span: dict[str, int] | None = None  # page-local 0-based half-open codepoint offsets
+    span_semantics: str = ""
+    extraction_version: str = ""
     chunk_id: str = ""  # định danh chunk ổn định
     item_id: str = ""  # mục trong SourceContentManifest
     document_id: str = ""  # tên tệp nguồn (không chứa đường dẫn tuyệt đối)
@@ -256,6 +260,7 @@ class SourceAnchor(BaseModel):
     source_document_sha256: str = ""  # bí danh tương thích với bộ kiểm tra cũ
     origin: str = ""  # SOURCE_EXACT | SOURCE_DERIVED | AI_ADDED | TEACHER_AUTHORED | UNKNOWN
     verification_status: str = ""  # UNVERIFIED | NEEDS_REVIEW | VERIFIED (mặc định chưa kiểm chứng)
+    alias_source: str = ""
 
 
 class Chapter(BaseModel):
@@ -541,6 +546,8 @@ class QuizAttempt(BaseModel):
     block_id: str
     page_id: str
     question_id: str = ""
+    canonical_question_id: str = ""
+    question_instance_id: str = ""
     user_answer: str = ""
     # ``None`` = revealed but ungraded. Written answers can only be graded by
     # the reader, and folding "not graded" into "wrong" would both understate

@@ -366,33 +366,15 @@ class SpineSynthesizer(BookAgent):
         # ── Validation passes (uses the raw LLM concept graph) ────────
         raw_graph = _remove_cycles(raw_graph)
         raw_graph = _ensure_full_coverage(chapters, raw_graph)
-        cycle_fallback: dict[str, Any] | None = None
-        try:
-            chapters = _topological_sort(chapters, raw_graph)
-        except ValueError as exc:
-            if "cycle" not in str(exc).casefold():
-                raise
-            # Chu trình ở tầng chương do cạnh prerequisites tường minh mâu
-            # thuẫn với đồ thị khái niệm: bỏ các cạnh tường minh đó cho việc
-            # sắp xếp (giữ trong kiểm toán), vẫn tôn trọng cạnh khái niệm,
-            # rồi để kiểm định ngữ nghĩa phía dưới phán quyết cuối cùng.
-            dropped = [p for chapter in chapters for p in (chapter.prerequisites or [])]
-            cycle_fallback = {
-                "error": str(exc)[:300],
-                "dropped_explicit_prerequisites": dropped,
-                "policy": "concept_graph_edges_only_for_ordering",
-            }
-            for chapter in chapters:
-                chapter.prerequisites = []
-            chapters = _topological_sort(chapters, raw_graph)
+        # Never silently clear chapter prerequisites to hide a cycle.
+        # _topological_sort raises ValueError with a diagnostic cycle path so
+        # the caller triggers explicit regeneration or human review.
+        chapters = _topological_sort(chapters, raw_graph)
 
         for idx, chapter in enumerate(chapters):
             chapter.order = idx
 
         # ── Kiểm định tiên quyết ngữ nghĩa (không chỉ DAG) ────────────
-        # Topo-sort bảo toàn thứ tự theo cạnh LLM khai báo; nếu cạnh/ thứ tự
-        # đảo ngược về sư phạm, dừng lại giữ bằng chứng thay vì lặng lẽ
-        # sắp xếp sai (giống cách xử lý chu trình cứng ở trên).
         if source_manifests is None and exploration is not None:
             source_manifests = list(getattr(exploration, "source_manifests", []) or [])
         from ..prerequisites import hints_from_manifest, validate_prerequisites
@@ -402,30 +384,32 @@ class SpineSynthesizer(BookAgent):
             concept_graph=raw_graph,
             hints=hints_from_manifest(source_manifests or []),
         )
-        if cycle_fallback:
-            prerequisite_audit["fallback"] = cycle_fallback
-            prerequisite_audit.setdefault("warnings", []).append({
-                "code": "CHAPTER_CYCLE_EXPLICIT_PREREQUISITES_DROPPED",
-                "detail": cycle_fallback["error"],
-            })
         if not prerequisite_audit["valid"]:
             details = "; ".join(v["detail"] for v in prerequisite_audit["violations"][:4])
             raise ValueError(f"Semantic prerequisite violation: {details}")
 
-        # ── Gán mục nguồn bắt buộc cho từng chương (hợp đồng sinh nội dung) ──
+        # ── Gán duy nhất một chương chủ sở hữu cho từng mục nguồn ──────
         if source_manifests:
-            from ..source_manifest import anchor_for_item, match_items_to_chapter
+            from ..source_manifest import anchor_for_item, assign_canonical_owners
 
+            ownership = assign_canonical_owners(chapters, source_manifests)
+            owner_lookup = {
+                iid: meta["primary_owner_chapter_id"]
+                for iid, meta in (ownership.get("owners") or {}).items()
+            }
+            by_id: dict[str, dict[str, Any]] = {}
+            for manifest in source_manifests:
+                for item in manifest.get("items", []):
+                    by_id[item["id"]] = item
             for chapter in chapters:
-                matched: list[str] = []
-                for manifest in source_manifests:
-                    matched.extend(
-                        match_items_to_chapter(chapter.title, chapter.learning_objectives, manifest))
-                chapter.source_item_ids = list(dict.fromkeys(matched))
-                by_id: dict[str, dict[str, Any]] = {}
-                for manifest in source_manifests:
-                    for item in manifest.get("items", []):
-                        by_id[item["id"]] = item
+                chapter.__pydantic_extra__ = chapter.__pydantic_extra__ or {}
+                chapter.__pydantic_extra__["item_owners"] = {
+                    iid: owner_lookup[iid] for iid in chapter.source_item_ids if iid in owner_lookup
+                }
+                chapter.__pydantic_extra__["ownership_conflicts"] = [
+                    c for c in (ownership.get("conflicts") or [])
+                    if c.get("item_id") in chapter.source_item_ids
+                ]
                 extra_anchors = [
                     SourceAnchor(**anchor_for_item(by_id[iid], kb_name=by_id[iid].get("kb_name", "")))
                     for iid in chapter.source_item_ids[:6] if iid in by_id

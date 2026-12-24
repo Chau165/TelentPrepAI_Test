@@ -180,6 +180,7 @@ class QuizAttemptRequest(BaseModel):
     page_id: str
     block_id: str
     question_id: str = ""
+    question_instance_id: str = ""
     user_answer: str = ""
     # ``None`` = revealed but not graded (a written answer the reader skipped
     # self-assessing). Distinct from ``False``, which means they got it wrong.
@@ -1296,6 +1297,24 @@ async def quiz_attempt(req: QuizAttemptRequest) -> dict[str, Any]:
         else []
     )
     resolved_question = _focus_check_question(questions, req.question_id, req.block_id)
+    from deeptutor.book.integrity import grade_quiz_answer
+
+    # Never trust client-supplied is_correct for gradable question types.
+    effective_is_correct = req.is_correct
+    grading_method = "CLIENT_UNVERIFIED"
+    canonical_question_id = req.question_id
+    instance_id = req.question_instance_id.strip()
+    if resolved_question is not None:
+        canonical_question_id, question_payload = resolved_question
+        instance_id = instance_id or str(question_payload.get("question_instance_id") or "")
+        graded = grade_quiz_answer(question_payload, req.user_answer)
+        if graded["is_correct"] is not None:
+            effective_is_correct = graded["is_correct"]
+            grading_method = graded["method"]
+        elif str(question_payload.get("question_type") or "").casefold() in ("written", "essay"):
+            # Written items cannot be self-claimed as verified correct via API.
+            effective_is_correct = None
+            grading_method = graded["method"]
     current_progress = resolved.load_progress(req.book_id)
     previous_attempts = len(current_progress.quiz_attempts)
     try:
@@ -1304,8 +1323,10 @@ async def quiz_attempt(req: QuizAttemptRequest) -> dict[str, Any]:
             page_id=req.page_id,
             block_id=req.block_id,
             question_id=req.question_id,
+            canonical_question_id=canonical_question_id,
+            question_instance_id=instance_id,
             user_answer=req.user_answer,
-            is_correct=req.is_correct,
+            is_correct=effective_is_correct,
             page_to_chapter={
                 page.id: page.chapter_id
                 for page in resolved.engine.list_pages(req.book_id)
@@ -1317,10 +1338,12 @@ async def quiz_attempt(req: QuizAttemptRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if len(progress.quiz_attempts) != previous_attempts:
         resolved.learning.save_progress(progress)
-    if req.is_correct is not None and resolved_question is not None and book is not None:
+    if effective_is_correct is not None and resolved_question is not None and book is not None:
         question_id, question = resolved_question
         verified_grade = _verified_choice_grade(question, req.user_answer)
-        trusted_linkage = verified_grade is not None and verified_grade == req.is_correct
+        trusted_linkage = grading_method not in ("CLIENT_UNVERIFIED", "MANUAL_REVIEW_REQUIRED") and (
+            verified_grade is None or verified_grade == effective_is_correct
+        )
         try:
             from deeptutor.services.session import get_sqlite_session_store
 
@@ -1365,8 +1388,8 @@ async def quiz_attempt(req: QuizAttemptRequest) -> dict[str, Any]:
                     explanation=str(question.get("explanation") or ""),
                     difficulty=str(question.get("difficulty") or ""),
                     user_answer=req.user_answer,
-                    is_correct=bool(req.is_correct),
-                    result=is_correct_to_result(bool(req.is_correct)),
+                    is_correct=bool(effective_is_correct),
+                    result=is_correct_to_result(bool(effective_is_correct)),
                     source="book",
                     assessment_type="focus_check",
                     material_id=req.book_id,
@@ -1448,22 +1471,38 @@ async def toggle_bookmark(req: ProgressRequest) -> dict[str, Any]:
 
 
 @router.get("/books/{book_id}/export")
-async def export_book(book_id: str) -> Response:
-    """Download the whole book as a single Markdown file."""
+async def export_book(book_id: str, mode: str = Query(default="final")) -> Response:
+    """Download the whole book as a single Markdown file, respecting the academic gate."""
     engine = _resolve_book_or_404(book_id).engine
     book = engine.load_book(book_id)
     if book is None:
         raise HTTPException(status_code=404, detail="Book not found")
+    metadata = book.metadata if isinstance(book.metadata, dict) else {}
+    academic_gate = str(metadata.get("academic_gate") or metadata.get("academic_status") or "UNVERIFIED")
+    academic_blocked = bool(metadata.get("academic_blocked")) or academic_gate.upper() in ("BLOCKED", "ACADEMIC_BLOCKED")
+    if academic_blocked and mode != "draft":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "ACADEMIC_BLOCKED",
+                "message": "Book is blocked by the academic gate. Pass ?mode=draft for a watermarked review export.",
+                "blockers": list(metadata.get("academic_blockers") or [])[:20],
+            },
+        )
     markdown = await asyncio.to_thread(
         lambda: render_book_markdown(book, engine.load_spine(book_id), engine.list_pages(book_id))
     )
+    if academic_blocked and mode == "draft":
+        banner = "> **DRAFT / ACADEMIC_BLOCKED** — Chưa đạt cổng kiểm định học thuật; không phát hành cho học sinh.\n\n"
+        markdown = banner + markdown
     return Response(
         content=markdown,
         media_type="text/markdown; charset=utf-8",
         headers={
             "Content-Disposition": content_disposition(
                 export_filename(book), disposition="attachment"
-            )
+            ),
+            "X-Academic-Gate": academic_gate,
         },
     )
 

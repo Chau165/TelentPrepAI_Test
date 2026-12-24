@@ -18,9 +18,39 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Iterable
 
-MANIFEST_VERSION = "source-content-manifest-v1"
+MANIFEST_VERSION = "source-content-manifest-v2"
+SPAN_SEMANTICS = "unicode_codepoint_page_local_0based_half_open"
+DEFAULT_EXTRACTION_VERSION = "pymupdf-text-v1"
 
 _KINDS_REQUIRED = {"LEARNING_OBJECTIVE", "FORMULA", "WORKED_EXAMPLE", "EXERCISE", "ANSWER"}
+
+# Footer/note headings that terminate a preceding exercise, example, or answer
+# span without bleeding unrelated prose into the stem.
+_SECTION_STOP_RE = re.compile(
+    r"(?m)^\s*(?:Lưu\s*ý|Sai\s*lầm\s+(?:thường|hay)\s+gặp|Giới\s*hạn\s+mô\s*hình|Ghi\s*nhớ|"
+    r"Đáp\s*án\s+kèm\s+lập\s+luận|Đáp\s*án\s+và\s+đối\s+chiếu|Đáp\s*án\s+đúng|"
+    r"Kết\s*quả\s+mong\s+đợi|Quy\s*tắc\s+kiểm\s+thử|Các\s+kỹ\s+năng\s+đề\s+xuất|"
+    r"Phân\s*loại\s+dữ\s*liệu|Nguồn\s+kiến\s+thức|Nguồn\s+thông\s+tin)\s*[:\n]?"
+)
+
+_ANSWER_TABLE_LINE_RE = re.compile(
+    r"^\s*[A-F]\s+(?:I|U|R|E|P|1/R)(?:\s+tương\s+đương)?\s*="
+)
+
+_FORMULA_RE = re.compile(
+    r"((?:1/)?[A-Za-zÀ-ỹ][\w₁₂₀₁₂²³]*(?:\s*[+\-×·*/]\s*[A-Za-zÀ-ỹ0-9²³₁₂₀]+)*\s*=\s*[^.;\n]{1,80}"
+    r"|1\s*kWh\s*=\s*[\d\s]+J)"
+)
+
+_VI_STOPWORDS = {
+    "của", "cho", "các", "trong", "một", "những", "được", "tính", "bài", "tập",
+    "theo", "hãy", "khi", "với", "trên", "dưới", "này", "hoặc", "như", "nào",
+    "xác", "định", "phải", "cần", "giải", "biết", "đây", "rằng", "để", "từ",
+    "và", "là", "có", "không", "xem", "loại", "mỗi", "hai", "giá", "bán",
+    "tài", "liệu", "nội", "dung", "thực", "tiếp", "song", "trở", "điện",
+    "kiểm", "tra", "kết", "quả", "ví", "dụ", "đơn", "vị", "chúng", "ta",
+    "the", "and", "for", "with", "that", "from", "this", "are", "calculate",
+}
 
 
 def norm_match(value: Any) -> str:
@@ -133,11 +163,13 @@ def build_source_manifest(
     document_id: str,
     document_sha256: str,
     kb_name: str = "",
+    extraction_version: str = DEFAULT_EXTRACTION_VERSION,
 ) -> dict[str, Any]:
     """Dựng manifest từ danh sách văn bản từng trang PDF (trang tính từ 1)."""
     items: list[dict[str, Any]] = []
     ambiguities: list[dict[str, Any]] = []
     page_texts = [str(p or "") for p in pages]
+    page_text_hashes = [hashlib.sha256(p.encode("utf-8")).hexdigest() for p in page_texts]
 
     seen_formula_keys: set[str] = set()
     for page_index, page_text in enumerate(page_texts, start=1):
@@ -145,6 +177,8 @@ def build_source_manifest(
         # ở tiêu đề trước khi liệt kê bài, rồi mới có mục đáp án thật).
         answer_headings = [m.start() for m in re.finditer(r"đáp\s*án", page_text.casefold())]
         answer_section_start = answer_headings[-1] if answer_headings else -1
+        # Phát hiện trang bảng đáp án (ví dụ: Vật lí trang 5) để bỏ qua công thức rời.
+        is_answer_table_page = bool(re.search(r"đáp\s*án\s+và\s+đối\s+chiếu|bài\s*tập\s+đáp\s*án\s+đúng", page_text.casefold()))
         found: list[tuple[int, int, str, str]] = []  # start, end(marker), kind, label
         for kind, pattern, group in _MARKERS:
             for match in pattern.finditer(page_text):
@@ -166,12 +200,21 @@ def build_source_manifest(
             seen_starts.add(entry[0])
             deduped.append(entry)
 
-        for idx, (start, _marker_end, kind, label) in enumerate(deduped):
-            end = deduped[idx + 1][0] if idx + 1 < len(deduped) else min(len(page_text), start + 700)
-            # Đáp án/bài tập kết thúc ở dấu xuống dòng đôi hoặc marker kế tiếp.
+        marker_spans: list[tuple[int, int]] = []
+        for idx, (start, marker_end, kind, label) in enumerate(deduped):
+            raw_end = deduped[idx + 1][0] if idx + 1 < len(deduped) else min(len(page_text), start + 700)
+            stop_match = _SECTION_STOP_RE.search(page_text, pos=marker_end, endpos=raw_end)
+            if stop_match is not None:
+                raw_end = stop_match.start()
+            raw_slice = page_text[start:raw_end]
+            trimmed_right = len(raw_slice.rstrip())
+            if trimmed_right == 0:
+                continue
+            end = start + trimmed_right
             quote = " ".join(page_text[start:end].split())[:700]
             if not quote:
                 continue
+            marker_spans.append((start, end))
             real_kind = "LEARNING_OBJECTIVE" if kind == "SKILL_OBJECTIVE" else kind
             items.append({
                 "id": _stable_id(document_sha256, real_kind, label, page_index, quote),
@@ -181,6 +224,8 @@ def build_source_manifest(
                 "pdf_page": page_index,
                 "quote": quote,
                 "span": {"start": start, "end": end},
+                "span_semantics": SPAN_SEMANTICS,
+                "extraction_version": extraction_version,
                 "chunk_id": _chunk_id(document_sha256, page_index, start, end),
                 "required_tokens": distinctive_tokens(quote),
                 "expected_tokens": [],
@@ -189,7 +234,14 @@ def build_source_manifest(
 
         # Đáp án bảng Vật lí trang 5: dòng bắt đầu bằng chữ cái và phép tính.
         for match in re.finditer(r"(?m)^\s*([A-F])\s+((?:I|U|R|E|P|1/R)[^\n]{2,80})$", page_text):
-            quote = " ".join(match.group(0).split())
+            ans_start = match.start(1)
+            ans_end = match.end(2)
+            while ans_end > ans_start and page_text[ans_end - 1].isspace():
+                ans_end -= 1
+            quote = " ".join(page_text[ans_start:ans_end].split())
+            if ans_end <= ans_start or not quote:
+                continue
+            marker_spans.append((ans_start, ans_end))
             items.append({
                 "id": _stable_id(document_sha256, "ANSWER", match.group(1), page_index, quote),
                 "kind": "ANSWER",
@@ -197,8 +249,10 @@ def build_source_manifest(
                 "required": False,
                 "pdf_page": page_index,
                 "quote": quote,
-                "span": {"start": match.start(), "end": match.end()},
-                "chunk_id": _chunk_id(document_sha256, page_index, match.start(), match.end()),
+                "span": {"start": ans_start, "end": ans_end},
+                "span_semantics": SPAN_SEMANTICS,
+                "extraction_version": extraction_version,
+                "chunk_id": _chunk_id(document_sha256, page_index, ans_start, ans_end),
                 "required_tokens": distinctive_tokens(quote),
                 "expected_tokens": [],
                 "confidence": "medium",
@@ -206,19 +260,21 @@ def build_source_manifest(
 
         # Công thức độc lập: phương trình trên từng dòng, ngoài thân bài tập/
         # ví dụ/đáp án đã được bao phủ bởi các mục tương ứng.
-        marker_spans = [(s, (deduped[i + 1][0] if i + 1 < len(deduped) else len(page_text)))
-                        for i, (s, _e, _k, _l) in enumerate(deduped)]
         offset = 0
         for line in page_text.splitlines(keepends=True):
             line_start = offset
             offset += len(line)
-            if re.match(r"\s*[A-F]\s+(?:I|U|R|E|P|1/R)\s*=", line):
+            if is_answer_table_page or _ANSWER_TABLE_LINE_RE.match(line):
                 continue  # dòng bảng đáp án: đã bao phủ bởi mục ANSWER
-            for match in re.finditer(r"([A-Za-z][\w₁₂₀₁₂]*\s*=\s*[^.;\n]{1,60}|1\s*kWh\s*=\s*[\d\s]+J)", line):
-                absolute = line_start + match.start()
-                if any(start <= absolute < end for start, end in marker_spans):
+            for match in _FORMULA_RE.finditer(line):
+                raw_f = match.group(1)
+                lead_trim = len(raw_f) - len(raw_f.lstrip())
+                trail_trim = len(raw_f) - len(raw_f.rstrip())
+                f_start = line_start + match.start(1) + lead_trim
+                f_end = line_start + match.end(1) - trail_trim
+                if f_end <= f_start or any(s <= f_start < e for s, e in marker_spans):
                     continue
-                quote = " ".join(match.group(1).split())[:160]
+                quote = " ".join(page_text[f_start:f_end].split())[:160]
                 key = norm_match(quote)
                 if len(key) < 4 or key in seen_formula_keys:
                     continue
@@ -230,24 +286,35 @@ def build_source_manifest(
                     "required": True,
                     "pdf_page": page_index,
                     "quote": quote,
-                    "span": {"start": page_text.find(quote[:20]) if quote[:20] in page_text else 0,
-                             "end": 0},
-                    "chunk_id": _chunk_id(document_sha256, page_index, page_text.find(quote[:20]) if quote[:20] in page_text else 0, 0),
+                    "span": {"start": f_start, "end": f_end},
+                    "span_semantics": SPAN_SEMANTICS,
+                    "extraction_version": extraction_version,
+                    "chunk_id": _chunk_id(document_sha256, page_index, f_start, f_end),
                     "required_tokens": distinctive_tokens(quote) or [key],
                     "expected_tokens": [],
                     "confidence": "high",
                 })
 
-        # Định nghĩa chứa đơn vị: tách theo dòng và dấu ";" để không dính
-        # tiêu đề trang. Chỉ bắt buộc khi có token số/công thức kiểm chứng được;
-        # định nghĩa thuần chữ được liệt kê nhưng để người duyệt đối chiếu.
-        for line in page_text.splitlines():
+        # Định nghĩa chứa đơn vị: tách theo dòng và dấu ";" để giữ span chính xác.
+        def_offset = 0
+        for line in page_text.splitlines(keepends=True):
+            line_start = def_offset
+            def_offset += len(line)
             if "có đơn vị" not in line:
                 continue
-            for part in line.split(";"):
-                if "có đơn vị" not in part:
+            part_pos = 0
+            for raw_part in line.split(";"):
+                p_start = line_start + part_pos
+                part_pos += len(raw_part) + 1
+                if "có đơn vị" not in raw_part:
                     continue
-                quote = " ".join(part.split()).strip(" .")[:300]
+                lead = len(raw_part) - len(raw_part.lstrip(" \t\r\n."))
+                trail = len(raw_part) - len(raw_part.rstrip(" \t\r\n."))
+                d_start = p_start + lead
+                d_end = p_start + len(raw_part) - trail
+                if d_end <= d_start:
+                    continue
+                quote = " ".join(page_text[d_start:d_end].split())[:300]
                 if not quote:
                     continue
                 toks = distinctive_tokens(quote)
@@ -258,8 +325,10 @@ def build_source_manifest(
                     "required": bool(toks),
                     "pdf_page": page_index,
                     "quote": quote,
-                    "span": {"start": page_text.find(quote[:40]) if quote[:40] in page_text else 0, "end": 0},
-                    "chunk_id": _chunk_id(document_sha256, page_index, page_text.find(quote[:40]) if quote[:40] in page_text else 0, 0),
+                    "span": {"start": d_start, "end": d_end},
+                    "span_semantics": SPAN_SEMANTICS,
+                    "extraction_version": extraction_version,
+                    "chunk_id": _chunk_id(document_sha256, page_index, d_start, d_end),
                     "required_tokens": toks,
                     "expected_tokens": [],
                     "confidence": "medium",
@@ -267,7 +336,12 @@ def build_source_manifest(
 
         # Hình minh họa.
         for match in re.finditer(r"Hình\s+(\d+)\.\s*([^\n]{0,160})", page_text):
-            quote = " ".join(match.group(0).split())[:240]
+            h_start, h_end = match.start(), match.end()
+            while h_end > h_start and page_text[h_end - 1].isspace():
+                h_end -= 1
+            quote = " ".join(page_text[h_start:h_end].split())[:240]
+            if h_end <= h_start:
+                continue
             items.append({
                 "id": _stable_id(document_sha256, "FIGURE", match.group(1), page_index, quote),
                 "kind": "FIGURE",
@@ -275,8 +349,10 @@ def build_source_manifest(
                 "required": False,
                 "pdf_page": page_index,
                 "quote": quote,
-                "span": {"start": match.start(), "end": match.end()},
-                "chunk_id": _chunk_id(document_sha256, page_index, match.start(), match.end()),
+                "span": {"start": h_start, "end": h_end},
+                "span_semantics": SPAN_SEMANTICS,
+                "extraction_version": extraction_version,
+                "chunk_id": _chunk_id(document_sha256, page_index, h_start, h_end),
                 "required_tokens": distinctive_tokens(quote),
                 "expected_tokens": [],
                 "confidence": "high",
@@ -286,7 +362,14 @@ def build_source_manifest(
         for match in re.finditer(r"([A-Za-zÀ-ỹ0-9 ]{0,40}?)\s+trước\s+([A-Za-zÀ-ỹ0-9 ]{0,40})", page_text):
             if "tiên quyết" in page_text[max(0, match.start() - 200):match.start()].casefold() \
                     or "Skill" in page_text[max(0, match.start() - 40):match.end() + 40]:
-                quote = " ".join(match.group(0).split())[:240]
+                raw_h = match.group(0)
+                lead = len(raw_h) - len(raw_h.lstrip())
+                trail = len(raw_h) - len(raw_h.rstrip())
+                p_start = match.start() + lead
+                p_end = match.end() - trail
+                if p_end <= p_start:
+                    continue
+                quote = " ".join(page_text[p_start:p_end].split())[:240]
                 items.append({
                     "id": _stable_id(document_sha256, "PREREQUISITE_HINT", "", page_index, quote),
                     "kind": "PREREQUISITE_HINT",
@@ -294,8 +377,10 @@ def build_source_manifest(
                     "required": False,
                     "pdf_page": page_index,
                     "quote": quote,
-                    "span": {"start": match.start(), "end": match.end()},
-                    "chunk_id": _chunk_id(document_sha256, page_index, match.start(), match.end()),
+                    "span": {"start": p_start, "end": p_end},
+                    "span_semantics": SPAN_SEMANTICS,
+                    "extraction_version": extraction_version,
+                    "chunk_id": _chunk_id(document_sha256, page_index, p_start, p_end),
                     "required_tokens": distinctive_tokens(quote),
                     "expected_tokens": [],
                     "confidence": "medium",
@@ -317,8 +402,11 @@ def build_source_manifest(
         uniq.setdefault(item["id"], item)
     return {
         "version": MANIFEST_VERSION,
+        "span_semantics": SPAN_SEMANTICS,
+        "extraction_version": extraction_version,
         "document_id": Path(str(document_id)).name,
         "document_sha256": document_sha256,
+        "page_text_sha256": page_text_hashes,
         "kb_name": kb_name,
         "page_count": len(page_texts),
         "items": sorted(uniq.values(), key=lambda i: (i["pdf_page"], i["span"]["start"])),
@@ -409,15 +497,20 @@ def coverage_audit(manifest: dict[str, Any] | None, candidates: Iterable[tuple[s
 
 
 def anchor_for_item(item: dict[str, Any], *, kb_name: str = "") -> dict[str, Any]:
-    """Neo bằng chứng chuẩn cho một mục nguồn: SHA + trang + chunk + trích đoạn gốc."""
+    """Neo bằng chứng chuẩn cho một mục nguồn: SHA + trang + span + chunk + trích đoạn gốc."""
     document_id = Path(str(item.get("document_id") or "")).name
+    span = item.get("span")
     return {
         "kind": "kb",
         "kb_name": kb_name or item.get("kb_name", ""),
         "ref": document_id,
         "snippet": str(item.get("quote", ""))[:300],
         "quote": item.get("quote", ""),
+        "normalized_quote": norm_match(item.get("quote", "")),
         "pdf_page": item.get("pdf_page"),
+        "span": dict(span) if isinstance(span, dict) else None,
+        "span_semantics": item.get("span_semantics") or SPAN_SEMANTICS,
+        "extraction_version": item.get("extraction_version") or DEFAULT_EXTRACTION_VERSION,
         "chunk_id": item.get("chunk_id", ""),
         "item_id": item.get("id", ""),
         "document_id": document_id,
@@ -426,6 +519,108 @@ def anchor_for_item(item: dict[str, Any], *, kb_name: str = "") -> dict[str, Any
         "origin": "SOURCE_EXACT",
         "verification_status": "UNVERIFIED",
     }
+
+
+def _normalize_for_evidence(text: Any) -> str:
+    """Chuẩn hóa unicode, dấu câu nối dòng, ký hiệu Hy Lạp/mũ và khoảng trắng để đối chiếu trích đoạn."""
+    s = unicodedata.normalize("NFKC", str(text or ""))
+    # Gỡ gạch nối ngắt dòng (ví dụ: "điện-\ntrở" -> "điệntrở") trước khi gộp khoảng trắng.
+    s = re.sub(r"-\s*\r?\n\s*", "", s)
+    s = s.replace("−", "-").replace("–", "-").replace("—", "-")
+    s = s.replace("²", "^2").replace("³", "^3")
+    s = s.replace("\\Omega", "Ω").replace("≠", "!=")
+    return " ".join(s.split()).casefold()
+
+
+def normalize_anchors(block: dict[str, Any] | Any) -> list[dict[str, Any]]:
+    """Chuẩn hóa ba bí danh source_anchors > sourceAnchors > params.anchors, giữ nguyên dữ liệu."""
+    if not isinstance(block, dict):
+        if hasattr(block, "model_dump"):
+            block = block.model_dump(mode="json")
+        else:
+            return []
+    sources: list[tuple[str, Any]] = [
+        ("source_anchors", block.get("source_anchors")),
+        ("sourceAnchors", block.get("sourceAnchors")),
+        ("params.anchors", (block.get("params") or {}).get("anchors") if isinstance(block.get("params"), dict) else None),
+    ]
+    out: list[dict[str, Any]] = []
+    for alias_name, raw in sources:
+        if not isinstance(raw, list):
+            continue
+        for entry in raw:
+            if isinstance(entry, dict):
+                copy = dict(entry)
+                copy.setdefault("alias_source", alias_name)
+                out.append(copy)
+    return out
+
+
+def verify_anchor_against_pages(
+    anchor: dict[str, Any] | Any,
+    pages: Iterable[str],
+    *,
+    document_sha256: str,
+    extraction_version: str | None = None,
+) -> dict[str, Any]:
+    """Xác minh neo nguồn đối chiếu trực tiếp văn bản từng trang PDF gốc."""
+    page_list = [str(p or "") for p in pages]
+    if not isinstance(anchor, dict) or not anchor:
+        return {"status": "MISSING_ANCHOR", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": "Anchor is empty or missing."}
+    quote = str(anchor.get("quote") or anchor.get("snippet") or "").strip()
+    if not quote:
+        return {"status": "MISSING_ANCHOR", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": "Anchor has neither quote nor snippet."}
+
+    anchor_sha = str(anchor.get("source_document_sha256") or anchor.get("document_sha256") or "").strip()
+    if not anchor_sha or anchor_sha.lower() != str(document_sha256 or "").lower():
+        return {"status": "WRONG_DOCUMENT_HASH", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": f"Anchor SHA {anchor_sha[:12]} does not match document SHA {str(document_sha256)[:12]}."}
+
+    anchor_ver = str(anchor.get("extraction_version") or "").strip()
+    if extraction_version and anchor_ver and anchor_ver != extraction_version:
+        return {"status": "WRONG_EXTRACTION_VERSION", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": f"Anchor extraction version {anchor_ver!r} != {extraction_version!r}."}
+
+    pdf_page = anchor.get("pdf_page")
+    if type(pdf_page) is not int or not (1 <= pdf_page <= len(page_list)):
+        return {"status": "INVALID_SPAN", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": f"pdf_page {pdf_page!r} out of range 1..{len(page_list)}."}
+
+    page_text = page_list[pdf_page - 1]
+    span = anchor.get("span")
+    q_norm = _normalize_for_evidence(quote)
+    if isinstance(span, dict):
+        s_val = span.get("start")
+        e_val = span.get("end")
+        if e_val == 0:
+            return {
+                "status": "LEGACY_UNBOUNDED_END_ZERO",
+                "confidence": 0.0,
+                "ambiguity_count": 0,
+                "matched_span": None,
+                "reason": "Legacy manifest span uses end=0; requires re-extraction or human review (no fabricated offset).",
+            }
+        if type(s_val) is not int or type(e_val) is not int or not (0 <= s_val < e_val <= len(page_text)):
+            return {"status": "INVALID_SPAN", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": f"Span {span!r} out of bounds for page length {len(page_text)}."}
+        sliced_norm = _normalize_for_evidence(page_text[s_val:e_val])
+        if q_norm == sliced_norm or (len(q_norm) >= 16 and (q_norm in sliced_norm or sliced_norm in q_norm)):
+            return {"status": "VERIFIED_EXACT", "confidence": 1.0, "ambiguity_count": 1, "matched_span": {"start": s_val, "end": e_val}, "reason": "Normalized quote matches page slice at recorded span."}
+        return {"status": "TEXT_MISMATCH", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": "Text at recorded span does not match anchor quote."}
+
+    # Không có span tường minh: tìm khớp chuẩn hóa trên đúng trang
+    p_norm = _normalize_for_evidence(page_text)
+    occurrences = p_norm.count(q_norm) if q_norm else 0
+    if occurrences == 1:
+        pos = page_text.find(quote)
+        matched = {"start": pos, "end": pos + len(quote)} if pos >= 0 else None
+        return {"status": "VERIFIED_EXACT", "confidence": 0.95, "ambiguity_count": 1, "matched_span": matched, "reason": "Unique normalized match on page."}
+    if occurrences > 1:
+        return {"status": "AMBIGUOUS_MATCH", "confidence": 0.4, "ambiguity_count": occurrences, "matched_span": None, "reason": f"Quote appears {occurrences} times on page {pdf_page} without explicit span."}
+
+    q_words = [w for w in re.findall(r"[a-zà-ỹ0-9]+", q_norm) if len(w) >= 2]
+    if q_words:
+        hits = sum(1 for w in q_words if w in p_norm)
+        ratio = hits / len(q_words)
+        if ratio >= 0.75:
+            return {"status": "APPROXIMATE_MATCH", "confidence": round(ratio, 3), "ambiguity_count": 0, "matched_span": None, "reason": f"Approximate token overlap ({ratio:.2f}); requires human review."}
+    return {"status": "TEXT_MISMATCH", "confidence": 0.0, "ambiguity_count": 0, "matched_span": None, "reason": f"Quote not found on page {pdf_page}."}
 
 
 def anchor_from_chunk(chunk: Any) -> dict[str, Any] | None:
@@ -452,19 +647,143 @@ def anchor_from_chunk(chunk: Any) -> dict[str, Any] | None:
     }
 
 
+def _chapter_field(chapter: Any, key: str, default: Any = None) -> Any:
+    if isinstance(chapter, dict):
+        return chapter.get(key, default)
+    val = getattr(chapter, key, default)
+    if val is None and getattr(chapter, "__pydantic_extra__", None):
+        return chapter.__pydantic_extra__.get(key, default)
+    return val
+
+
+def _set_chapter_field(chapter: Any, key: str, value: Any) -> None:
+    if isinstance(chapter, dict):
+        chapter[key] = value
+    else:
+        setattr(chapter, key, value)
+
+
+def _domain_keywords_score(item_text: str, ch_text: str) -> int:
+    """Trọng số chủ đề đặc trưng giúp tránh nhầm bài Parabol với Vi-ét hoặc Ohm với Công suất."""
+    def _fold(s: str) -> str:
+        f = unicodedata.normalize("NFD", s.casefold())
+        f = "".join(ch for ch in f if unicodedata.category(ch) != "Mn").replace("đ", "d")
+        return f
+
+    it = _fold(item_text)
+    ch = _fold(ch_text)
+    topics = [
+        (("parabol", "do thi", "y = ax", "y=ax", "y = 2x", "y=2x", "y = 0,5x", "diem a(", "diem m(", "thuoc do thi"),
+         ("parabol", "do thi", "y = ax", "y=ax", "ham so")),
+        (("vi-et", "viet", "biet thuc", "delta", "Δ", "x^2", "x² - 7x", "x² - 5x", "binh phuong hieu", "tong, tich"),
+         ("vi-et", "viet", "biet thuc", "phuong trinh bac hai", "delta")),
+        (("ve nguoi lon", "ve hoc sinh", "vo va but", "he phuong trinh", "gia mot ve", "hai an", "2x+3y", "3x+2y"),
+         ("he phuong trinh", "lap he", "hai an", "thuc te", "vo va but")),
+        (("dinh luat ohm", "phan tu ohmic", "tinh i.", "tinh u.", "u = 30 v", "i = 0,2 a", "hieu dien the", "cuong do dong dien"),
+         ("dinh luat ohm", "phan tu ohmic", "dai luong dien", "ohm")),
+        (("mac noi tiep", "mac song song", "rtd", "dien tro tuong duong", "r₁ =", "r1 ="),
+         ("noi tiep", "song song", "tuong duong")),
+        (("cong suat", "dien nang", "kwh", "joule", "100 w", "60 w", "p = 12", "u = 12 v và i = 2 a", "3 gio", "2 gio"),
+         ("cong suat", "dien nang", "doi don vi")),
+    ]
+    bonus = 0
+    for item_pats, ch_pats in topics:
+        if any(p in it for p in item_pats) and any(p in ch for p in ch_pats):
+            bonus += 10
+    return bonus
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-zà-ỹ0-9]{2,}", str(text or "").casefold()) if w not in _VI_STOPWORDS and not w.isdigit()}
+
+
+def assign_canonical_owners(
+    chapters: Iterable[Any],
+    manifests: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    """Gán duy nhất một chương chủ sở hữu chính (primary_owner_chapter_id) cho từng mục nguồn.
+
+    Bỏ qua chương overview và các từ dừng tiếng Việt phổ thông để ngăn một bài tập bị
+    nhân bản im lặng sang mọi chương. Trường hợp hòa điểm được ghi vào ``conflicts``.
+    """
+    ch_list = list(chapters or [])
+    eligible = [
+        ch for ch in ch_list
+        if str(getattr(_chapter_field(ch, "content_type", ""), "value", _chapter_field(ch, "content_type", ""))).casefold() != "overview"
+        and "cách đọc" not in str(_chapter_field(ch, "title", "")).casefold()
+        and "phạm vi nội dung" not in str(_chapter_field(ch, "title", "")).casefold()
+    ]
+    if not eligible:
+        eligible = ch_list
+
+    # Làm sạch danh sách sở hữu cũ trước khi gán mới
+    assigned_by_ch: dict[str, list[str]] = {str(_chapter_field(ch, "id", "")): [] for ch in ch_list}
+    owners: dict[str, dict[str, Any]] = {}
+    conflicts: list[dict[str, Any]] = []
+
+    for manifest in manifests or []:
+        doc_sha = str(manifest.get("document_sha256") or "")
+        for item in manifest.get("items", []):
+            if item.get("kind") not in {"EXERCISE", "WORKED_EXAMPLE", "FORMULA"}:
+                continue
+            item_text = str(item.get("quote") or "")
+            item_words = _content_words(item_text)
+            item_tokens = [norm_match(t) for t in (item.get("required_tokens") or []) if len(str(t)) >= 3]
+            scored: list[tuple[int, str, str]] = []
+            for ch in eligible:
+                cid = str(_chapter_field(ch, "id", ""))
+                title = str(_chapter_field(ch, "title", ""))
+                objs = " ".join(str(o) for o in (_chapter_field(ch, "learning_objectives", []) or []))
+                summary = str(_chapter_field(ch, "summary", "") or "")
+                ch_text = f"{title} {objs} {summary}"
+                ch_words = _content_words(ch_text)
+                ch_norm = norm_match(ch_text)
+                score = len(item_words & ch_words) * 2
+                score += _domain_keywords_score(item_text, ch_text)
+                for tok in item_tokens:
+                    if tok in ch_norm:
+                        score += 3
+                scored.append((score, cid, title))
+            scored.sort(key=lambda t: (-t[0], t[1]))
+            if not scored or scored[0][0] <= 0:
+                conflicts.append({"item_id": item["id"], "kind": item["kind"], "label": item.get("label", ""), "reason": "NO_AFFINITY"})
+                continue
+            top_score, owner_cid, owner_title = scored[0]
+            tied = [c for s, c, _t in scored if s == top_score]
+            confidence = "high" if len(tied) == 1 and (len(scored) == 1 or top_score - scored[1][0] >= 4) else ("medium" if len(tied) == 1 else "ambiguous")
+            if len(tied) > 1:
+                conflicts.append({"item_id": item["id"], "kind": item["kind"], "label": item.get("label", ""), "tied_chapters": tied, "score": top_score, "reason": "TIE_REQUIRES_REVIEW"})
+            owners[item["id"]] = {
+                "source_item_id": item["id"],
+                "document_sha256": doc_sha,
+                "kind": item["kind"],
+                "label": item.get("label", ""),
+                "primary_owner_chapter_id": owner_cid,
+                "primary_owner_chapter_title": owner_title,
+                "confidence": confidence,
+                "score": top_score,
+            }
+            assigned_by_ch.setdefault(owner_cid, []).append(item["id"])
+
+    for ch in ch_list:
+        cid = str(_chapter_field(ch, "id", ""))
+        _set_chapter_field(ch, "source_item_ids", list(dict.fromkeys(assigned_by_ch.get(cid, []))))
+    return {"owners": owners, "conflicts": conflicts, "assigned_by_chapter": assigned_by_ch}
+
+
 def match_items_to_chapter(chapter_title: str, objectives: Iterable[str], manifest: dict[str, Any] | None) -> list[str]:
-    """Gán mục nguồn cho chương theo chồng lấp từ khóa + token đơn vị/công thức."""
+    """Gán mục nguồn cho chương theo chồng lấp từ khóa đã lọc từ dừng + trọng số chủ đề."""
     if not manifest:
         return []
     chapter_text = f"{chapter_title} " + " ".join(str(o) for o in objectives)
     haystack = norm_match(chapter_text)
-    words = {w for w in re.findall(r"[a-zà-ỹ]{4,}", chapter_text.casefold())}
+    words = _content_words(chapter_text)
     scored: list[tuple[int, int, str]] = []
     for item in manifest.get("items", []):
         if item["kind"] not in _KINDS_REQUIRED or item["kind"] == "ANSWER":
             continue
-        quote_words = {w for w in re.findall(r"[a-zà-ỹ]{4,}", str(item.get("quote", "")).casefold())}
-        score = len(words & quote_words)
+        quote_words = _content_words(str(item.get("quote", "")))
+        score = len(words & quote_words) * 2 + _domain_keywords_score(str(item.get("quote", "")), chapter_text)
         # Token số-đơn vị trong tiêu đề/mục tiêu chương khớp trực tiếp với mục.
         for token in item.get("required_tokens", []):
             if len(token) >= 3 and norm_match(token) in haystack:
@@ -550,15 +869,20 @@ def build_manifests_for_kbs(kb_names: Iterable[str]) -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "DEFAULT_EXTRACTION_VERSION",
     "MANIFEST_VERSION",
+    "SPAN_SEMANTICS",
     "anchor_for_item",
     "anchor_from_chunk",
+    "assign_canonical_owners",
     "build_manifests_for_kbs",
     "build_source_manifest",
     "coverage_audit",
     "distinctive_tokens",
     "match_items_to_chapter",
     "norm_match",
+    "normalize_anchors",
     "render_manifest_block",
     "required_items",
+    "verify_anchor_against_pages",
 ]
