@@ -81,6 +81,184 @@ public sealed class AcademicIntegrityRepairTests
         Assert.Empty(spine.Chapters[0].LearningObjectives.Values);
     }
 
+    [Theory]
+    [InlineData("bk_64730d34da", "Hàm số y = ax² và đồ thị", "Phương trình bậc hai và biệt thức Δ", "Hệ thức Vi-ét")]
+    [InlineData("bk_bce147ac3d", "Reading Comprehension — School Day", "Grammar — Passive Voice", "Vocabulary Review")]
+    public void Proposed_spine_allows_empty_page_ids_while_confirmed_spine_requires_them(
+        string bookId, string title1, string title2, string title3)
+    {
+        var proposed = Json($$$"""
+        {"spine":{"book_id":"{{{bookId}}}","chapters":[
+          {"id":"ch_1","title":"{{{title1}}}","content_type":"concept","page_ids":[],"prerequisites":[],"prerequisite_ids":[]},
+          {"id":"ch_2","title":"{{{title2}}}","content_type":"concept","page_ids":[],"prerequisites":[],"prerequisite_ids":[]},
+          {"id":"ch_3","title":"{{{title3}}}","content_type":"practice","page_ids":[],"prerequisites":[],"prerequisite_ids":["ch_2"]}
+        ]}}
+        """);
+        var proposedContract = DeepTutorContractNormalizer.NormalizeSpine(proposed, bookId);
+        DeepTutorContractNormalizer.ValidateProposedSpine(proposedContract);
+        var confirmErr = Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ValidateSpineForConfirmation(proposedContract));
+        Assert.Equal("SPINE_SHAPE_INVALID", confirmErr.Code);
+
+        var confirmed = Json($$$"""
+        {"spine":{"book_id":"{{{bookId}}}","chapters":[
+          {"id":"ch_0","title":"Cách đọc cuốn sách này","content_type":"overview","page_ids":["pg_0"],"prerequisites":[],"prerequisite_ids":[]},
+          {"id":"ch_1","title":"{{{title1}}}","content_type":"concept","page_ids":["pg_1"],"prerequisites":[],"prerequisite_ids":[]},
+          {"id":"ch_2","title":"{{{title2}}}","content_type":"concept","page_ids":["pg_2"],"prerequisites":[],"prerequisite_ids":[]},
+          {"id":"ch_3","title":"{{{title3}}}","content_type":"practice","page_ids":["pg_3"],"prerequisites":[],"prerequisite_ids":["ch_2"]}
+        ]}}
+        """);
+        var confirmedContract = DeepTutorContractNormalizer.NormalizeSpine(confirmed, bookId);
+        DeepTutorContractNormalizer.ValidateSpineForConfirmation(confirmedContract);
+    }
+
+    [Fact]
+    public void Proposed_spine_still_rejects_genuinely_invalid_structures()
+    {
+        var empty = DeepTutorContractNormalizer.NormalizeSpine(Json("""{"spine":{"book_id":"bk_1","chapters":[]}}"""), "bk_1");
+        Assert.Equal("SPINE_SHAPE_INVALID", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ValidateProposedSpine(empty)).Code);
+
+        var overviewOnly = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[{"id":"ch_0","title":"Hướng dẫn","content_type":"overview","page_ids":[]}]}}
+        """), "bk_1");
+        Assert.Equal("SPINE_CHAPTER_MISSING", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ValidateProposedSpine(overviewOnly)).Code);
+
+        var duplicateChapterId = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":[]},
+          {"id":"ch_1","title":"Chương B","content_type":"concept","page_ids":[]}
+        ]}}
+        """), "bk_1");
+        Assert.Equal("SPINE_SHAPE_INVALID", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ValidateProposedSpine(duplicateChapterId)).Code);
+
+        var longTitle = new string('A', 151);
+        var badTitle = DeepTutorContractNormalizer.NormalizeSpine(Json($$$"""
+        {"spine":{"book_id":"bk_1","chapters":[{"id":"ch_1","title":"{{{longTitle}}}","content_type":"concept","page_ids":[]}]}}
+        """), "bk_1");
+        Assert.Equal("SPINE_SHAPE_INVALID", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ValidateProposedSpine(badTitle)).Code);
+
+        var duplicatePages = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":["pg_1"]},
+          {"id":"ch_2","title":"Chương B","content_type":"concept","page_ids":["pg_1"]}
+        ]}}
+        """), "bk_1");
+        Assert.Equal("SPINE_PAGE_DUPLICATE", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ValidateProposedSpine(duplicatePages)).Code);
+    }
+
+    [Fact]
+    public void Resolve_chapter_prerequisites_handles_bk_75536e1775_covers_alias_and_non_math_fixtures()
+    {
+        // Scenario A: exact structure from failed book bk_75536e1775
+        var mathSpine = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_75536e1775","chapters":[
+          {"id":"ch_b309bfc4b6","title":"Cách đọc cuốn sách này","content_type":"overview","page_ids":["pg_257e40d2d8"],"prerequisites":[],"prerequisite_ids":[]},
+          {"id":"ch_467dcb90fd","title":"Hàm số y = ax²","content_type":"practice","page_ids":["pg_1fd611e6db"],"prerequisites":[],"prerequisite_ids":[],"covers":["ham_so_bac_hai"]},
+          {"id":"ch_c48db412e5","title":"Phương trình bậc hai một ẩn","content_type":"derivation","page_ids":["pg_4e3e7d4318"],"prerequisites":[],"prerequisite_ids":[],"covers":["phuong_trinh_bac_hai"]},
+          {"id":"ch_52fd828fd2","title":"Hệ thức Vi-ét","content_type":"derivation","page_ids":["pg_585ddf2331"],"prerequisites":["phuong_trinh_bac_hai"],"prerequisite_ids":[],"covers":["he_thuc_viet"]},
+          {"id":"ch_57198fee10","title":"Giải hệ phương trình","content_type":"practice","page_ids":["pg_c1b18e6319"],"prerequisites":["phuong-trinh-bac-hai-mot-an"],"prerequisite_ids":[],"covers":["he_phuong_trinh","kiem_tra_loi_giai"]}
+        ]}}
+        """), "bk_75536e1775");
+        var mathResolved = DeepTutorContractNormalizer.ResolveChapterPrerequisites(mathSpine, [
+            ("ch_467dcb90fd", "pg_1fd611e6db"),
+            ("ch_c48db412e5", "pg_4e3e7d4318"),
+            ("ch_52fd828fd2", "pg_585ddf2331"),
+            ("ch_57198fee10", "pg_c1b18e6319")
+        ]);
+        Assert.Equal(["pg_4e3e7d4318"], mathResolved["ch_52fd828fd2"]);
+        Assert.Equal(["pg_4e3e7d4318"], mathResolved["ch_57198fee10"]);
+        Assert.Empty(mathResolved["ch_467dcb90fd"]);
+
+        // Scenario E: Biology 9 (prerequisite_ids precedence) + English 9 (non-math covers alias)
+        var bioSpine = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_c378117f3f","chapters":[
+          {"id":"ch_b886d15aa1","title":"Alen và ký hiệu trội, lặn","content_type":"concept","page_ids":["pg_b1"],"prerequisites":[],"prerequisite_ids":[],"covers":["alen"]},
+          {"id":"ch_ed665375a1","title":"Kiểu gen và giao tử","content_type":"concept","page_ids":["pg_b2"],"prerequisites":["Alen và ký hiệu trội, lặn"],"prerequisite_ids":["ch_b886d15aa1"],"covers":["kieu_gen"]},
+          {"id":"ch_830266c554","title":"Các phép lai trong nguồn","content_type":"concept","page_ids":["pg_b3"],"prerequisites":["Kiểu gen và giao tử"],"prerequisite_ids":["ch_ed665375a1"],"covers":["phep_lai"]},
+          {"id":"ch_f13eea3a85","title":"Tính tỉ lệ kiểu gen đời con","content_type":"concept","page_ids":["pg_b4"],"prerequisites":["Các phép lai trong nguồn"],"prerequisite_ids":["ch_ed665375a1","ch_830266c554"],"covers":["ti_le_kieu_gen"]}
+        ]}}
+        """), "bk_c378117f3f");
+        var bioResolved = DeepTutorContractNormalizer.ResolveChapterPrerequisites(bioSpine, [
+            ("ch_b886d15aa1", "pg_b1"), ("ch_ed665375a1", "pg_b2"), ("ch_830266c554", "pg_b3"), ("ch_f13eea3a85", "pg_b4")
+        ]);
+        Assert.Equal(["pg_b2", "pg_b3"], bioResolved["ch_f13eea3a85"]);
+
+        var engSpine = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_en9","chapters":[
+          {"id":"ch_g","title":"Passive Voice","content_type":"concept","page_ids":["pg_g"],"prerequisites":[],"covers":["passive_voice"]},
+          {"id":"ch_r","title":"Grammar Review","content_type":"practice","page_ids":["pg_r"],"prerequisites":["passive_voice"],"covers":["review"]}
+        ]}}
+        """), "bk_en9");
+        var engResolved = DeepTutorContractNormalizer.ResolveChapterPrerequisites(engSpine, [("ch_g", "pg_g"), ("ch_r", "pg_r")]);
+        Assert.Equal(["pg_g"], engResolved["ch_r"]);
+    }
+
+    [Fact]
+    public void Resolve_chapter_prerequisites_rejects_missing_ambiguous_overview_self_cycle_and_missing_page()
+    {
+        var staleId = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"A","content_type":"concept","page_ids":["p1"],"prerequisites":["ch_deleted_999"]}
+        ]}}
+        """), "bk_1");
+        var missingIdEx = Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ResolveChapterPrerequisites(staleId, [("ch_1", "p1")]));
+        Assert.Equal("CHAPTER_PREREQUISITE_MISSING", missingIdEx.Code);
+        Assert.Contains("stale_or_unknown_chapter_id", missingIdEx.Diagnostic);
+
+        var ambiguous = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":["p1"],"covers":["ham_so"]},
+          {"id":"ch_2","title":"Chương B","content_type":"concept","page_ids":["p2"],"covers":["ham_so"]},
+          {"id":"ch_3","title":"Chương C","content_type":"concept","page_ids":["p3"],"prerequisites":["ham_so"]}
+        ]}}
+        """), "bk_1");
+        var ambEx = Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ResolveChapterPrerequisites(ambiguous, [("ch_1", "p1"), ("ch_2", "p2"), ("ch_3", "p3")]));
+        Assert.Equal("CHAPTER_PREREQUISITE_AMBIGUOUS", ambEx.Code);
+        Assert.Contains("matchCount=2", ambEx.Diagnostic);
+
+        var overviewTarget = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_0","title":"Hướng dẫn","content_type":"overview","page_ids":["p0"]},
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":["p1"],"prerequisites":["ch_0"]}
+        ]}}
+        """), "bk_1");
+        Assert.Equal("CHAPTER_PREREQUISITE_INVALID", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ResolveChapterPrerequisites(overviewTarget, [("ch_1", "p1")])).Code);
+
+        var selfRef = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":["p1"],"covers":["slug_a"],"prerequisites":["slug_a"]}
+        ]}}
+        """), "bk_1");
+        Assert.Equal("CHAPTER_PREREQUISITE_SELF", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ResolveChapterPrerequisites(selfRef, [("ch_1", "p1")])).Code);
+
+        var cycle = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":["p1"],"prerequisite_ids":["ch_2"]},
+          {"id":"ch_2","title":"Chương B","content_type":"concept","page_ids":["p2"],"prerequisite_ids":["ch_1"]}
+        ]}}
+        """), "bk_1");
+        Assert.Equal("CHAPTER_PREREQUISITE_CYCLE", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ResolveChapterPrerequisites(cycle, [("ch_1", "p1"), ("ch_2", "p2")])).Code);
+
+        var missingPage = DeepTutorContractNormalizer.NormalizeSpine(Json("""
+        {"spine":{"book_id":"bk_1","chapters":[
+          {"id":"ch_1","title":"Chương A","content_type":"concept","page_ids":["p1"]},
+          {"id":"ch_2","title":"Chương B","content_type":"concept","page_ids":["p2"],"prerequisite_ids":["ch_1"]}
+        ]}}
+        """), "bk_1");
+        Assert.Equal("CHAPTER_PREREQUISITE_PAGE_MISSING", Assert.Throws<DeepTutorContractException>(() =>
+            DeepTutorContractNormalizer.ResolveChapterPrerequisites(missingPage, [("ch_2", "p2")])).Code);
+    }
+
     [Fact]
     public void Provenance_keeps_raw_hashes_provider_version_and_field_states()
     {

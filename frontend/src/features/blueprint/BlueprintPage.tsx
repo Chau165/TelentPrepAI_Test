@@ -711,19 +711,44 @@ export function BlueprintPage() {
                   ) : (
                     <div className="bp-actions">
                       {m.status === 'INDEXED' ? (
-                        <Button
-                          onClick={() =>
-                            mutate(
-                              id + '/revisions',
-                              { sourceId: m.id },
-                              2,
-                              'DeepTutor đang đọc tài liệu và soạn bài…',
-                              m.knowledgeBaseName ?? undefined
-                            )
-                          }
-                        >
-                          Sinh bản thiết kế AI
-                        </Button>
+                        <>
+                          <Button
+                            onClick={() =>
+                              mutate(
+                                id + '/revisions',
+                                { sourceId: m.id },
+                                2,
+                                'DeepTutor đang đọc tài liệu và soạn bài…',
+                                m.knowledgeBaseName ?? undefined
+                              )
+                            }
+                          >
+                            Sinh bản thiết kế AI
+                          </Button>
+                          {stoppedFlowJob?.lastError?.includes('ACADEMIC_BLOCKED') && (
+                            <Button
+                              variant="secondary"
+                              onClick={() =>
+                                mutate(
+                                  id + '/revisions',
+                                  {
+                                    sourceId: m.id,
+                                    generationMode: 'REGENERATE_NEW_VERSION',
+                                    generationRequestId:
+                                      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                                        ? crypto.randomUUID()
+                                        : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+                                  },
+                                  2,
+                                  'DeepTutor đang tạo sách mới và soạn bài…',
+                                  m.knowledgeBaseName ?? undefined
+                                )
+                              }
+                            >
+                              Sinh lại sách mới
+                            </Button>
+                          )}
+                        </>
                       ) : (
                         <Button
                           variant="secondary"

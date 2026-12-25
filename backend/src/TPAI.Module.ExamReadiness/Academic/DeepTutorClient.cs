@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace TPAI.Module.ExamReadiness.Academic;
 
@@ -50,12 +51,14 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
 {
     private readonly HttpClient http;
     private readonly DeepTutorOptions options;
+    private readonly ILogger<DeepTutorClient>? logger;
     public TimeSpan PageTimeout => TimeSpan.FromSeconds(Math.Clamp(options.GenerationTimeoutSeconds, 1, 3600));
 
-    public DeepTutorClient(HttpClient http, DeepTutorOptions options)
+    public DeepTutorClient(HttpClient http, DeepTutorOptions options, ILogger<DeepTutorClient>? logger = null)
     {
         this.http = http;
         this.options = options;
+        this.logger = logger;
         // Per-operation timeouts are enforced via CancellationTokenSource (SendOnceAsync);
         // disable HttpClient's default 100s timeout so long generations (minutes per page) are not cut.
         this.http.Timeout = Timeout.InfiniteTimeSpan;
@@ -123,16 +126,37 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
         var createBody = await createResponse.Content.ReadAsStringAsync(ct);
         if ((int)createResponse.StatusCode == 409 || createBody.Contains("already exists", StringComparison.OrdinalIgnoreCase) || createBody.Contains("already_exists", StringComparison.OrdinalIgnoreCase))
             return "ALREADY_EXISTS";
-        throw new DeepTutorUpstreamException($"DeepTutor create KB failed (HTTP {(int)createResponse.StatusCode}): {Redact(Truncate(createBody, 300))}");
+        var (code, detail) = ExtractSafeDiagnostic(createBody);
+        const string operation = "POST /api/knowledge-bases";
+        logger?.LogWarning("DeepTutor upstream failure: operation={Operation} status={Status} code={Code} detail={Detail}",
+            operation, (int)createResponse.StatusCode, code, detail);
+        throw new DeepTutorUpstreamException($"DeepTutor create KB failed (HTTP {(int)createResponse.StatusCode}): {Redact(Truncate(createBody, 300))}")
+        {
+            StatusCode = createResponse.StatusCode,
+            Operation = operation,
+            UpstreamCode = code,
+            SafeDiagnostic = detail
+        };
     }
 
     public async Task UploadToExistingKbAsync(string kbName, string filePath, string originalFileName, CancellationToken ct)
     {
-        using var uploadResponse = await SendAsync(() => BuildMultipart(kbName, filePath, originalFileName, includeName: false), HttpMethod.Post, $"/api/knowledge-bases/{Uri.EscapeDataString(kbName)}/upload", ct);
+        var path = $"/api/knowledge-bases/{Uri.EscapeDataString(kbName)}/upload";
+        using var uploadResponse = await SendAsync(() => BuildMultipart(kbName, filePath, originalFileName, includeName: false), HttpMethod.Post, path, ct);
         if (!uploadResponse.IsSuccessStatusCode)
         {
             var body = await uploadResponse.Content.ReadAsStringAsync(ct);
-            throw new DeepTutorUpstreamException($"DeepTutor upload failed (HTTP {(int)uploadResponse.StatusCode}): {Redact(Truncate(body, 300))}");
+            var (code, detail) = ExtractSafeDiagnostic(body);
+            var operation = $"POST {path}";
+            logger?.LogWarning("DeepTutor upstream failure: operation={Operation} status={Status} code={Code} detail={Detail}",
+                operation, (int)uploadResponse.StatusCode, code, detail);
+            throw new DeepTutorUpstreamException($"DeepTutor upload failed (HTTP {(int)uploadResponse.StatusCode}): {Redact(Truncate(body, 300))}")
+            {
+                StatusCode = uploadResponse.StatusCode,
+                Operation = operation,
+                UpstreamCode = code,
+                SafeDiagnostic = detail
+            };
         }
     }
 
@@ -174,49 +198,52 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
             depth = "standard"
         };
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books", ct, generation: true);
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, "POST /api/books", ct);
     }
 
     public async Task<JsonElement> ConfirmProposalAsync(string bookId, JsonElement proposal, CancellationToken ct)
     {
         var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, proposal });
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/confirm-proposal", ct, generation: true);
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, "POST /api/books/confirm-proposal", ct);
     }
 
     public async Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false)
     {
         var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, spine, auto_compile = autoCompile });
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/confirm-spine", ct, generation: true);
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, "POST /api/books/confirm-spine", ct);
     }
 
     public async Task<JsonElement?> GetBookAsync(string bookId, CancellationToken ct)
     {
-        using var response = await SendAsync(() => null, HttpMethod.Get, $"/api/books/{Uri.EscapeDataString(bookId)}", ct);
+        var path = $"/api/books/{Uri.EscapeDataString(bookId)}";
+        using var response = await SendAsync(() => null, HttpMethod.Get, path, ct);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, $"GET {path}", ct);
     }
 
     public async Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct)
     {
-        using var response = await SendAsync(() => null, HttpMethod.Get, $"/api/books/{Uri.EscapeDataString(bookId)}/spine", ct);
+        var path = $"/api/books/{Uri.EscapeDataString(bookId)}/spine";
+        using var response = await SendAsync(() => null, HttpMethod.Get, path, ct);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, $"GET {path}", ct);
     }
 
     public async Task<JsonElement> CompilePageAsync(string bookId, string pageId, CancellationToken ct)
     {
         var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, page_id = pageId });
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/compile-page", ct, generation: true);
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, "POST /api/books/compile-page", ct);
     }
 
     public async Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct)
     {
-        using var response = await SendAsync(() => null, HttpMethod.Get, $"/api/books/{Uri.EscapeDataString(bookId)}/pages/{Uri.EscapeDataString(pageId)}", ct);
+        var path = $"/api/books/{Uri.EscapeDataString(bookId)}/pages/{Uri.EscapeDataString(pageId)}";
+        using var response = await SendAsync(() => null, HttpMethod.Get, path, ct);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        return await ReadJsonOrThrowAsync(response, ct);
+        return await ReadJsonOrThrowAsync(response, $"GET {path}", ct);
     }
 
     /// <summary>Send with the shared service session; on 401 the session is refreshed once and the request resent (request was rejected before processing).</summary>
@@ -285,12 +312,55 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
         }
     }
 
-    private static async Task<JsonElement> ReadJsonOrThrowAsync(HttpResponseMessage response, CancellationToken ct)
+    private async Task<JsonElement> ReadJsonOrThrowAsync(HttpResponseMessage response, string operation, CancellationToken ct)
     {
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new DeepTutorUpstreamException($"DeepTutor HTTP {(int)response.StatusCode}") { StatusCode = response.StatusCode };
+        {
+            var (code, detail) = ExtractSafeDiagnostic(body);
+            logger?.LogWarning("DeepTutor upstream failure: operation={Operation} status={Status} code={Code} detail={Detail}",
+                operation, (int)response.StatusCode, code, detail);
+            throw new DeepTutorUpstreamException($"DeepTutor HTTP {(int)response.StatusCode} ({operation})")
+            {
+                StatusCode = response.StatusCode,
+                Operation = operation,
+                UpstreamCode = code,
+                SafeDiagnostic = detail
+            };
+        }
         return JsonDocument.Parse(body).RootElement.Clone();
+    }
+
+    private static (string? Code, string? Detail) ExtractSafeDiagnostic(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return (null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (null, null);
+            string? code = TryReadSafeField(root, "code");
+            string? detail = TryReadSafeField(root, "detail")
+                ?? TryReadSafeField(root, "error")
+                ?? TryReadSafeField(root, "message");
+            if (detail is null && root.TryGetProperty("detail", out var detailObj) && detailObj.ValueKind == JsonValueKind.Object)
+            {
+                code ??= TryReadSafeField(detailObj, "code");
+                detail = TryReadSafeField(detailObj, "message") ?? TryReadSafeField(detailObj, "error");
+            }
+            return (code, detail);
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? TryReadSafeField(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out var val) || val.ValueKind != JsonValueKind.String) return null;
+        var text = val.GetString()?.Trim();
+        return string.IsNullOrEmpty(text) ? null : Redact(Truncate(text, 300));
     }
 
     private static string GuessMediaType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
@@ -320,6 +390,9 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
 public sealed class DeepTutorUpstreamException(string message) : Exception(message)
 {
     public HttpStatusCode? StatusCode { get; init; }
+    public string? Operation { get; init; }
+    public string? UpstreamCode { get; init; }
+    public string? SafeDiagnostic { get; init; }
 }
 
 public sealed class DeepTutorConfigurationException(string message) : HttpRequestException(message);

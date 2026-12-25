@@ -632,6 +632,18 @@ public static class BlueprintBook
         BlueprintPublicationPolicy.RequireBookGateNotBlocked(
             Field(metadata, "academic_status"), Field(metadata, "academic_gate"));
     }
+
+    private static bool IsSpineAlreadyConfirmedUpstream(DeepTutorSpineContract spine, JsonElement bookPayload)
+    {
+        var substantive = spine.Chapters.Where(c => c.ContentType != "overview").ToArray();
+        if (substantive.Length == 0 || substantive.Any(c => c.PageIds.Length == 0)) return false;
+        var status = Field(bookPayload, "status");
+        if (status == "compiling") return true;
+        return status == "ready"
+            && bookPayload.TryGetProperty("metadata", out var metadata)
+            && metadata.ValueKind == JsonValueKind.Object
+            && metadata.TryGetProperty("lazy_compile", out _);
+    }
     private static DeepTutorFieldState ParseFieldState(string value) =>
         Enum.TryParse<DeepTutorFieldState>(value, ignoreCase: true, out var state) ? state : DeepTutorFieldState.Missing;
     private static Guid StablePageId(Guid jobId, string pageId) =>
@@ -972,7 +984,7 @@ public static class BlueprintBook
             job.BlueprintRevision = flow.Revision + 1;
             job.SourceId = m.Id;
             job.SourceHash = m.Sha256;
-            job.Status = "RUNNING"; job.LastError = null; job.LastFailureKind = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
+            job.Status = "RUNNING"; job.LastError = null; job.LastFailureKind = null; job.LastErrorCode = null; job.LastOperation = null; job.LastHttpStatus = null; job.KnowledgeBaseName = m.KnowledgeBaseName;
             await staging.SaveJobAsync(job, ct);
             if (!(await ingestion.GetKnowledgeHealthAsync(ct)).Healthy || !(await ai.GetBooksHealthAsync(ct)).Healthy)
                 throw new AcademicValidationException("DeepTutor chưa sẵn sàng. Kiểm tra dịch vụ rồi thử lại.");
@@ -1000,9 +1012,17 @@ public static class BlueprintBook
                 var proposed = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("DeepTutor chưa trả đề cương để rà soát.");
                 var proposedSpine = DeepTutorContractNormalizer.NormalizeSpine(proposed, book);
                 if (staging.StrictContractDiagnostics)
-                    DeepTutorContractNormalizer.ValidateSpineForConfirmation(proposedSpine);
-                // API đã ghim chỉ xếp trang chạy nền khi auto_compile=true.
-                await ai.ConfirmSpineAsync(book, proposedSpine.Payload, ct, autoCompile: false);
+                {
+                    DeepTutorContractNormalizer.ValidateProposedSpine(proposedSpine);
+                    DeepTutorContractNormalizer.ValidateChapterPrerequisites(proposedSpine);
+                }
+                var alreadyConfirmedUpstream = proposedSpine.Chapters.Where(c => c.ContentType != "overview").Any()
+                    && proposedSpine.Chapters.Where(c => c.ContentType != "overview").All(c => c.PageIds.Length > 0)
+                    && (await ai.GetBookAsync(book, ct)) is { } currentBook
+                    && IsSpineAlreadyConfirmedUpstream(proposedSpine, DeepTutorContractNormalizer.NormalizeBook(currentBook).Payload);
+                if (!alreadyConfirmedUpstream)
+                    // API đã ghim chỉ xếp trang chạy nền khi auto_compile=true.
+                    await ai.ConfirmSpineAsync(book, proposedSpine.Payload, ct, autoCompile: false);
                 job.Stage = "SPINE_CONFIRMED"; await staging.SaveJobAsync(job, ct);
             }
             var spine = await ai.GetSpineAsync(book, ct) ?? throw new AcademicValidationException("Chưa có cấu trúc sách.");
@@ -1026,6 +1046,10 @@ public static class BlueprintBook
             var pageIds = pages.Select(x => x.page).ToList();
             if (pageIds.Distinct().Count() != pageIds.Count || (job.PageIds.Count > 0 && !job.PageIds.SequenceEqual(pageIds)))
                 throw new AcademicValidationException("Danh sách trang DeepTutor bị trùng hoặc đã thay đổi. Cần rà soát trước khi tiếp tục.");
+            // Resolve & validate chapter prerequisites deterministically BEFORE starting expensive page compilation.
+            var resolvedPrerequisites = DeepTutorContractNormalizer.ResolveChapterPrerequisites(
+                normalizedSpine,
+                pages.Select(x => (Field(x.ch, "id"), x.page)).ToArray());
             job.PageIds = pageIds;
             job.Stage = "COMPILING_PAGES";
             job.BlueprintPageCheckpoints ??= [];
@@ -1076,14 +1100,9 @@ public static class BlueprintBook
                 var chapter = Field(ch, "title");
                 var taxonomy = PageTaxonomy(payload, ch, flow.Subject, m.KnowledgeBaseName!);
                 var objective = string.Join("\n", taxonomy.Objectives);
-                var requires = Strings(ch, "prerequisites").Select(reference =>
-                {
-                    var referenced = chapters.Where(c => Field(c, "id") == reference).ToArray();
-                    if (referenced.Length == 0)
-                        referenced = chapters.Where(c => Field(c, "title").Trim().Equals(reference.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
-                    if (referenced.Length != 1) throw new AcademicValidationException("Không xác định duy nhất chương tiên quyết: " + reference);
-                    return ids[pages.Last(x => Field(x.ch, "id") == Field(referenced[0], "id")).page];
-                }).ToArray();
+                var requires = resolvedPrerequisites.TryGetValue(Field(ch, "id"), out var targetPages)
+                    ? targetPages.Select(targetPage => ids[targetPage]).Distinct().ToArray()
+                    : [];
                 var anchors = BookContentExtractor.ExtractLessons(ch).First().Citations;
                 var citationValues = lesson.Citations.Concat(anchors).Distinct(StringComparer.OrdinalIgnoreCase)
                     .Where(value => value != m.KnowledgeBaseName);
@@ -1186,6 +1205,7 @@ public static class BlueprintBook
             job.Status = ex is DeepTutorConfigurationException ? "BLOCKED" : "FAILED";
             job.LastError = ex switch
             {
+                DeepTutorContractException contract => $"[{contract.Code}] {contract.Message}",
                 DeepTutorPageFailureException => ex.Message,
                 AcademicValidationException => ex.Message,
                 OperationCanceledException when ct.IsCancellationRequested => "Đã hủy chờ DeepTutor. Có thể thử lại để tiếp tục.",
@@ -1194,8 +1214,24 @@ public static class BlueprintBook
                     => "Lỗi xác thực DeepTutor. Kiểm tra tài khoản dịch vụ.",
                 DeepTutorUpstreamException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
                     => "DeepTutor giới hạn yêu cầu. Thử lại sau.",
+                DeepTutorUpstreamException upstream when upstream.StatusCode is { } sc
+                    => $"DeepTutor lỗi phản hồi (HTTP {(int)sc}{(string.IsNullOrWhiteSpace(upstream.Operation) ? "" : $" · {upstream.Operation}")}).",
+                DeepTutorUpstreamException
+                    => "DeepTutor lỗi phản hồi. Thử lại sau.",
                 _ => "DeepTutor chưa cung cấp đủ nội dung hợp lệ."
             };
+            job.LastErrorCode = ex switch
+            {
+                DeepTutorContractException contract => contract.Code,
+                DeepTutorUpstreamException upstream => upstream.UpstreamCode,
+                _ => null
+            };
+            job.LastOperation = ex switch
+            {
+                DeepTutorUpstreamException upstream when !string.IsNullOrWhiteSpace(upstream.Operation) => upstream.Operation,
+                _ => job.Stage
+            };
+            job.LastHttpStatus = ex is DeepTutorUpstreamException { StatusCode: { } statusCode } ? (int)statusCode : null;
             job.LastFailureKind = ex switch
             {
                 DeepTutorConfigurationException => "CONFIGURATION",

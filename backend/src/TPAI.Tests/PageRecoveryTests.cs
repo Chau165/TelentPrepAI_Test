@@ -154,24 +154,132 @@ public sealed class PageRecoveryTests : IDisposable
         Assert.Equal(0, engine.Compiles);
     }
 
+    [Fact]
+    public async Task Two_stage_spine_lifecycle_confirms_with_auto_compile_false_maps_prerequisite_ids_and_reconciles()
+    {
+        engine.SimulateTwoStageSpine = true;
+        engine.BookStatus = "spine_ready";
+        engine.Failure = "rate_limit";
+        engine.FailingPage = "pg_1";
+        engine.States = new(["partial"]);
+
+        await Assert.ThrowsAnyAsync<AcademicValidationException>(() => Run());
+        Assert.Equal(1, engine.ConfirmSpineCalls);
+        Assert.False(engine.LastAutoCompile);
+        Assert.Equal("COMPILING_PAGES", Job().Stage);
+
+        engine.Failure = null;
+        var lessons = await Run();
+        Assert.Equal(1, engine.ConfirmSpineCalls);
+        Assert.Equal(2, lessons.Length);
+        Assert.Equal("COMPLETED", Job().Status);
+        var ch1Lesson = lessons.Single(l => l.Page == "pg_1");
+        var ch2Lesson = lessons.Single(l => l.Page == "pg_2");
+        Assert.Contains(ch1Lesson.Id, ch2Lesson.Requires);
+    }
+
+    [Fact]
+    public async Task Contract_failure_preserves_code_and_stage_in_job_manifest()
+    {
+        engine.OverviewOnlySpine = true;
+        var ex = await Assert.ThrowsAsync<DeepTutorContractException>(() => Run());
+        Assert.Equal("SPINE_CHAPTER_MISSING", ex.Code);
+        var job = Job();
+        Assert.Equal("FAILED", job.Status);
+        Assert.Equal("ACADEMIC_VALIDATION", job.LastFailureKind);
+        Assert.Equal("SPINE_CHAPTER_MISSING", job.LastErrorCode);
+        Assert.Equal("PROPOSAL_CONFIRMED", job.LastOperation);
+        Assert.StartsWith("[SPINE_CHAPTER_MISSING]", job.LastError);
+    }
+
+    [Fact]
+    public async Task Upstream_json_error_preserves_operation_status_code_and_safe_diagnostic()
+    {
+        engine.SimulateTwoStageSpine = true;
+        engine.ConfirmSpineError = (HttpStatusCode.UnprocessableEntity,
+            JsonSerializer.Serialize(new { detail = "cycle detected in spine", code = "DAG_CYCLE" }));
+        var ex = await Assert.ThrowsAsync<DeepTutorUpstreamException>(() => Run());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, ex.StatusCode);
+        Assert.Equal("POST /api/books/confirm-spine", ex.Operation);
+        Assert.Equal("DAG_CYCLE", ex.UpstreamCode);
+        Assert.Equal("cycle detected in spine", ex.SafeDiagnostic);
+        var job = Job();
+        Assert.Equal(422, job.LastHttpStatus);
+        Assert.Equal("POST /api/books/confirm-spine", job.LastOperation);
+        Assert.Equal("DAG_CYCLE", job.LastErrorCode);
+        Assert.Contains("HTTP 422", job.LastError);
+        Assert.Contains("POST /api/books/confirm-spine", job.LastError);
+    }
+
+    [Fact]
+    public async Task Invalid_chapter_prerequisite_fails_before_any_page_compilation()
+    {
+        engine.InvalidPrereqSpine = true;
+        var ex = await Assert.ThrowsAsync<DeepTutorContractException>(() => Run());
+        Assert.Equal("CHAPTER_PREREQUISITE_MISSING", ex.Code);
+        Assert.Empty(engine.PageReads);
+        Assert.Equal(0, engine.Compiles);
+        var job = Job();
+        Assert.Equal("FAILED", job.Status);
+        Assert.Equal("ACADEMIC_VALIDATION", job.LastFailureKind);
+        Assert.Equal("CHAPTER_PREREQUISITE_MISSING", job.LastErrorCode);
+        Assert.StartsWith("[CHAPTER_PREREQUISITE_MISSING]", job.LastError);
+    }
+
+    [Fact]
+    public async Task Covers_alias_prerequisite_resolves_deterministically_during_generation()
+    {
+        engine.CoversAliasSpine = true;
+        var lessons = await Run();
+        Assert.Equal(2, lessons.Length);
+        var ch1 = lessons.Single(l => l.Page == "pg_1");
+        var ch2 = lessons.Single(l => l.Page == "pg_2");
+        Assert.Contains(ch1.Id, ch2.Requires);
+        Assert.Equal("COMPLETED", Job().Status);
+    }
+
     private sealed class Engine : HttpMessageHandler
     {
         public Queue<string> States = new();
         public string? Failure;
         public string BookStatus = "compiling";
         public CancellationTokenSource? Cancel;
-        public int Creates, Compiles;
+        public int Creates, Compiles, ConfirmSpineCalls;
+        public bool? LastAutoCompile;
         public int TimeoutSeconds = 30;
         public HttpStatusCode? PageError;
         public bool TwoPages;
+        public bool SimulateTwoStageSpine;
+        public bool OverviewOnlySpine;
+        public bool InvalidPrereqSpine;
+        public bool CoversAliasSpine;
+        public (HttpStatusCode Status, string Body)? ConfirmSpineError;
         public string? FailingPage;
         public Dictionary<string, int> PageReads = new(StringComparer.Ordinal);
+        private bool spineConfirmed;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var route = request.RequestUri!.Segments.Last();
             if (route == "page" && PageError is { } code)
-                return Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent("private") });
+                return new HttpResponseMessage(code) { Content = new StringContent("private") };
+            if (route == "confirm-spine")
+            {
+                ConfirmSpineCalls++;
+                if (request.Content != null)
+                {
+                    using var doc = JsonDocument.Parse(await request.Content.ReadAsStringAsync(ct));
+                    if (doc.RootElement.TryGetProperty("auto_compile", out var ac))
+                        LastAutoCompile = ac.GetBoolean();
+                }
+                if (ConfirmSpineError is { } err)
+                    return new HttpResponseMessage(err.Status) { Content = new StringContent(err.Body, System.Text.Encoding.UTF8, "application/json") };
+                if (SimulateTwoStageSpine)
+                {
+                    spineConfirmed = true;
+                    BookStatus = "compiling";
+                }
+            }
             if (route == "book") Cancel?.Cancel();
             if (route == "compile-page") Failure = null;
             object result = route switch
@@ -179,20 +287,71 @@ public sealed class PageRecoveryTests : IDisposable
                 "health" or "confirm-proposal" or "confirm-spine" => new { },
                 "books" => new { id = "book", proposal = new { count = ++Creates } },
                 "book" => new { book = new { status = BookStatus }, generation = new { working = BookStatus == "compiling" } },
+                "spine" when OverviewOnlySpine => new { spine = new { book_id = "book", chapters = new[] { new { id = "ch_0", title = "Hướng dẫn", content_type = "overview", page_ids = Array.Empty<string>() } } } },
+                "spine" when InvalidPrereqSpine => new
+                {
+                    spine = new
+                    {
+                        book_id = "book",
+                        chapters = new object[]
+                        {
+                            new { id = "ch1", title = "Phương trình bậc hai", content_type = "concept", page_ids = new[] { "pg_1" }, prerequisites = Array.Empty<string>(), covers = new[] { "pt_bac_hai" } },
+                            new { id = "ch2", title = "Hệ thức Vi-ét", content_type = "concept", page_ids = new[] { "pg_2" }, prerequisites = new[] { "khong_ton_tai" }, covers = new[] { "he_thuc_viet" } }
+                        }
+                    }
+                },
+                "spine" when CoversAliasSpine => new
+                {
+                    spine = new
+                    {
+                        book_id = "book",
+                        chapters = new object[]
+                        {
+                            new { id = "ch1", title = "Phương trình bậc hai một ẩn", content_type = "derivation", page_ids = new[] { "pg_1" }, prerequisites = Array.Empty<string>(), prerequisite_ids = Array.Empty<string>(), covers = new[] { "phuong_trinh_bac_hai" } },
+                            new { id = "ch2", title = "Hệ thức Vi-ét", content_type = "derivation", page_ids = new[] { "pg_2" }, prerequisites = new[] { "phuong_trinh_bac_hai" }, prerequisite_ids = Array.Empty<string>(), covers = new[] { "he_thuc_viet" } }
+                        }
+                    }
+                },
+                "spine" when SimulateTwoStageSpine && !spineConfirmed => new
+                {
+                    spine = new
+                    {
+                        book_id = "book",
+                        chapters = new object[]
+                        {
+                            new { id = "ch1", title = "Phương trình bậc hai", content_type = "concept", page_ids = Array.Empty<string>(), prerequisites = Array.Empty<string>(), prerequisite_ids = Array.Empty<string>() },
+                            new { id = "ch2", title = "Hệ thức Vi-ét", content_type = "concept", page_ids = Array.Empty<string>(), prerequisites = Array.Empty<string>(), prerequisite_ids = new[] { "ch1" } }
+                        }
+                    }
+                },
+                "spine" when SimulateTwoStageSpine && spineConfirmed => new
+                {
+                    spine = new
+                    {
+                        book_id = "book",
+                        chapters = new object[]
+                        {
+                            new { id = "ch0", title = "Hướng dẫn", content_type = "overview", page_ids = new[] { "pg_0" }, prerequisites = Array.Empty<string>(), prerequisite_ids = Array.Empty<string>() },
+                            new { id = "ch1", title = "Phương trình bậc hai", content_type = "concept", page_ids = new[] { "pg_1" }, prerequisites = Array.Empty<string>(), prerequisite_ids = Array.Empty<string>() },
+                            new { id = "ch2", title = "Hệ thức Vi-ét", content_type = "concept", page_ids = new[] { "pg_2" }, prerequisites = Array.Empty<string>(), prerequisite_ids = new[] { "ch1" } }
+                        }
+                    }
+                },
                 "spine" => new { spine = new { chapters = new[] { new { id = "ch", title = "Đại số", page_ids = TwoPages ? new[] { "page", "page2" } : new[] { "page" } } } } },
                 "compile-page" => new { count = ++Compiles },
-                var page when page.StartsWith("page", StringComparison.Ordinal) => new { page = Page(page) },
-                _ => throw new InvalidOperationException()
+                var page when page.StartsWith("page", StringComparison.Ordinal) || page.StartsWith("pg_", StringComparison.Ordinal) => new { page = Page(page) },
+                _ => throw new InvalidOperationException($"Unexpected route: {route}")
             };
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) };
 
             object Page(string page)
             {
                 PageReads[page] = PageReads.GetValueOrDefault(page) + 1;
                 var failed = Failure != null && (FailingPage == null || page == FailingPage);
+                var chapterId = (SimulateTwoStageSpine || CoversAliasSpine || InvalidPrereqSpine) ? (page == "pg_2" ? "ch2" : "ch1") : "ch";
                 return new
                 {
-                    id = page, chapter_id = "ch", book_id = "book", title = "Hàm số",
+                    id = page, chapter_id = chapterId, book_id = "book", title = "Hàm số",
                     status = States.TryDequeue(out var state) ? state : failed ? "partial" : "ready",
                     domain = "Toán", topic = "Đại số", skills = new[] { new { name = "Vẽ", objectives = new[] { "Vẽ đồ thị" } } },
                     blocks = new[] { new { id = "block", status = failed ? "error" : "ready",
