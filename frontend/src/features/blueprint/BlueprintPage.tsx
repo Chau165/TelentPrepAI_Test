@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { academicApi, request } from '../../lib/academicApi';
+import { academicApi, getToken, request } from '../../lib/academicApi';
 import { toUserMessage } from '../../lib/format';
 import { Button } from '../../components/ui/primitives';
 import { LessonPreview, ReviewPanel, type LessonReview } from '../../components/LessonPreview';
 import { Setup } from './Setup';
 import './blueprint.css';
 
-const steps = ['Cấu hình', 'Tài liệu', 'Bản thiết kế AI', 'Rà soát bài học', 'Duyệt và xuất bản'];
+const steps = ['Cấu hình', 'Tài liệu', 'Bản thiết kế AI', 'Rà soát thông minh', 'Duyệt và xuất bản'];
 const fields = {
   domain: 'Mạch kiến thức',
   topic: 'Chủ đề',
@@ -29,6 +29,7 @@ type Lesson = Record<Field, string> & LessonReview & {
   citationReviews?: CitationReview[];
   citationReviewRequired?: boolean;
   generationJobId?: string;
+  schemaVersion?: number;
   kb?: string;
   skillProposals?: { name: string; objectives: string[] }[];
   skillPrerequisiteProposals?: SkillPrerequisiteProposal[];
@@ -37,6 +38,7 @@ type Lesson = Record<Field, string> & LessonReview & {
   claimEvidence?: ClaimEvidence[];
   originalTaxonomy?: { skillRelations?: { sourceSkill: string; targetSkill: string; relationType: string; evidence: string }[] };
   blocks?: { id: string; text?: string; editedText?: string | null; editedFigureContent?: string | null; payload?: Record<string, unknown> }[];
+  matches?: { blockId: string; pdfPage: number; snippet: string }[];
 };
 type CoverageItem = {
   pdfPage: number | null;
@@ -85,12 +87,51 @@ type ClaimEvidence = {
   note: string | null;
   origin?: string;
   verificationStatus?: string;
+  academicGateStatus?: string;
   providerName?: string;
   modelName?: string;
   providerVersion?: string;
   confidence?: number | null;
   evidencePointers?: { kind: string; reference: string; pdfPage?: number | null; blockId?: string | null }[];
   reviewHistory?: { reviewedAt: string; reviewer?: string | null; decision: string; note?: string | null; origin: string; verificationStatus: string }[];
+};
+type ReviewExceptionItem = {
+  kind: string;
+  lessonId: string;
+  lessonTitle: string;
+  reference: string;
+  category: string;
+  reason: string;
+  blockId?: string | null;
+  sourceFile?: string | null;
+  pdfPage?: number | null;
+  excerpt?: string | null;
+  claimText?: string | null;
+  sourceReference?: string | null;
+};
+type ReviewSummaryData = {
+  lessonCount: number;
+  skillCount: number;
+  uniqueReferenceCount: number;
+  claimTotal: number;
+  claimAutoChecked: number;
+  claimResolved: number;
+  claimNeedsReview: number;
+  claimBlocking: number;
+  citationTotal: number;
+  citationAutoChecked: number;
+  citationResolved: number;
+  citationAccepted: number;
+  citationNeedsReview: number;
+  citationBlocking: number;
+  nonSourceCount: number;
+  unresolvedExceptionCount: number;
+  blockingCount: number;
+  regulationApplicable: boolean;
+  regulationSatisfied: boolean;
+  canApprove: boolean;
+  canPublish: boolean;
+  exceptions: ReviewExceptionItem[];
 };
 type Summary = {
   id: string;
@@ -116,6 +157,7 @@ type Flow = Summary & {
   blueprintSourceReviewedAt?: string | null;
   blueprintSourceReviewNote?: string | null;
   history: { note: string; lessons: Lesson[] }[];
+  review?: ReviewSummaryData;
 };
 const base = '/api/academic/flow/';
 const skillsFor = (lesson: Lesson) => lesson.skillProposals?.length
@@ -156,9 +198,149 @@ const claimsFor = (lesson: Lesson): ClaimEvidence[] => {
     }];
 };
 
+// --- Review-by-exception classification (mirrors backend BlueprintReviewPolicy;
+// backend summary in flow.review is authoritative when present) ---
+const compactText = (value: string) => value.normalize().toLowerCase().replace(/\s+/g, '');
+const hasAudit = (by?: string | null, at?: string | null, note?: string | null) =>
+  !!by && !!at && !!note?.trim();
+const isGeneratedPageId = (text: string, lesson: Lesson) =>
+  /^pg_[0-9a-z]+$/i.test(text.trim()) || (text.trim() === (lesson.page ?? '').trim() && /^pg_/i.test((lesson.page ?? '').trim()));
+const isFormulaLike = (text: string) => {
+  const value = text.trim();
+  if (!value || value.length > 200) return false;
+  if (/(trang|page|pdf|sgk|sách|tài liệu|giáo trình|https?:\/\/|quyết định|điều\s*\d|chương\s*\d|bài\s*\d)/i.test(value)) return false;
+  return /(=|\^|[²³√∑∫≤≥≠±×÷π∞⟂∥]|\\\(|\\\[|\$[^$]+\$)/.test(value);
+};
+const citationCategory = (lesson: Lesson, citation: CitationReview): string => {
+  const text = citation.text.trim();
+  if (isGeneratedPageId(text, lesson)) return 'NON_SOURCE';
+  if (citation.status === 'VERIFIED' && hasAudit(citation.reviewedBy, citation.reviewedAt, citation.note) && citation.evidence?.trim()) return 'RESOLVED';
+  if (citation.status === 'ACCEPTED_UNRESOLVED' && hasAudit(citation.reviewedBy, citation.reviewedAt, citation.note)) return 'ACCEPTED';
+  if (isFormulaLike(text)) return 'NON_SOURCE';
+  const compact = compactText(text);
+  if (compact.length >= 8) {
+    const snippets = [
+      ...(lesson.matches ?? []).map((m) => m.snippet),
+      ...((lesson.coverage ?? []).map((c) => c.excerpt))
+    ];
+    if (snippets.some((s) => { const c = compactText(s ?? ''); return c.length >= 8 && (c.includes(compact) || compact.includes(c)); })) return 'AUTO_CHECKED';
+  }
+  return 'NEEDS_REVIEW';
+};
+const claimCategory = (lesson: Lesson, claim: ClaimEvidence): string => {
+  if (!claim.claimText.trim()) return 'BLOCKING';
+  if (claim.machineResult === 'INCORRECT') return 'BLOCKING';
+  if (claim.reviewerDecision === 'CONTRADICTED') return 'BLOCKING';
+  const blockIssues = (lesson.quality?.issues ?? []).filter((i) => i.blockId === claim.blockId && i.severity === 'BLOCKER');
+  if (blockIssues.length) return 'BLOCKING';
+  const humanResolved = claim.academicGateStatus === 'EXCEPTION'
+    || (claim.origin !== 'UNVERIFIED' && claim.reviewerDecision === 'SUPPORTED' && claim.verificationStatus === 'HUMAN_EXCEPTION'
+      && hasAudit(claim.reviewedBy, claim.reviewedAt, claim.note)
+      && claim.sourceReference?.trim() && claim.sourcePage?.trim() && claim.sourceExcerpt?.trim());
+  if (humanResolved) return 'RESOLVED';
+  const compact = compactText(claim.claimText);
+  const auto = claim.academicGateStatus === 'VERIFIED'
+    || (claim.origin === 'SOURCE_EXACT' && (claim.evidencePointers ?? []).some((p) => ['PDF_PAGE', 'SOURCE_ANCHOR', 'LESSON_ANCHOR'].includes(p.kind)))
+    || (claim.evidencePointers ?? []).some((p) => {
+      const quote = compactText(((p as unknown as { quote?: string }).quote ?? ''));
+      return quote.length >= 16 && compact.includes(quote) && ['PDF_PAGE', 'SOURCE_ANCHOR', 'LESSON_ANCHOR'].includes(p.kind);
+    });
+  if (auto) return 'AUTO_CHECKED';
+  return 'NEEDS_REVIEW';
+};
+const regulationClaimsPattern = /(điểm chuẩn|chỉ tiêu tuyển sinh|quy chế tuyển sinh|phương thức tuyển sinh|điểm xét tuyển|điều kiện xét tuyển|tuyển sinh lớp|kỳ thi tuyển sinh)/i;
+const localReviewSummary = (rows: Lesson[], applied: boolean, regulationSatisfiedByHuman: boolean): ReviewSummaryData => {
+  const exceptions: ReviewExceptionItem[] = [];
+  const references = new Set<string>();
+  const skills = new Set<string>();
+  let claimAuto = 0, claimResolved = 0, claimNeeds = 0, claimBlocking = 0, claimTotal = 0;
+  let citationAuto = 0, citationResolved = 0, citationAccepted = 0, citationNeeds = 0, citationBlocking = 0, citationTotal = 0, nonSource = 0;
+  for (const lesson of rows) {
+    for (const skill of skillsFor(lesson)) if (skill.name.trim()) skills.add(`${lesson.domain}|${lesson.topic}|${skill.name.trim()}`);
+    const missingStructure = [!lesson.domain.trim(), !lesson.topic.trim(),
+      skillsFor(lesson).every((s) => !s.name.trim()),
+      !lesson.objective?.trim() && skillsFor(lesson).every((s) => s.objectives.every((o) => !o.trim()))].some(Boolean);
+    if (missingStructure) {
+      exceptions.push({ kind: 'STRUCTURE', lessonId: lesson.id, lessonTitle: lesson.title, reference: lesson.title, category: 'BLOCKING', reason: 'Thiếu cấu trúc bắt buộc (mạch kiến thức, chủ đề, kỹ năng hoặc mục tiêu).', sourceFile: lesson.file });
+    } else if ((lesson.schemaVersion ?? 0) > 0 && (lesson.taxonomyStatus !== 'APPROVED'
+      || !(lesson as { taxonomyReviewedBy?: string }).taxonomyReviewedBy)) {
+      exceptions.push({ kind: 'TAXONOMY', lessonId: lesson.id, lessonTitle: lesson.title, reference: lesson.title, category: 'NEEDS_REVIEW', reason: 'Taxonomy chưa có xác nhận riêng từng bài; quyết định này được bao hàm khi phê duyệt toàn chương trình.', sourceFile: lesson.file });
+    }
+    if ((lesson.skillPrerequisiteProposals ?? []).some((p) => p.status !== 'APPROVED')) {
+      exceptions.push({ kind: 'PREREQUISITE', lessonId: lesson.id, lessonTitle: lesson.title, reference: lesson.title, category: 'NEEDS_REVIEW', reason: 'Còn đề xuất liên kết tiên quyết giữa kỹ năng chưa được xác nhận riêng.', sourceFile: lesson.file });
+    }
+    for (const item of lesson.coverage ?? []) {
+      if (item.state === 'BLOCKED') exceptions.push({ kind: 'COVERAGE', lessonId: lesson.id, lessonTitle: lesson.title, reference: item.label, category: 'BLOCKING', reason: 'Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn.', pdfPage: item.pdfPage, excerpt: item.excerpt, sourceFile: lesson.file });
+      else if (item.state !== 'COVERED') exceptions.push({ kind: 'COVERAGE', lessonId: lesson.id, lessonTitle: lesson.title, reference: item.label, category: 'NEEDS_REVIEW', reason: 'Mục độ phủ chưa được đánh giá đầy đủ ba chiều.', pdfPage: item.pdfPage, excerpt: item.excerpt, sourceFile: lesson.file });
+    }
+    for (const claim of claimsFor(lesson)) {
+      claimTotal++;
+      const category = claimCategory(lesson, claim);
+      if (category === 'AUTO_CHECKED') claimAuto++;
+      else if (category === 'RESOLVED') claimResolved++;
+      else if (category === 'BLOCKING') claimBlocking++;
+      else claimNeeds++;
+      if (category === 'NEEDS_REVIEW' || category === 'BLOCKING') {
+        const pointer = (claim.evidencePointers ?? []).find((p) => p.pdfPage != null);
+        exceptions.push({
+          kind: 'CLAIM', lessonId: lesson.id, lessonTitle: lesson.title, reference: claim.blockId, category,
+          reason: category === 'BLOCKING' ? 'Nội dung bị chặn học thuật; cần sửa hoặc tạo lại, không thể bỏ qua bằng ghi chú.' : 'Máy chưa xác lập được hỗ trợ ngữ nghĩa từ nguồn; cần đối chiếu với tài liệu gốc.',
+          blockId: claim.blockId, sourceFile: lesson.file, pdfPage: pointer?.pdfPage ?? null,
+          excerpt: ((pointer as unknown as { quote?: string })?.quote ?? claim.sourceExcerpt ?? null),
+          claimText: claim.claimText, sourceReference: claim.sourceReference ?? lesson.file
+        });
+      }
+    }
+    for (const citation of citationsFor(lesson)) {
+      const category = citationCategory(lesson, citation);
+      if (category === 'NON_SOURCE') { nonSource++; continue; }
+      citationTotal++;
+      references.add(citation.text.trim());
+      if (category === 'AUTO_CHECKED') citationAuto++;
+      else if (category === 'RESOLVED') citationResolved++;
+      else if (category === 'ACCEPTED') citationAccepted++;
+      else if (category === 'BLOCKING') citationBlocking++;
+      else citationNeeds++;
+      if (category === 'NEEDS_REVIEW' || category === 'BLOCKING') {
+        exceptions.push({ kind: 'CITATION', lessonId: lesson.id, lessonTitle: lesson.title, reference: citation.text, category, reason: 'Chưa đối chiếu được trích dẫn với đoạn nguồn. Mở tài liệu gốc để chọn bằng chứng hoặc ghi nhận ngoại lệ.', sourceFile: lesson.file, excerpt: citation.evidence });
+      }
+    }
+    for (const issue of lesson.quality?.issues ?? []) {
+      if (['CLAIM_EVIDENCE', 'CLAIM_PROVENANCE', 'CLAIM_VERIFICATION', 'TAXONOMY_UNRESOLVED', 'TAXONOMY_LEGACY_REVIEW', 'SKILL_PREREQUISITE_REVIEW', 'COVERAGE_ASSESSMENT'].includes(issue.code)) continue;
+      if (issue.severity === 'BLOCKER') exceptions.push({ kind: 'QUALITY', lessonId: lesson.id, lessonTitle: lesson.title, reference: `${issue.blockId}/${issue.code}`, category: 'BLOCKING', reason: issue.evidence, blockId: issue.blockId, sourceFile: lesson.file });
+      else if (issue.severity === 'REVIEW' && !lesson.resolution) exceptions.push({ kind: 'QUALITY', lessonId: lesson.id, lessonTitle: lesson.title, reference: `${issue.blockId}/${issue.code}`, category: 'NEEDS_REVIEW', reason: issue.evidence, blockId: issue.blockId, sourceFile: lesson.file });
+    }
+  }
+  const regulationApplicable = applied;
+  const blocking = exceptions.filter((e) => e.category === 'BLOCKING');
+  if (regulationApplicable && !regulationSatisfiedByHuman) {
+    exceptions.push({ kind: 'REGULATION', lessonId: '', lessonTitle: '', reference: 'Nguồn quy chế', category: 'BLOCKING', reason: 'Chương trình có căn cứ quy chế áp dụng nhưng chưa có rà soát nguồn quy chế hợp lệ.' });
+    blocking.push(exceptions[exceptions.length - 1]);
+  }
+  const advisory = new Set(['TAXONOMY', 'PREREQUISITE', 'COVERAGE']);
+  const approvalBlockers = exceptions.filter((e) => e.category === 'BLOCKING' || (e.category === 'NEEDS_REVIEW' && !advisory.has(e.kind)));
+  return {
+    lessonCount: rows.length, skillCount: skills.size, uniqueReferenceCount: references.size,
+    claimTotal, claimAutoChecked: claimAuto, claimResolved, claimNeedsReview: claimNeeds, claimBlocking,
+    citationTotal, citationAutoChecked: citationAuto, citationResolved, citationAccepted,
+    citationNeedsReview: citationNeeds, citationBlocking, nonSourceCount: nonSource,
+    unresolvedExceptionCount: exceptions.length, blockingCount: blocking.length,
+    regulationApplicable, regulationSatisfied: regulationSatisfiedByHuman,
+    canApprove: rows.length > 0 && approvalBlockers.length === 0,
+    canPublish: rows.length > 0 && approvalBlockers.length === 0 && citationAccepted === 0,
+    exceptions
+  };
+};
+const categoryLabel = (category: string) => ({
+  AUTO_CHECKED: 'Đã kiểm tra tự động',
+  NEEDS_REVIEW: 'Cần rà soát',
+  BLOCKING: 'Lỗi chặn',
+  RESOLVED: 'Đã xử lý',
+  ACCEPTED: 'Đã chấp nhận ngoại lệ',
+  NON_SOURCE: 'Không phải tham chiếu nguồn'
+}[category] ?? category);
+
 type RuleSourceDraft = { sourceType: string; decision: string; evidence: string; note: string };
-type CitationDraft = { decision: string; evidence: string; note: string };
-type ClaimDraft = { decision: string; humanException?: boolean; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string };
 type GenerationRun = { startedAt: number; knowledgeBaseName?: string };
 type UploadProgress = { current: number; total: number; fileName: string; phase: 'staging' | 'indexing' };
 type GenerationJobSummary = Awaited<ReturnType<typeof academicApi.listJobs>>[number];
@@ -203,6 +385,291 @@ const generationProgressFor = (job?: GenerationJobSummary) => {
   }
 };
 
+type WorkspaceTab = 'overview' | 'exceptions' | 'materials';
+type ExceptionDraft = { note: string; evidence: string; sourceReference: string; sourcePage: string; sourceExcerpt: string };
+
+function ReviewWorkspace(props: {
+  flow: Flow;
+  rows: Lesson[];
+  review?: ReviewSummaryData;
+  tab: WorkspaceTab;
+  setTab: (tab: WorkspaceTab) => void;
+  exceptionKey: string;
+  selectException: (item: ReviewExceptionItem) => void;
+  draft: ExceptionDraft;
+  setDraft: (draft: ExceptionDraft) => void;
+  submit: (item: ReviewExceptionItem, decision: 'ACCEPT' | 'VERIFY' | 'REJECT') => void;
+  regenerate: (item: ReviewExceptionItem) => void;
+  openSource: (lesson: Lesson, pdfPage: number | null) => void;
+  sourcePreview: { url: string; page: number | null; file: string } | null;
+  showResolved: boolean;
+  setShowResolved: (show: boolean) => void;
+  pickLesson: (lessonId: string) => void;
+  goApprove: () => void;
+}) {
+  const { flow, rows, review, tab } = props;
+  if (!review) return null;
+  const keyOf = (item: ReviewExceptionItem) => `${item.kind}::${item.lessonId}::${item.blockId ?? ''}::${item.reference}`;
+  const sorted = [...review.exceptions].sort((a, b) => {
+    const rank = (e: ReviewExceptionItem) => e.category === 'BLOCKING' ? 0 : ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind) ? 2 : 1;
+    return rank(a) - rank(b);
+  });
+  const selected = sorted.find((item) => keyOf(item) === props.exceptionKey);
+  const selectedLesson = selected ? rows.find((r) => r.id === selected.lessonId) : undefined;
+  const selectedClaim = selected?.kind === 'CLAIM' && selectedLesson
+    ? claimsFor(selectedLesson).find((c) => c.blockId === selected.blockId) : undefined;
+  const selectedBlock = selectedClaim
+    ? selectedLesson?.blocks?.find((b) => b.id === selectedClaim.blockId) : undefined;
+  const checkedItems = review.claimAutoChecked + review.claimResolved + review.citationAutoChecked
+    + review.citationResolved + review.citationAccepted;
+  const totalItems = review.claimTotal + review.citationTotal;
+  const percent = totalItems > 0 ? Math.round((checkedItems / totalItems) * 100) : 100;
+  const manualResolved: string[] = [];
+  for (const lesson of rows) {
+    for (const claim of claimsFor(lesson)) {
+      if (claimCategory(lesson, claim) === 'RESOLVED') manualResolved.push(`${lesson.title} · khối ${claim.blockId}: ngoại lệ được chấp nhận bởi ${claim.reviewedBy ?? ''}${claim.reviewedAt ? ` · ${new Date(claim.reviewedAt).toLocaleString('vi-VN')}` : ''}`);
+    }
+    for (const citation of citationsFor(lesson)) {
+      const category = citationCategory(lesson, citation);
+      if (category === 'RESOLVED' || category === 'ACCEPTED') manualResolved.push(`${lesson.title} · trích dẫn “${citation.text}”: ${categoryLabel(category)}${citation.reviewedBy ? ` bởi ${citation.reviewedBy}` : ''}`);
+    }
+  }
+  const excerptFor = (item: ReviewExceptionItem) => {
+    if (item.excerpt) return item.excerpt;
+    const lesson = rows.find((r) => r.id === item.lessonId);
+    if (!lesson) return null;
+    const match = (lesson.matches ?? []).find((m) => m.blockId === item.blockId)
+      ?? (item.pdfPage ? (lesson.matches ?? []).find((m) => m.pdfPage === item.pdfPage) : undefined);
+    if (match) return match.snippet;
+    const coverage = (lesson.coverage ?? []).find((c) => item.pdfPage != null && c.pdfPage === item.pdfPage);
+    return coverage?.excerpt ?? null;
+  };
+
+  return (
+    <section aria-label="Rà soát học thuật thông minh">
+      <div className="bp-bar">
+        <div>
+          <h2>{flow.exam} · {flow.subject} lớp {flow.grade} · {flow.academicYear}</h2>
+          <small>Phiên bản {flow.revision} · {status(flow)}</small>
+        </div>
+        <div className="bp-actions">
+          <Button variant="secondary" onClick={() => props.setTab('materials')}>Xem học liệu</Button>
+          <Button onClick={props.goApprove}>Phê duyệt chương trình</Button>
+        </div>
+      </div>
+      <p>
+        {review.lessonCount} bài học · {review.skillCount} kỹ năng · {review.uniqueReferenceCount} tham chiếu duy nhất ·{' '}
+        Đã kiểm tra tự động {review.claimAutoChecked + review.citationAutoChecked} · Cần rà soát {review.claimNeedsReview + review.citationNeedsReview} ·{' '}
+        Lỗi chặn {review.exceptions.filter((e) => e.category === 'BLOCKING').length} ·{' '}
+        Đã xử lý thủ công {review.claimResolved + review.citationResolved + review.citationAccepted}
+      </p>
+      <div className="bp-progress-track" role="progressbar" aria-label="Tiến độ rà soát" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <div className="bp-progress-fill" style={{ width: `${percent}%` }} />
+      </div>
+      <small>{checkedItems}/{totalItems} mục đã được kiểm tra tự động hoặc xử lý ({percent}%){review.nonSourceCount > 0 ? ` · ${review.nonSourceCount} chuỗi không phải tham chiếu nguồn (mã trang AI/công thức) được xếp riêng` : ''}</small>
+      <nav aria-label="Mục rà soát" className="bp-tabs">
+        <button aria-current={tab === 'overview' ? 'page' : undefined} onClick={() => props.setTab('overview')}>Tổng quan</button>
+        <button aria-current={tab === 'exceptions' ? 'page' : undefined} onClick={() => props.setTab('exceptions')}>
+          Cần rà soát ({review.unresolvedExceptionCount})
+        </button>
+        <button aria-current={tab === 'materials' ? 'page' : undefined} onClick={() => props.setTab('materials')}>Học liệu</button>
+      </nav>
+
+      {tab === 'overview' && (
+        <div>
+          <section>
+            <h3>Cấu trúc và độ phủ</h3>
+            <p>{review.exceptions.filter((e) => e.kind === 'STRUCTURE').length === 0
+              ? 'Mọi bài học có đủ mạch kiến thức, chủ đề, kỹ năng và mục tiêu.'
+              : `${review.exceptions.filter((e) => e.kind === 'STRUCTURE').length} bài còn thiếu cấu trúc bắt buộc.`}</p>
+            <p>{review.exceptions.filter((e) => e.kind === 'COVERAGE').length === 0
+              ? 'Không phát hiện mục độ phủ bị chặn trong dữ liệu đã lưu.'
+              : `Còn ${review.exceptions.filter((e) => e.kind === 'COVERAGE').length} mục độ phủ cần xem lại.`}</p>
+            <div className="bp-actions">
+              <Button variant="secondary" onClick={() => props.setTab('exceptions')}>Xem các ngoại lệ</Button>
+              <Button variant="secondary" onClick={() => props.setTab('materials')}>Xem học liệu</Button>
+            </div>
+          </section>
+          <section>
+            <h3>Trạng thái bằng chứng</h3>
+            <p>Nội dung/khối: {review.claimTotal} mục · tự động đạt {review.claimAutoChecked} · đã xử lý thủ công {review.claimResolved} · cần rà soát {review.claimNeedsReview} · chặn {review.claimBlocking}.</p>
+            <p>Trích dẫn nguồn: {review.citationTotal} mục · tự động đạt {review.citationAutoChecked} · đã xác minh thủ công {review.citationResolved} · chấp nhận ngoại lệ {review.citationAccepted} · cần rà soát {review.citationNeedsReview}.</p>
+            {review.citationNeedsReview > 0 && <p>Trích dẫn chưa xác minh: {review.citationNeedsReview}</p>}
+          </section>
+          <section>
+            <h3>Quy chế áp dụng</h3>
+            {!review.regulationApplicable ? (
+              <p>Chương trình không phát sinh căn cứ quy chế tuyển sinh/kỳ thi chính thức trong nội dung đã sinh nên không yêu cầu rà soát quy chế.</p>
+            ) : review.regulationSatisfied ? (
+              <p>Đã có rà soát nguồn quy chế hợp lệ.</p>
+            ) : (
+              <p>Chưa có rà soát nguồn quy chế hợp lệ. <Button variant="secondary" onClick={props.goApprove}>Mở bước phê duyệt để rà soát quy chế</Button></p>
+            )}
+          </section>
+          <section>
+            <h3>Bài học từ lớn đến nhỏ cần chú ý</h3>
+            {rows.map((lesson) => {
+              const count = review.exceptions.filter((e) => e.lessonId === lesson.id).length;
+              return (
+                <button key={lesson.id} className="bp-result" onClick={() => props.pickLesson(lesson.id)}>
+                  {lesson.title} · {lesson.chapter}{count > 0 ? ` · còn ${count} ngoại lệ` : ' · không còn ngoại lệ'}
+                </button>
+              );
+            })}
+          </section>
+        </div>
+      )}
+
+      {tab === 'exceptions' && (
+        <div>
+          {sorted.length === 0 ? (
+            <section>
+              <h3>Không còn ngoại lệ cần xử lý</h3>
+              <p>Mọi nội dung đều đã được kiểm tra tự động hoặc có quyết định rà soát. Bạn có thể xem lại học liệu hoặc chuyển sang phê duyệt chương trình.</p>
+            </section>
+          ) : (
+            <section>
+              <h3>Hàng đợi ngoại lệ</h3>
+              <p>Chỉ các mục còn vấn đề mới xuất hiện tại đây. Mục đã kiểm tra tự động đạt không bắt buộc xác nhận riêng.</p>
+              {sorted.map((item) => (
+                <button
+                  key={keyOf(item)}
+                  className={`bp-result bp-exception ${keyOf(item) === props.exceptionKey ? 'is-selected' : ''}`}
+                  aria-pressed={keyOf(item) === props.exceptionKey}
+                  onClick={() => props.selectException(item)}
+                >
+                  <strong>{categoryLabel(item.category)}</strong> · {item.lessonTitle || 'Chương trình'} · {item.reference}
+                  <br /><small>{item.reason}</small>
+                </button>
+              ))}
+            </section>
+          )}
+          {selected && selectedLesson && (
+            <section aria-label="Chi tiết ngoại lệ">
+              <h3>Đối chiếu tài liệu nguồn và nội dung đã sinh</h3>
+              <div className="bp-compare">
+                <div className="bp-pane">
+                  <h4>Tài liệu nguồn</h4>
+                  <p><strong>{selected.sourceFile ?? selectedLesson.file}</strong></p>
+                  {selected.pdfPage != null ? (
+                    <p>Trang PDF gốc: {selected.pdfPage}</p>
+                  ) : /^pg_/i.test(selectedLesson.page ?? '') ? (
+                    <p>Trang PDF gốc: chưa xác định · Mã trang AI tạo: {selectedLesson.page} (không phải trang PDF)</p>
+                  ) : (
+                    <p>Trang PDF gốc: chưa xác định</p>
+                  )}
+                  {excerptFor(selected) ? (
+                    <blockquote>{excerptFor(selected)}</blockquote>
+                  ) : (
+                    <p>Chưa có đoạn nguồn đối chiếu cho mục này. Hãy mở tài liệu gốc để chọn trang và đoạn bằng chứng, hoặc để ngoại lệ ở trạng thái chưa xử lý.</p>
+                  )}
+                  {(selected.sourceFile ?? selectedLesson.file)?.toLowerCase().endsWith('.pdf') && (
+                    <Button variant="secondary" onClick={() => props.openSource(selectedLesson!, selected.pdfPage ?? null)}>
+                      Mở tài liệu gốc{selected.pdfPage != null ? ` tại trang ${selected.pdfPage}` : ''}
+                    </Button>
+                  )}
+                  {props.sourcePreview && (
+                    <div className="bp-source-preview">
+                      <small>{props.sourcePreview.file}{props.sourcePreview.page != null ? ` · trang PDF ${props.sourcePreview.page}` : ''}</small>
+                      {props.sourcePreview.file.toLowerCase().endsWith('.pdf')
+                        ? <iframe title="Tài liệu nguồn" src={`${props.sourcePreview.url}#page=${props.sourcePreview.page ?? 1}`} />
+                        : props.sourcePreview.file.match(/\.(png|jpe?g)$/i)
+                          ? <img src={props.sourcePreview.url} alt={props.sourcePreview.file} />
+                          : <p>Định dạng này không xem trực tiếp trong trình duyệt tại đây; hãy tải xuống từ mục Tài liệu gốc.</p>}
+                    </div>
+                  )}
+                </div>
+                <div className="bp-pane">
+                  <h4>Nội dung đã sinh</h4>
+                  <p><strong>{selectedLesson.title}</strong> · {categoryLabel(selected.category)}</p>
+                  {selectedBlock ? (
+                    <LessonPreview body={selectedLesson.body} blocks={[selectedBlock]} />
+                  ) : selectedClaim ? (
+                    <p>{selectedClaim.claimText}</p>
+                  ) : (
+                    <p>{selected.reference}</p>
+                  )}
+                  <p><small>Lý do xếp ngoại lệ: {selected.reason}</small></p>
+                  {selectedClaim && (
+                    <p><small>
+                      Kiểm tra máy: {selectedClaim.machineResult} · Nguồn gốc: {selectedClaim.origin} · Xác minh: {selectedClaim.verificationStatus || 'UNREVIEWED'}
+                      {(selectedClaim.evidencePointers ?? []).length > 0 ? ` · Bằng chứng: ${selectedClaim.evidencePointers!.map((p) => `${p.kind} ${p.reference}${p.pdfPage ? ` (PDF trang ${p.pdfPage})` : ''}`).join('; ')}` : ''}
+                    </small></p>
+                  )}
+                </div>
+              </div>
+
+              <div className="bp-fields">
+                <label>Ghi chú / lý do quyết định
+                  <textarea rows={3} value={props.draft.note} onChange={(e) => props.setDraft({ ...props.draft, note: e.target.value })} placeholder="Bắt buộc khi trả lại, chấp nhận ngoại lệ hoặc xác nhận thủ công" />
+                </label>
+                {selected.kind === 'CLAIM' && (
+                  <>
+                    <label>Nguồn bằng chứng
+                      <input value={props.draft.sourceReference} onChange={(e) => props.setDraft({ ...props.draft, sourceReference: e.target.value })} />
+                    </label>
+                    <label>Trang nguồn (trang PDF gốc)
+                      <input value={props.draft.sourcePage} onChange={(e) => props.setDraft({ ...props.draft, sourcePage: e.target.value })} />
+                    </label>
+                    <label className="bp-wide">Đoạn trích bằng chứng
+                      <textarea rows={3} value={props.draft.sourceExcerpt} onChange={(e) => props.setDraft({ ...props.draft, sourceExcerpt: e.target.value })} />
+                    </label>
+                  </>
+                )}
+                {selected.kind === 'CITATION' && (
+                  <label className="bp-wide">Bằng chứng đối chiếu
+                    <input value={props.draft.evidence} onChange={(e) => props.setDraft({ ...props.draft, evidence: e.target.value })} placeholder="URL, trang PDF gốc hoặc thông tin đối chiếu" />
+                  </label>
+                )}
+              </div>
+              <div className="bp-actions">
+                {selected.kind === 'CLAIM' && selected.category !== 'BLOCKING' && (
+                  <Button disabled={!props.draft.note.trim() || !props.draft.sourceReference.trim() || !props.draft.sourcePage.trim() || !props.draft.sourceExcerpt.trim()}
+                    onClick={() => props.submit(selected, 'ACCEPT')}>
+                    Chấp nhận kèm căn cứ
+                  </Button>
+                )}
+                {selected.kind === 'CITATION' && (
+                  <>
+                    <Button disabled={!props.draft.note.trim() || !props.draft.evidence.trim()} onClick={() => props.submit(selected, 'VERIFY')}>
+                      Xác nhận đã đối chiếu
+                    </Button>
+                    <Button variant="secondary" disabled={!props.draft.note.trim()} onClick={() => props.submit(selected, 'ACCEPT')}>
+                      Chấp nhận chưa xác minh
+                    </Button>
+                  </>
+                )}
+                {selected.kind === 'CLAIM' && (
+                  <Button variant="danger" disabled={!props.draft.note.trim()} onClick={() => props.submit(selected, 'REJECT')}>
+                    Trả lại để sửa
+                  </Button>
+                )}
+                {selectedLesson && (
+                  <Button variant="secondary" onClick={() => props.pickLesson(selectedLesson.id)}>Sửa nội dung</Button>
+                )}
+                {selectedLesson && selected.kind !== 'CITATION' && (
+                  <Button variant="secondary" onClick={() => props.regenerate(selected)}>Yêu cầu tạo lại</Button>
+                )}
+              </div>
+              {selected.category === 'BLOCKING' && (
+                <p role="alert">Mục này bị chặn học thuật: ghi chú không thể biến nó thành đạt. Hãy sửa nội dung, tạo lại khối/bài liên quan, hoặc bổ sung bằng chứng nguồn thật rồi rà soát lại.</p>
+              )}
+            </section>
+          )}
+          <section>
+            <button className="bp-result" aria-expanded={props.showResolved} onClick={() => props.setShowResolved(!props.showResolved)}>
+              Đã xử lý ({manualResolved.length}) — xem lại mà không làm rối hàng đợi
+            </button>
+            {props.showResolved && (
+              manualResolved.length ? <ul>{manualResolved.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Chưa có quyết định thủ công nào được lưu.</p>
+            )}
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function BlueprintPage() {
   const cache = useQueryClient();
   const initialFlowId = useRef(
@@ -226,10 +693,12 @@ export function BlueprintPage() {
   const [compare, setCompare] = useState(-1);
   const [score, setScore] = useState(10);
   const [ruleSourceDraft, setRuleSourceDraft] = useState<RuleSourceDraft>({ sourceType: 'UNSPECIFIED', decision: '', evidence: '', note: '' });
-  const [citationDrafts, setCitationDrafts] = useState<Record<string, CitationDraft>>({});
-  const [claimDrafts, setClaimDrafts] = useState<Record<string, ClaimDraft>>({});
   const [ruleSourceDirty, setRuleSourceDirty] = useState(false);
-  const [citationDirty, setCitationDirty] = useState(false);
+  const [reviewTab, setReviewTab] = useState<'overview' | 'exceptions' | 'materials'>('overview');
+  const [exceptionKey, setExceptionKey] = useState('');
+  const [exceptionDraft, setExceptionDraft] = useState({ note: '', evidence: '', sourceReference: '', sourcePage: '', sourceExcerpt: '' });
+  const [sourcePreview, setSourcePreview] = useState<{ url: string; page: number | null; file: string } | null>(null);
+  const [showResolved, setShowResolved] = useState(false);
   const list = useQuery({ queryKey: ['flow-list'], queryFn: () => request<Summary[]>(base) });
   const detail = useQuery({
     queryKey: ['flow', id],
@@ -314,24 +783,18 @@ export function BlueprintPage() {
   const row = rows[selected];
   const old = flow?.history[compare < 0 ? flow.revision - 2 : compare]?.lessons.find((l) => l.id === row?.id);
   const approved = !!flow?.approvedAt;
-  const reviewDirty = ruleSourceDirty || citationDirty;
+  const reviewDirty = ruleSourceDirty;
   const sourceReviewed = !!flow?.blueprintSourceReviewedBy && !!flow.blueprintSourceReviewedAt &&
     !!flow.blueprintSourceReviewNote?.trim() && ['VERIFIED', 'ACCEPTED_UNRESOLVED'].includes(flow.blueprintSourceDecision ?? '');
-  const reviewed = (lesson: Lesson) => {
-    const citations = citationsFor(lesson);
-    return citations.length > 0 && citations.every((citation) =>
-      citation.status === 'VERIFIED' && !!citation.reviewedBy &&
-      !!citation.reviewedAt && !!citation.note?.trim() &&
-      !!citation.evidence?.trim());
-  };
-  const claimsReviewed = (lesson: Lesson) => claimsFor(lesson).length > 0 && claimsFor(lesson).every((claim) =>
-    claim.reviewerDecision === 'SUPPORTED' && claim.verificationStatus === 'HUMAN_EXCEPTION' &&
-    claim.machineResult === 'NOT_RUN' && !!claim.reviewedBy && !!claim.reviewedAt && !!claim.note?.trim() &&
-    !!claim.sourceReference?.trim() && !!claim.sourcePage?.trim() && !!claim.sourceExcerpt?.trim());
-  const needsCitationReview = rows.some(lesson =>
-    (lesson.citationReviewRequired || lesson.blocks?.some(b => b.editedText != null || b.editedFigureContent != null)) && !reviewed(lesson));
-  const needsClaimReview = rows.some(lesson => !claimsReviewed(lesson));
-  const canPublish = sourceReviewed && rows.length > 0 && rows.every(reviewed) && rows.every(claimsReviewed);
+  // Regulation applicability is derived from the declared source reference and
+  // actual regulatory claims in content, never from the subject name alone.
+  const regulationApplicable = !!flow?.sourceReference?.trim() || rows.some((lesson) =>
+    regulationClaimsPattern.test(`${lesson.body}\n${(lesson.blocks ?? []).map((b) => b.editedText ?? b.text ?? '').join('\n')}`));
+  const effectiveReview: ReviewSummaryData | undefined = flow
+    ? (flow.review ?? localReviewSummary(rows, regulationApplicable, sourceReviewed))
+    : undefined;
+  const canApproveProgram = !!effectiveReview?.canApprove;
+  const canPublish = !!effectiveReview?.canPublish;
   const max = flow?.revision ? 4 : id ? 1 : 0;
 
   useEffect(() => {
@@ -348,10 +811,9 @@ export function BlueprintPage() {
       evidence: flow.blueprintSourceEvidence ?? '',
       note: flow.blueprintSourceReviewNote ?? ''
     });
-    setCitationDrafts({});
-    setClaimDrafts({});
     setRuleSourceDirty(false);
-    setCitationDirty(false);
+    setExceptionKey('');
+    setSourcePreview(null);
   }, [flow?.id, flow?.revision]);
 
   const activeStartedMs = generationRun?.startedAt ?? (runningServerJob ? Date.parse(runningServerJob.createdAt) : 0);
@@ -380,10 +842,10 @@ export function BlueprintPage() {
     setId(key);
     go(n);
     edit(undefined);
-    setCitationDrafts({});
-    setClaimDrafts({});
     setRuleSourceDirty(false);
-    setCitationDirty(false);
+    setExceptionKey('');
+    setReviewTab('overview');
+    setSourcePreview(null);
     pick(0);
     say('');
     fail('');
@@ -459,64 +921,9 @@ export function BlueprintPage() {
     if (!objectives.includes(text)) objectives.push(text);
     change({ objective: objectives.join('\n') });
   }
-  function updateCitation(lessonId: string, citation: CitationReview, patch: Partial<CitationDraft>) {
-    const key = `${lessonId}::${citation.text}`;
-    const saved = citationDrafts[key] ?? {
-      decision: citation.status === 'VERIFIED' ? citation.status : '',
-      evidence: citation.evidence ?? '',
-      note: citation.note ?? ''
-    };
-    setCitationDrafts({ ...citationDrafts, [key]: { ...saved, ...patch } });
-    setCitationDirty(true);
-  }
-  function citationDraftFor(lesson: Lesson, citation: CitationReview): CitationDraft {
-    const key = `${lesson.id}::${citation.text}`;
-    return citationDrafts[key] ?? {
-      decision: citation.status === 'VERIFIED' ? citation.status : '',
-      evidence: citation.evidence ?? '',
-      note: citation.note ?? ''
-    };
-  }
-  function updateClaim(lessonId: string, claim: ClaimEvidence, patch: Partial<ClaimDraft>) {
-    const key = `${lessonId}::${claim.blockId}`;
-    const saved = claimDrafts[key] ?? {
-      decision: claim.reviewerDecision === 'UNREVIEWED' ? '' : claim.reviewerDecision,
-      sourceReference: claim.sourceReference ?? '',
-      sourcePage: claim.sourcePage ?? '',
-      sourceExcerpt: claim.sourceExcerpt ?? '',
-      note: claim.note ?? ''
-    };
-    setClaimDrafts({ ...claimDrafts, [key]: { ...saved, ...patch } });
-    setCitationDirty(true);
-  }
-  function claimDraftFor(lesson: Lesson, claim: ClaimEvidence): ClaimDraft {
-    const key = `${lesson.id}::${claim.blockId}`;
-    return claimDrafts[key] ?? {
-      decision: claim.reviewerDecision === 'UNREVIEWED' ? '' : claim.reviewerDecision,
-      sourceReference: claim.sourceReference ?? '',
-      sourcePage: claim.sourcePage ?? '',
-      sourceExcerpt: claim.sourceExcerpt ?? '',
-      note: claim.note ?? ''
-    };
-  }
-  const citationReviewPayload = rows.flatMap((lesson) => citationsFor(lesson).map((citation) => ({
-    lessonId: lesson.id,
-    text: citation.text,
-    ...citationDraftFor(lesson, citation)
-  })));
-  const claimReviewPayload = rows.flatMap((lesson) => claimsFor(lesson).map((claim) => ({
-    lessonId: lesson.id,
-    blockId: claim.blockId,
-    ...claimDraftFor(lesson, claim)
-  })));
   const canSaveRuleSource = !!ruleSourceDraft.decision && !!ruleSourceDraft.note.trim() &&
     (ruleSourceDraft.decision !== 'VERIFIED' ||
       ['OFFICIAL_DOCUMENT', 'OFFICIAL_URL'].includes(ruleSourceDraft.sourceType) && !!ruleSourceDraft.evidence.trim());
-  const canSaveCitations = citationReviewPayload.length > 0 && citationReviewPayload.every((citation) =>
-    citation.decision === 'VERIFIED' && !!citation.note.trim() && !!citation.evidence.trim());
-  const canSaveClaims = claimReviewPayload.length > 0 && claimReviewPayload.every((claim) =>
-    !!claim.decision && !!claim.note.trim() && (claim.decision !== 'SUPPORTED' ||
-      !!claim.sourceReference.trim() && !!claim.sourcePage.trim() && !!claim.sourceExcerpt.trim()));
 
   function saveRuleSourceReview() {
     if (!flow) return;
@@ -527,14 +934,60 @@ export function BlueprintPage() {
     });
   }
 
-  function saveCitationReviews() {
+  const exceptionKeyOf = (item: ReviewExceptionItem) =>
+    `${item.kind}::${item.lessonId}::${item.blockId ?? ''}::${item.reference}`;
+  function selectException(item: ReviewExceptionItem) {
+    if (item.kind === 'REGULATION') { go(4); return; }
+    setExceptionKey(exceptionKeyOf(item));
+    const lesson = rows.find((r) => r.id === item.lessonId);
+    const claim = item.kind === 'CLAIM' ? claimsFor(lesson!).find((c) => c.blockId === item.blockId) : undefined;
+    const citation = item.kind === 'CITATION' ? citationsFor(lesson!).find((c) => c.text === item.reference) : undefined;
+    const pointer = claim?.evidencePointers?.find((p) => p.pdfPage != null);
+    setExceptionDraft({
+      note: claim?.note ?? citation?.note ?? '',
+      evidence: citation?.evidence ?? '',
+      sourceReference: claim?.sourceReference ?? item.sourceReference ?? lesson?.file ?? '',
+      sourcePage: claim?.sourcePage ?? (pointer?.pdfPage ? String(pointer.pdfPage) : item.pdfPage ? String(item.pdfPage) : ''),
+      sourceExcerpt: claim?.sourceExcerpt ?? item.excerpt ?? ''
+    });
+    setSourcePreview(null);
+  }
+  function submitException(item: ReviewExceptionItem, decision: 'ACCEPT' | 'VERIFY' | 'REJECT') {
     if (!flow) return;
-    return run('Đang lưu rà soát trích dẫn…', async () => {
-      await post(id + '/citations/review', { revision: flow.revision, citations: citationReviewPayload, claims: claimReviewPayload });
+    return run('Đang lưu quyết định rà soát…', async () => {
+      await post(id + '/exceptions/review', {
+        revision: flow.revision,
+        lessonId: item.lessonId,
+        kind: item.kind,
+        blockId: item.blockId ?? null,
+        citationText: item.kind === 'CITATION' ? item.reference : null,
+        decision,
+        sourceReference: exceptionDraft.sourceReference || null,
+        sourcePage: exceptionDraft.sourcePage || null,
+        sourceExcerpt: exceptionDraft.sourceExcerpt || null,
+        evidence: exceptionDraft.evidence || null,
+        note: exceptionDraft.note || null
+      });
       await cache.invalidateQueries({ queryKey: ['flow', id] });
-      setCitationDrafts({});
-      setClaimDrafts({});
-      setCitationDirty(false);
+      setExceptionKey('');
+    });
+  }
+  function regenerateLesson(item: ReviewExceptionItem) {
+    const lesson = rows.find((r) => r.id === item.lessonId);
+    if (!lesson || !flow) return;
+    const feedbackText = exceptionDraft.note.trim()
+      || `Sửa nội dung có ngoại lệ (${item.reference}): ${item.reason}`;
+    mutate(id + '/revisions', { target: lesson.id, feedback: feedbackText }, 3, 'Đang viết lại bài đã chọn…');
+  }
+  async function openSourcePreview(lesson: Lesson, pdfPage: number | null) {
+    if (!lesson.sourceId) return;
+    await run('Đang mở tài liệu gốc…', async () => {
+      const response = await fetch(`${base}${id}/sources/${lesson.sourceId}/content`, {
+        headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {}
+      });
+      if (!response.ok) throw new Error('Không mở được tài liệu gốc. Hãy kiểm tra quyền truy cập và thử lại.');
+      const blob = await response.blob();
+      setSourcePreview({ url: URL.createObjectURL(blob), page: pdfPage, file: lesson.file });
     });
   }
   const queryError = list.error || detail.error || (step === 1 ? sources.error : null);
@@ -807,6 +1260,7 @@ export function BlueprintPage() {
                         className="bp-result"
                         onClick={() => {
                           pick(i);
+                          setReviewTab('materials');
                           go(3);
                         }}
                       >
@@ -832,6 +1286,30 @@ export function BlueprintPage() {
         )}
         {step === 3 && flow && row && (
           <>
+            <ReviewWorkspace
+              flow={flow}
+              rows={rows}
+              review={effectiveReview}
+              tab={reviewTab}
+              setTab={(tab) => { setReviewTab(tab); if (tab !== 'exceptions') setExceptionKey(''); }}
+              exceptionKey={exceptionKey}
+              selectException={selectException}
+              draft={exceptionDraft}
+              setDraft={setExceptionDraft}
+              submit={submitException}
+              regenerate={regenerateLesson}
+              openSource={openSourcePreview}
+              sourcePreview={sourcePreview}
+              showResolved={showResolved}
+              setShowResolved={setShowResolved}
+              pickLesson={(lessonId) => {
+                const index = rows.findIndex((r) => r.id === lessonId);
+                if (index >= 0) { pick(index); setReviewTab('materials'); }
+              }}
+              goApprove={() => go(4)}
+            />
+            {reviewTab === 'materials' && (
+              <>
             <div className="bp-bar">
               <h2>Xem và sửa bài</h2>
               <small>
@@ -1175,6 +1653,8 @@ export function BlueprintPage() {
             <Button disabled={!!edits || !!feedback.trim()} onClick={() => go(4)}>
               Đến bước phê duyệt →
             </Button>
+              </>
+            )}
           </>
         )}
         {step === 4 && flow && (
@@ -1182,23 +1662,46 @@ export function BlueprintPage() {
             <h2>
               {status(flow)} · Phiên bản {flow.revision}
             </h2>
-            <p>Quy chế: {flow.sourceReference}</p>
             <p>
-              {rows.length} bài học · {rows.filter((r) => r.locked).length} bài đã khóa ·{' '}
+              {effectiveReview?.lessonCount ?? rows.length} bài học · {effectiveReview?.skillCount ?? 0} kỹ năng ·{' '}
+              {effectiveReview?.uniqueReferenceCount ?? 0} tham chiếu duy nhất ·{' '}
               {new Set(rows.map((r) => r.sourceId)).size} tài liệu
             </p>
+            {effectiveReview && (
+              <section aria-label="Sẵn sàng phê duyệt">
+                <h3>Sẵn sàng phê duyệt</h3>
+                <p>
+                  Tự động đạt {effectiveReview.claimAutoChecked + effectiveReview.citationAutoChecked} · Đã xử lý {effectiveReview.claimResolved + effectiveReview.citationResolved} ·{' '}
+                  Cần rà soát {effectiveReview.claimNeedsReview + effectiveReview.citationNeedsReview} · Chưa xác minh trích dẫn {effectiveReview.citationNeedsReview} ·{' '}
+                  Lỗi chặn {effectiveReview.exceptions.filter((e) => e.category === 'BLOCKING').length}
+                </p>
+                {effectiveReview.exceptions.filter((e) => e.category === 'BLOCKING' || (e.category === 'NEEDS_REVIEW' && !['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind))).slice(0, 6).map((item, i) => (
+                  <p key={`${item.kind}-${item.lessonId}-${item.reference}-${i}`}>
+                    {categoryLabel(item.category)}: {item.lessonTitle ? `${item.lessonTitle} · ` : ''}{item.reference} — {item.reason}
+                  </p>
+                ))}
+                {effectiveReview.citationAccepted > 0 && !approved && (
+                  <p>Có {effectiveReview.citationAccepted} trích dẫn được chấp nhận ở trạng thái chưa xác minh; các trích dẫn này vẫn chặn xuất bản cho đến khi được xác minh hoặc đối chiếu đủ.</p>
+                )}
+                <Button variant="secondary" onClick={() => { setReviewTab('exceptions'); go(3); }}>
+                  Xem ngoại lệ ({effectiveReview.unresolvedExceptionCount})
+                </Button>
+              </section>
+            )}
             {rows.map((r, i) => (
               <button
                 className="bp-result"
                 key={r.id}
                 onClick={() => {
                   pick(i);
+                  setReviewTab('materials');
                   go(3);
                 }}
               >
                 {i + 1}. {r.title} ↗
               </button>
             ))}
+            {effectiveReview?.regulationApplicable ? (
             <section aria-labelledby="bp-rule-review-heading">
               <h3 id="bp-rule-review-heading">Rà soát nguồn quy chế</h3>
               <p>
@@ -1268,154 +1771,22 @@ export function BlueprintPage() {
                 Lưu rà soát nguồn quy chế
               </Button>
             </section>
-            <section aria-labelledby="bp-citation-review-heading">
-              <h3 id="bp-citation-review-heading">Rà soát từng trích dẫn</h3>
-              <p>DeepTutor không tự xác minh trích dẫn. Mỗi quyết định cần ghi chú của Quản lý học thuật.</p>
-              {rows.map((lesson) => (
-                <section key={lesson.id}>
-                  <h4>{lesson.title} · {lesson.file} · trang {lesson.page}</h4>
-                  {citationsFor(lesson).map((citation, index) => {
-                    const draft = citationDraftFor(lesson, citation);
-                    return (
-                      <div key={`${citation.text}-${index}`}>
-                        <p>{citation.text} · {citationStatus(citation.status)}</p>
-                        {citation.reviewedBy && citation.reviewedAt && (
-                          <small>Đã lưu bởi {citation.reviewedBy} · {new Date(citation.reviewedAt).toLocaleString('vi-VN')}</small>
-                        )}
-                        <label>
-                          {`Quyết định cho trích dẫn ${citation.text}`}
-                          <select
-                            aria-label={`Quyết định cho trích dẫn ${citation.text}`}
-                            value={draft.decision}
-                            onChange={(e) => updateCitation(lesson.id, citation, { decision: e.target.value })}
-                          >
-                            <option value="">Chọn quyết định</option>
-                            <option value="VERIFIED">Đã xác minh</option>
-                          </select>
-                        </label>
-                        <label>
-                          {`Bằng chứng cho trích dẫn ${citation.text}`}
-                          <input
-                            aria-label={`Bằng chứng cho trích dẫn ${citation.text}`}
-                            value={draft.evidence}
-                            onChange={(e) => updateCitation(lesson.id, citation, { evidence: e.target.value })}
-                            placeholder="URL, trang hoặc thông tin đối chiếu"
-                          />
-                        </label>
-                        <label>
-                          {`Ghi chú cho trích dẫn ${citation.text}`}
-                          <textarea
-                            aria-label={`Ghi chú cho trích dẫn ${citation.text}`}
-                            value={draft.note}
-                            onChange={(e) => updateCitation(lesson.id, citation, { note: e.target.value })}
-                          />
-                        </label>
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
-              <Button disabled={!canSaveCitations || !canSaveClaims} onClick={saveCitationReviews}>
-                Lưu rà soát citation và claim
-              </Button>
+            ) : (
+            <section aria-labelledby="bp-not-applicable-heading">
+              <h3 id="bp-not-applicable-heading">Rà soát nguồn quy chế</h3>
+              <p>Quy chế: {flow.sourceReference || 'chưa khai báo'}</p>
+              <p>Chương trình không phát sinh căn cứ quy chế tuyển sinh/kỳ thi chính thức trong nội dung đã sinh nên không yêu cầu rà soát quy chế.</p>
             </section>
-            <section aria-labelledby="bp-claim-review-heading">
-              <h3 id="bp-claim-review-heading">Rà soát evidence cho từng claim hoặc block</h3>
-              <p>Kết quả kiểm tra máy đang là NOT_RUN. SUPPORTED là quyết định riêng của Quản lý học thuật dựa trên nguồn, trang và đoạn trích.</p>
-              {rows.map((lesson) => (
-                <section key={lesson.id}>
-                  <h4>{lesson.title} · {lesson.file} · {lesson.page}</h4>
-                  {claimsFor(lesson).map((claim) => {
-                    const draft = claimDraftFor(lesson, claim);
-                    return (
-                      <div key={claim.blockId}>
-                        <p><strong>Claim {claim.blockId}</strong> · {claim.machineResult}
-                          {' · '}Nguồn gốc {claim.origin ?? 'SOURCE_DERIVED'}
-                          {' · '}Xác minh {claim.verificationStatus || 'UNREVIEWED'}
-                        </p>
-                        <blockquote>{claim.claimText}</blockquote>
-                        {(claim.providerName || claim.providerVersion) && (
-                          <small>Nhà cung cấp: {[claim.providerName, claim.providerVersion, claim.modelName].filter(Boolean).join(' · ')}
-                            {typeof claim.confidence === 'number' ? ` · Độ tin cậy ${claim.confidence}` : ''}</small>
-                        )}
-                        {!!claim.evidencePointers?.length && (
-                          <details><summary>Bằng chứng gắn với claim ({claim.evidencePointers.length})</summary>
-                            <ul>{claim.evidencePointers.map((pointer, i) => <li key={i}>
-                              {pointer.kind} · {pointer.reference}{pointer.pdfPage ? ` · PDF trang ${pointer.pdfPage}` : ''}
-                            </li>)}</ul>
-                          </details>
-                        )}
-                        {!!claim.reviewHistory?.length && (
-                          <details><summary>Lịch sử rà soát claim ({claim.reviewHistory.length})</summary>
-                            <ul>{claim.reviewHistory.map((entry, i) => <li key={i}>
-                              {entry.reviewedAt} · {entry.decision} · {entry.origin} · {entry.verificationStatus}
-                            </li>)}</ul>
-                          </details>
-                        )}
-                        {claim.reviewedBy && claim.reviewedAt && (
-                          <small>Đã lưu bởi {claim.reviewedBy} · {new Date(claim.reviewedAt).toLocaleString('vi-VN')}</small>
-                        )}
-                        <label>
-                          {`Kết luận evidence cho claim ${claim.blockId}`}
-                          <select
-                            aria-label={`Kết luận evidence cho claim ${claim.blockId}`}
-                            value={draft.decision}
-                            onChange={(e) => updateClaim(lesson.id, claim, { decision: e.target.value, humanException: false })}
-                          >
-                            <option value="">Chọn kết luận</option>
-                            <option value="SUPPORTED">Evidence hỗ trợ claim</option>
-                            <option value="CONTRADICTED">Evidence mâu thuẫn claim</option>
-                            <option value="INSUFFICIENT">Evidence chưa đủ</option>
-                            <option value="NOT_VERIFIABLE">Không thể xác minh</option>
-                          </select>
-                        </label>
-                        {draft.decision === 'SUPPORTED' && claim.machineResult === 'NOT_RUN' &&
-                          claim.origin !== 'UNVERIFIED' && (
-                          <label>
-                            <input type="checkbox" checked={draft.humanException ?? false}
-                              onChange={e => updateClaim(lesson.id, claim, {humanException:e.target.checked})}/>
-                            Cho phép ngoại lệ riêng cho nội dung này. Ghi lý do bên dưới.
-                            Máy vẫn chưa xác minh. Ngoại lệ không mở khóa câu hỏi.
-                          </label>
-                        )}
-                        <label>
-                          {`Nguồn cho claim ${claim.blockId}`}
-                          <input
-                            aria-label={`Nguồn cho claim ${claim.blockId}`}
-                            value={draft.sourceReference}
-                            onChange={(e) => updateClaim(lesson.id, claim, { sourceReference: e.target.value })}
-                          />
-                        </label>
-                        <label>
-                          {`Trang cho claim ${claim.blockId}`}
-                          <input
-                            aria-label={`Trang cho claim ${claim.blockId}`}
-                            value={draft.sourcePage}
-                            onChange={(e) => updateClaim(lesson.id, claim, { sourcePage: e.target.value })}
-                          />
-                        </label>
-                        <label>
-                          {`Evidence trích dẫn cho claim ${claim.blockId}`}
-                          <textarea
-                            aria-label={`Evidence trích dẫn cho claim ${claim.blockId}`}
-                            value={draft.sourceExcerpt}
-                            onChange={(e) => updateClaim(lesson.id, claim, { sourceExcerpt: e.target.value })}
-                          />
-                        </label>
-                        <label>
-                          {`Ghi chú cho claim ${claim.blockId}`}
-                          <textarea
-                            aria-label={`Ghi chú cho claim ${claim.blockId}`}
-                            value={draft.note}
-                            onChange={(e) => updateClaim(lesson.id, claim, { note: e.target.value })}
-                          />
-                        </label>
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
+            )}
+            <section aria-label="Tóm tắt rà soát trích dẫn và nội dung">
+              <h3>Rà soát theo ngoại lệ</h3>
+              <p>Các mục đã kiểm tra tự động đạt không yêu cầu xác nhận riêng. Chỉ còn các ngoại lệ dưới đây cần xử lý ở bước Rà soát thông minh trước khi phê duyệt hoặc xuất bản.</p>
+              {effectiveReview && effectiveReview.exceptions.length > 0 ? effectiveReview.exceptions.slice(0, 8).map((item, i) => (
+                <p key={`${item.kind}-${item.lessonId}-${item.reference}-${i}`}>{categoryLabel(item.category)}: {item.lessonTitle ? `${item.lessonTitle} · ` : ''}{item.reference}</p>
+              )) : <p>Không còn ngoại lệ cần xử lý.</p>}
+              <Button variant="secondary" onClick={() => { setReviewTab('exceptions'); go(3); }}>Mở hàng đợi ngoại lệ</Button>
             </section>
+
             {!approved ? (
               <>
                 <label>
@@ -1428,14 +1799,12 @@ export function BlueprintPage() {
                     onChange={(e) => setScore(+e.target.value)}
                   />
                 </label>
-                {rows.filter(r => r.quality?.state === 'BLOCKED' || (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))
-                  .map(r => <p key={r.id}>Quay lại bước 4 để xử lý kiểm định · {r.title}</p>)}
-                {needsCitationReview && <p role="alert">Cần lưu rà soát trích dẫn cho bài đã sửa trước khi duyệt.</p>}
-                {needsClaimReview && <p role="alert">Cần evidence SUPPORTED riêng cho mọi claim/block trước khi duyệt hoặc xuất bản.</p>}
-                <p>Duyệt sẽ khóa bản thiết kế, liên kết tài liệu và lưu bài ở dạng nháp.</p>
+                {!canApproveProgram && effectiveReview && (
+                  <p role="alert">Chưa thể phê duyệt: còn lỗi chặn hoặc ngoại lệ cần rà soát chưa xử lý ở trên{(effectiveReview.regulationApplicable && !effectiveReview.regulationSatisfied) ? ' hoặc chưa hoàn tất rà soát nguồn quy chế' : ''}.</p>
+                )}
+                <p>Phê duyệt chương trình ở phiên bản hiện tại sẽ bao hàm các xác nhận cấu trúc/taxonomy của toàn bộ chương trình, liên kết tài liệu và lưu bài ở dạng nháp đã duyệt. Nội dung đã kiểm tra tự động đạt không cần xác nhận riêng từng mục.</p>
                 <Button
-                  disabled={needsCitationReview || needsClaimReview || reviewDirty || score <= 0 || score > 1000 || rows.some(r => r.quality?.state === 'BLOCKED' ||
-                    (r.quality?.state === 'NEEDS_REVIEW' && !r.resolution))}
+                  disabled={!canApproveProgram || reviewDirty || score <= 0 || score > 1000}
                   onClick={() => mutate(id + '/approve', { maxScore: score }, 4, 'Đang áp dụng…')}
                 >
                   Phê duyệt và lưu bản nháp
@@ -1444,8 +1813,8 @@ export function BlueprintPage() {
             ) : (
               !flow.publishedAt && (
                 <>
-                  <p>Xuất bản sẽ công bố quy chế, chương trình và các bài học đã duyệt.</p>
-                  {!canPublish && <p role="alert">Cần lưu rà soát nguồn quy chế và từng trích dẫn trước khi xuất bản.</p>}
+                  <p>Xuất bản sẽ công bố chương trình và các bài học đã duyệt; quy chế chỉ được công bố khi thuộc phạm vi áp dụng đã rà soát.</p>
+                  {!canPublish && <p role="alert">Chưa thể xuất bản: còn ngoại lệ chưa xử lý, lỗi chặn, trích dẫn chưa xác minh hoặc chưa hoàn tất rà soát quy chế áp dụng.</p>}
                   <Button
                     disabled={!canPublish || reviewDirty}
                     onClick={() => {

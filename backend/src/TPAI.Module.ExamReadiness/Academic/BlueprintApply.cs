@@ -34,17 +34,15 @@ public static class BlueprintApply
         if (!ownershipCheck.IsValid)
             throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
                 string.Join("; ", ownershipCheck.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
-        foreach (var row in rows)
-        {
-            LessonQuality.RequireReview(row, staging.ProvenanceV2);
-            foreach (var claim in BlueprintBook.ClaimsForReview(row))
-                BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
-            if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null || b.EditedFigureContent != null))
-                ValidateLessonCitations(ExtractRequiredLessonCitations(row));
-        }
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
         var school = await db.Schools.SingleAsync(x => x.Id == current.SchoolId, ct);
+        var approvalRuleSource = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
+            rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
+            rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
+            rule.BlueprintSourceReviewNote);
+        BlueprintReviewPolicy.RequireReady(rows, approvalRuleSource, school.Name, school.ProvinceCode,
+            current.AcademicYear, publish, staging.ProvenanceV2);
         if (rule.Status != "DRAFT" || rule.AcademicYear != current.AcademicYear || !track.IsActive ||
             (current.CurriculumId != null && track.CurriculumVersionId != current.CurriculumId) || !school.IsActive ||
             !await db.SchoolExamOfferings.AnyAsync(o => o.SchoolId == current.SchoolId && o.ExamTrackId == track.Id && o.IsActive, ct))
@@ -73,7 +71,8 @@ public static class BlueprintApply
                 if (!memberOwnership.IsValid)
                     throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
                         string.Join("; ", memberOwnership.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
-                foreach (var row in memberLessons) LessonQuality.RequireReview(row, staging.ProvenanceV2);
+                BlueprintReviewPolicy.RequireReady(memberLessons, ruleSource, school.Name, school.ProvinceCode,
+                    current.AcademicYear, publish: true, staging.ProvenanceV2);
                 cohortRows.Add((member, memberLessons));
             }
 
@@ -280,6 +279,11 @@ public static class BlueprintApply
                         claimText = claim.ClaimText,
                         machineResult = claim.MachineResult,
                         claim.AcademicGateStatus,
+                        classification = BlueprintReviewPolicy.IsAutoCheckedClaim(claim)
+                            ? BlueprintReviewCategories.AutoChecked
+                            : BlueprintReviewPolicy.IsHumanResolvedClaim(claim)
+                                ? BlueprintReviewCategories.Resolved
+                                : BlueprintReviewCategories.NeedsReview,
                         claim.MachineVerificationStatus,
                         claim.HumanReviewStatus,
                         reviewerDecision = claim.ReviewerDecision,
@@ -320,7 +324,16 @@ public static class BlueprintApply
                         name = proposal.Name,
                         objectives = proposal.Objectives
                     }),
-                    citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = c.Status }),
+                    citations = BlueprintBook.CitationsForReview(row).Select(c => new
+                    {
+                        value = c.Text,
+                        status = c.Status,
+                        classification = BlueprintReviewPolicy.ClassifyCitation(row, c).Category,
+                        evidence = string.IsNullOrWhiteSpace(c.Evidence) ? null : c.Evidence.Trim(),
+                        reviewedBy = c.ReviewedBy,
+                        reviewedAt = c.ReviewedAt is { } citationReviewedAt ? NormalizeUtc(citationReviewedAt) : (DateTime?)null,
+                        note = c.Note?.Trim()
+                    }),
                     provenance = new { deepTutorBookId = row.Book, pageId = row.Page, generationJobId = row.GenerationJobId, sourceId = row.SourceId, sha256 = row.Hash }
                 })
             };
@@ -390,7 +403,6 @@ public static class BlueprintApply
         int approvedFlowCount)
     {
         var citationsByLessonId = new Dictionary<Guid, BlueprintCitationEvidence[]>();
-        var allCitations = new List<BlueprintCitationEvidence>();
         foreach (var (_, memberLessons) in cohortRows)
         {
             foreach (var row in memberLessons)
@@ -398,16 +410,39 @@ public static class BlueprintApply
                 var lessonCitations = ExtractRequiredLessonCitations(row);
                 if (!citationsByLessonId.TryAdd(row.Id, lessonCitations))
                     throw new AcademicValidationException("Mã bài học bị trùng giữa các môn trong kỳ thi.");
-                allCitations.AddRange(lessonCitations);
+                if (lessonCitations.Select(c => c.Text.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != lessonCitations.Length)
+                    throw new AcademicValidationException("Trích dẫn trong cùng một bài học bị trùng lặp.");
+                foreach (var citation in lessonCitations)
+                {
+                    var (category, _) = BlueprintReviewPolicy.ClassifyCitation(row, citation);
+                    // Human VERIFIED records are still fully validated; automatic
+                    // checks and non-source markers never fabricate one.
+                    if (category == BlueprintReviewCategories.Resolved)
+                        BlueprintPublicationPolicy.ValidateCitation(citation);
+                    else if (category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking)
+                        throw new AcademicValidationException("Trích dẫn chưa được xác minh hoặc đối chiếu tự động đủ căn cứ trước khi xuất bản.");
+                    else if (category == BlueprintReviewCategories.Accepted)
+                        throw new AcademicValidationException("Trích dẫn ACCEPTED_UNRESOLVED còn chưa xác minh và không đủ điều kiện xuất bản.");
+                }
+                var report = LessonQuality.Review(row);
+                var issuesByBlock = report.Issues
+                    .GroupBy(i => i.BlockId, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => (IReadOnlyCollection<QualityIssue>)g.ToArray(), StringComparer.Ordinal);
                 foreach (var claim in BlueprintBook.ClaimsForReview(row))
-                    BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
+                {
+                    var (category, _) = BlueprintReviewPolicy.ClassifyClaim(claim,
+                        issuesByBlock.TryGetValue(claim.BlockId, out var found) ? found : null);
+                    if (category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking)
+                        throw new AcademicValidationException("Còn claim chưa được xác minh độc lập, không có ngoại lệ được ghi nhận, hoặc đang bị chặn.");
+                }
             }
         }
 
-        BlueprintPublicationPolicy.ValidatePublication(
-            ruleSource, schoolName, provinceCode, academicYear, allCitations, flowCount, approvedFlowCount);
-        foreach (var lessonCitations in citationsByLessonId.Values)
-            ValidateLessonCitations(lessonCitations);
+        if (flowCount < 1 || approvedFlowCount != flowCount)
+            throw new AcademicValidationException("Cần duyệt đầy đủ các môn của kỳ thi trước khi xuất bản.");
+        var allLessons = cohortRows.SelectMany(x => x.Lessons).ToArray();
+        if (BlueprintReviewPolicy.RegulationApplicable(ruleSource.Reference, allLessons))
+            BlueprintPublicationPolicy.ValidateRuleSource(ruleSource, schoolName, provinceCode, academicYear);
         return citationsByLessonId;
     }
 
@@ -424,9 +459,33 @@ public static class BlueprintApply
             throw new AcademicValidationException("Liên kết tài liệu hoặc bài học đã thay đổi.");
 
         var citations = (reviewedCitations ?? ExtractRequiredLessonCitations(lesson)).ToArray();
-        ValidateLessonCitations(citations);
+        if (citations.Length == 0 || citations.Any(c => c is null))
+            throw new AcademicValidationException("Bản thiết kế chưa có trích dẫn để rà soát.");
+        if (citations.Select(c => c.Text.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != citations.Length)
+            throw new AcademicValidationException("Trích dẫn trong cùng một bài học bị trùng lặp.");
+        foreach (var citation in citations)
+        {
+            var (category, _) = BlueprintReviewPolicy.ClassifyCitation(lesson, citation);
+            if (category == BlueprintReviewCategories.Resolved)
+                BlueprintPublicationPolicy.ValidateCitation(citation);
+            else if (category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking)
+                throw new AcademicValidationException("Trích dẫn chưa được xác minh hoặc đối chiếu tự động đủ căn cứ.");
+        }
         var claimEvidence = BlueprintBook.ClaimsForReview(lesson);
-        foreach (var claim in claimEvidence) BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
+        var syncReport = LessonQuality.Review(lesson);
+        var syncIssuesByBlock = syncReport.Issues
+            .GroupBy(i => i.BlockId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => (IReadOnlyCollection<QualityIssue>)g.ToArray(), StringComparer.Ordinal);
+        foreach (var claim in claimEvidence)
+        {
+            var (category, _) = BlueprintReviewPolicy.ClassifyClaim(claim,
+                syncIssuesByBlock.TryGetValue(claim.BlockId, out var found) ? found : null);
+            if (category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking)
+                throw new AcademicValidationException("Còn claim chưa được xác minh độc lập, không có ngoại lệ được ghi nhận, hoặc đang bị chặn.");
+            // Legacy human-reviewed claims keep their full publication validation.
+            if (category == BlueprintReviewCategories.Resolved)
+                BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
+        }
 
         if (string.IsNullOrWhiteSpace(lessonContent.ContentJson))
             throw new AcademicValidationException("Nội dung bài học không hợp lệ để đồng bộ trích dẫn.");
@@ -462,10 +521,11 @@ public static class BlueprintApply
         {
             value = citation.Text.Trim(),
             status = citation.Status,
+            classification = BlueprintReviewPolicy.ClassifyCitation(lesson, citation).Category,
             evidence = string.IsNullOrWhiteSpace(citation.Evidence) ? null : citation.Evidence.Trim(),
-            reviewedBy = citation.ReviewedBy!.Value,
-            reviewedAt = NormalizeUtc(citation.ReviewedAt!.Value),
-            note = citation.Note!.Trim()
+            reviewedBy = citation.ReviewedBy,
+            reviewedAt = citation.ReviewedAt is { } reviewedAt ? NormalizeUtc(reviewedAt) : (DateTime?)null,
+            note = citation.Note?.Trim()
         }));
         root["claimEvidence"] = JsonSerializer.SerializeToNode(claimEvidence.Select(claim => new
         {
@@ -477,12 +537,12 @@ public static class BlueprintApply
             claim.HumanReviewStatus,
             reviewerDecision = claim.ReviewerDecision,
             sourceId = claim.SourceId,
-            sourceReference = claim.SourceReference!.Trim(),
-            sourcePage = claim.SourcePage!.Trim(),
-            sourceExcerpt = claim.SourceExcerpt!.Trim(),
-            reviewedBy = claim.ReviewedBy!.Value,
-            reviewedAt = NormalizeUtc(claim.ReviewedAt!.Value),
-            note = claim.Note!.Trim(),
+            sourceReference = claim.SourceReference?.Trim(),
+            sourcePage = claim.SourcePage?.Trim(),
+            sourceExcerpt = claim.SourceExcerpt?.Trim(),
+            reviewedBy = claim.ReviewedBy,
+            reviewedAt = claim.ReviewedAt is { } claimReviewedAt ? NormalizeUtc(claimReviewedAt) : (DateTime?)null,
+            note = claim.Note?.Trim(),
             origin = claim.Origin,
             verificationStatus = claim.VerificationStatus,
             providerName = claim.ProviderName,

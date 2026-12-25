@@ -30,6 +30,8 @@ public static class BlueprintFlow
     public record ClaimReviewDecision(Guid LessonId, string BlockId, string Decision, string? SourceReference,
         string? SourcePage, string? SourceExcerpt, string? Note, bool HumanException = false);
     public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
+    public record ExceptionReviewRequest(int Revision, Guid LessonId, string Kind, string? BlockId, string? CitationText,
+        string Decision, string? SourceReference, string? SourcePage, string? SourceExcerpt, string? Evidence, string? Note);
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
     {
@@ -103,13 +105,22 @@ public static class BlueprintFlow
         routes.MapDelete("/{id:guid}/sources/{sourceId:guid}", DeleteSource);
         routes.MapGet("/", async (HttpContext h, ExamReadinessDbContext db, CancellationToken ct) =>
             await db.Database.SqlQuery<FlowSummary>($"SELECT TOP 100 f.Id,t.name Exam,s.name School,f.Revision,f.ApprovedAt,f.PublishedAt FROM dbo.academic_flows f JOIN dbo.exam_tracks t ON t.id=f.TrackId JOIN dbo.schools s ON s.id=f.SchoolId WHERE OwnerId={Actor(h)} ORDER BY f.CreatedAt DESC").ToListAsync(ct));
-        routes.MapGet("/{id:guid}", async (Guid id, HttpContext h, ExamReadinessDbContext db, CancellationToken ct) =>
+        routes.MapGet("/{id:guid}", async (Guid id, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, CancellationToken ct) =>
         {
             var flow = await Load(db, Actor(h), id, ct);
             if (flow == null) return NotFound("Hồ sơ");
             var track = await db.ExamTracks.SingleAsync(t => t.Id == flow.TrackId, ct);
             var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
             var school = await db.Schools.SingleAsync(s => s.Id == flow.SchoolId, ct);
+            var history = BlueprintHistory.Read(flow.History, flow.Revision);
+            var currentLessons = flow.Revision >= 1 && history.Length >= flow.Revision
+                ? history[flow.Revision - 1]?.Lessons ?? [] : [];
+            var ruleEvidence = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
+                rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
+                rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
+                rule.BlueprintSourceReviewNote);
+            var review = BlueprintReviewPolicy.Build(currentLessons, ruleEvidence, school.Name, school.ProvinceCode,
+                flow.AcademicYear, staging.ProvenanceV2);
             return Results.Ok(new
             {
                 flow.Id, flow.Subject, flow.Grade, trackId = track.Id, ruleSetId = rule.Id,
@@ -118,12 +129,35 @@ public static class BlueprintFlow
                 rule.SourceReference, ruleAcademicYear = rule.AcademicYear, rule.ScopeType, rule.ProvinceCode, rule.TargetSchoolName,
                 rule.BlueprintSourceType, rule.BlueprintSourceEvidence, rule.BlueprintSourceDecision,
                 rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt, rule.BlueprintSourceReviewNote,
-                history = BlueprintHistory.Read(flow.History, flow.Revision)
+                history,
+                review
             });
+        });
+        routes.MapGet("/{id:guid}/sources/{sourceId:guid}/content", async (Guid id, Guid sourceId, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, CancellationToken ct) =>
+        {
+            var actor = Actor(h);
+            var flow = await Load(db, actor, id, ct);
+            if (flow == null) return NotFound("Hồ sơ");
+            var manifest = await staging.GetAsync(sourceId, ct);
+            if (manifest == null || manifest.FlowId != id || manifest.UploadedBy != actor) return NotFound("Tài liệu");
+            var path = staging.GetStoredFilePath(manifest);
+            if (!File.Exists(path)) return NotFound("Tài liệu");
+            var contentType = Path.GetExtension(manifest.OriginalFileName).ToLowerInvariant() switch
+            {
+                ".pdf" => "application/pdf",
+                ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".txt" => "text/plain; charset=utf-8",
+                ".md" => "text/markdown; charset=utf-8",
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                _ => "application/octet-stream"
+            };
+            return Results.File(path, contentType, manifest.OriginalFileName, enableRangeProcessing: true);
         });
         routes.MapPost("/{id:guid}/revisions", Revise);
         routes.MapPost("/{id:guid}/rule-source/review", ReviewRuleSource);
         routes.MapPost("/{id:guid}/citations/review", ReviewCitations);
+        routes.MapPost("/{id:guid}/exceptions/review", ReviewException);
         routes.MapPost("/{id:guid}/approve", async (Guid id, Decision body, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct) =>
             await Decide(id, body, false, h, db, staging, auth, ct));
         routes.MapPost("/{id:guid}/publish", async (Guid id, Decision body, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct) =>
@@ -234,7 +268,7 @@ public static class BlueprintFlow
 
         var history = BlueprintHistory.Read(flow.History, flow.Revision).ToList();
         if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500 ||
-            body.Claims is null || body.Claims.Length > 500)
+            body.Claims is { Length: > 500 })
             return Validation("Danh sách trích dẫn không hợp lệ.");
         var index = flow.Revision - 1;
         var rows = history[index].Lessons;
@@ -244,14 +278,21 @@ public static class BlueprintFlow
             required.Except(decisions).Any() || decisions.Except(required).Any())
             return Validation("Rà soát phải bao gồm chính xác từng trích dẫn đang hiển thị.");
 
-        var requiredClaims = rows.SelectMany(row => BlueprintBook.ClaimsForReview(row).Select(claim => (row.Id, claim.BlockId))).ToArray();
-        var claimDecisions = body.Claims.Select(claim => (claim.LessonId, claim.BlockId)).ToArray();
+        // Claims are optional only for backward-compatible citation-only callers;
+        // omitting them preserves the persisted claim decisions untouched.
+        var reviewClaims = body.Claims is not null;
+        var requiredClaims = reviewClaims
+            ? rows.SelectMany(row => BlueprintBook.ClaimsForReview(row).Select(claim => (row.Id, claim.BlockId))).ToArray()
+            : Array.Empty<(Guid, string)>();
+        var claimDecisions = reviewClaims
+            ? body.Claims!.Select(claim => (claim.LessonId, claim.BlockId)).ToArray()
+            : Array.Empty<(Guid, string)>();
         if (claimDecisions.Distinct().Count() != claimDecisions.Length || claimDecisions.Length != requiredClaims.Length ||
             requiredClaims.Except(claimDecisions).Any() || claimDecisions.Except(requiredClaims).Any())
             return Validation("Rà soát phải bao gồm chính xác từng claim/block đang hiển thị.");
 
         var byCitation = body.Citations.ToDictionary(c => (c.LessonId, c.Text));
-        var byClaim = body.Claims.ToDictionary(c => (c.LessonId, c.BlockId));
+        var byClaim = reviewClaims ? body.Claims!.ToDictionary(c => (c.LessonId, c.BlockId)) : new Dictionary<(Guid, string), ClaimReviewDecision>();
         var now = DateTime.UtcNow;
         var reviewed = rows.Select(row => row with
         {
@@ -263,7 +304,7 @@ public static class BlueprintFlow
                 BlueprintPublicationPolicy.ValidateCitation(result);
                 return result;
             }).ToArray(),
-            ClaimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim =>
+            ClaimEvidence = !reviewClaims ? BlueprintBook.ClaimsForReview(row) : BlueprintBook.ClaimsForReview(row).Select(claim =>
             {
                 var decision = byClaim[(row.Id, claim.BlockId)];
                 var verification = BlueprintBook.VerificationStatusForDecision(decision.Decision);
@@ -313,6 +354,148 @@ public static class BlueprintFlow
             }
         }
         return Results.Ok(new { id, revision = body.Revision, citationsReviewed = decisions.Length });
+    }
+
+    /// <summary>Targeted human decision for one review-by-exception queue item.</summary>
+    private static async Task<IResult> ReviewException(Guid id, ExceptionReviewRequest body, HttpContext h,
+        ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct)
+    {
+        var actor = Actor(h);
+        var flow = await Load(db, actor, id, ct);
+        if (flow == null) return NotFound("Hồ sơ");
+        if (flow.PublishedAt != null) return Conflict("Hồ sơ đã xuất bản và không thể thay đổi rà soát.");
+        if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+        var decision = (body.Decision ?? "").Trim().ToUpperInvariant();
+        if (decision is not ("ACCEPT" or "VERIFY" or "REJECT")) return Validation("Quyết định không hợp lệ.");
+        var note = body.Note?.Trim() ?? "";
+        var history = BlueprintHistory.Read(flow.History, flow.Revision).ToList();
+        if (history.Count < flow.Revision) return Validation("Danh sách bài học không hợp lệ.");
+        var index = flow.Revision - 1;
+        var rows = history[index].Lessons;
+        var lessonPos = Array.FindIndex(rows, r => r.Id == body.LessonId);
+        if (lessonPos < 0) return NotFound("Bài học");
+        var lesson = rows[lessonPos];
+        var now = DateTime.UtcNow;
+        BlueprintLesson updated;
+        var kind = (body.Kind ?? "").Trim().ToUpperInvariant();
+
+        if (kind == "CLAIM")
+        {
+            if (string.IsNullOrWhiteSpace(body.BlockId)) return Validation("Thiếu mã khối cần rà soát.");
+            var claims = BlueprintBook.ClaimsForReview(lesson);
+            var claimPos = Array.FindIndex(claims, c => c.BlockId == body.BlockId);
+            if (claimPos < 0) return NotFound("Nội dung cần rà soát");
+            var claim = claims[claimPos];
+            var report = LessonQuality.Review(lesson, staging.ProvenanceV2);
+            var blockIssues = report.Issues.Where(i => i.BlockId == claim.BlockId).ToArray();
+            var (category, _) = BlueprintReviewPolicy.ClassifyClaim(claim, blockIssues);
+            if (category == BlueprintReviewCategories.Blocking && decision != "REJECT")
+                return Validation("Nội dung đang bị chặn không thể chấp nhận bằng ghi chú. Hãy sửa nội dung hoặc yêu cầu tạo lại khối/bài liên quan.");
+            BlueprintClaimEvidence result;
+            if (decision == "REJECT")
+            {
+                if (note.Length == 0) return Validation("Trả lại để sửa cần ghi rõ lý do.");
+                result = claim with
+                {
+                    ReviewerDecision = "CONTRADICTED",
+                    VerificationStatus = "CONTRADICTED",
+                    ReviewedBy = actor, ReviewedAt = now, Note = note,
+                    ReviewHistory = [.. claim.ReviewHistory, new ClaimReviewHistory(now, actor, "CONTRADICTED", note, claim.Origin, "CONTRADICTED")]
+                };
+            }
+            else
+            {
+                if (decision != "ACCEPT") return Validation("Claim chỉ chấp nhận ngoại lệ có căn cứ hoặc trả lại để sửa.");
+                if (claim.Origin == "UNVERIFIED")
+                    return Validation("Không thể chấp nhận nội dung chưa xác định được nguồn gốc. Hãy đính kèm bằng chứng nguồn hợp lệ trong quyết định hoặc để ngoại lệ chưa xử lý.");
+                var sourceReference = !string.IsNullOrWhiteSpace(body.SourceReference) ? body.SourceReference.Trim()
+                    : !string.IsNullOrWhiteSpace(claim.SourceReference) ? claim.SourceReference.Trim() : null;
+                var sourcePage = !string.IsNullOrWhiteSpace(body.SourcePage) ? body.SourcePage.Trim()
+                    : !string.IsNullOrWhiteSpace(claim.SourcePage) ? claim.SourcePage.Trim() : null;
+                var sourceExcerpt = !string.IsNullOrWhiteSpace(body.SourceExcerpt) ? body.SourceExcerpt.Trim()
+                    : !string.IsNullOrWhiteSpace(claim.SourceExcerpt) ? claim.SourceExcerpt.Trim() : null;
+                if (sourceReference is null || sourcePage is null || sourceExcerpt is null)
+                    return Validation("Chấp nhận ngoại lệ cần nguồn, trang hoặc đoạn và đoạn trích bằng chứng.");
+                if (note.Length == 0) return Validation("Chấp nhận ngoại lệ chưa xác minh cần ghi rõ lý do.");
+                var pointer = claim.EvidencePointers.FirstOrDefault(p => p.PdfPage is not null);
+                if (sourcePage is not null && pointer?.PdfPage is { } pdfPage
+                    && !sourcePage.Contains(pdfPage.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                    return Validation("Trang đã chọn không khớp trang PDF của bằng chứng đối chiếu hiện có.");
+                result = claim with
+                {
+                    ReviewerDecision = "SUPPORTED",
+                    SourceReference = sourceReference,
+                    SourcePage = sourcePage,
+                    SourceExcerpt = sourceExcerpt,
+                    ReviewedBy = actor, ReviewedAt = now, Note = note,
+                    VerificationStatus = "HUMAN_EXCEPTION",
+                    ReviewHistory = [.. claim.ReviewHistory, new ClaimReviewHistory(now, actor, "SUPPORTED", note, claim.Origin, "HUMAN_EXCEPTION")]
+                };
+                BlueprintPublicationPolicy.ValidateClaimReview(result);
+            }
+            var newClaims = claims.ToArray();
+            newClaims[claimPos] = result;
+            updated = lesson with { ClaimEvidence = newClaims };
+        }
+        else if (kind == "CITATION")
+        {
+            if (string.IsNullOrWhiteSpace(body.CitationText)) return Validation("Thiếu trích dẫn cần rà soát.");
+            if (decision == "REJECT") return Validation("Trích dẫn không thể bị loại bằng một nút; hãy xác minh, chấp nhận ngoại lệ có lý do, hoặc sửa nội dung liên quan.");
+            var citations = BlueprintBook.CitationsForReview(lesson);
+            var citationPos = Array.FindIndex(citations, c => string.Equals(c.Text.Trim(), body.CitationText.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (citationPos < 0) return NotFound("Trích dẫn");
+            var citation = citations[citationPos];
+            var (category, _) = BlueprintReviewPolicy.ClassifyCitation(lesson, citation);
+            if (category == BlueprintReviewCategories.NonSource)
+                return Validation("Chuỗi này không phải tham chiếu nguồn nên không tạo quyết định xác minh giả cho nó.");
+            BlueprintCitationEvidence result;
+            if (decision == "VERIFY")
+            {
+                if (string.IsNullOrWhiteSpace(body.Evidence)) return Validation("Xác minh trích dẫn cần bằng chứng đối chiếu.");
+                if (note.Length == 0) return Validation("Xác minh trích dẫn cần ghi chú kiểm toán.");
+                result = citation with { Status = "VERIFIED", Evidence = body.Evidence.Trim(), ReviewedBy = actor, ReviewedAt = now, Note = note };
+            }
+            else
+            {
+                if (note.Length == 0) return Validation("Chấp nhận ngoại lệ chưa xác minh cần ghi rõ lý do.");
+                result = citation with
+                {
+                    Status = "ACCEPTED_UNRESOLVED",
+                    Evidence = string.IsNullOrWhiteSpace(body.Evidence) ? citation.Evidence : body.Evidence.Trim(),
+                    ReviewedBy = actor, ReviewedAt = now, Note = note
+                };
+            }
+            BlueprintPublicationPolicy.ValidateCitation(result);
+            var newCitations = citations.ToArray();
+            newCitations[citationPos] = result;
+            updated = lesson with { CitationReviews = newCitations };
+        }
+        else return Validation("Loại ngoại lệ không hợp lệ.");
+
+        updated = updated with { Quality = LessonQuality.Review(updated, staging.ProvenanceV2) };
+        var newRows = rows.ToArray();
+        newRows[lessonPos] = updated;
+        history[index] = history[index] with { Lessons = newRows };
+        var json = BlueprintHistory.Write(history);
+        var count = await db.Database.ExecuteSqlAsync(
+            $"UPDATE dbo.academic_flows SET History={json} WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND PublishedAt IS NULL AND History={flow.History}", ct);
+        if (count != 1) return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản. Hãy tải lại.");
+        await AuditQuietlyAsync(auth, actor, "BLUEPRINT_EXCEPTION_REVIEWED", "academic_flows", id,
+            new { body.Revision, Kind = kind, Decision = decision, body.LessonId, body.BlockId, body.CitationText, Note = note }, ct);
+        if (flow.ApprovedAt != null)
+        {
+            var hook = h.RequestServices.GetService<IInteractiveApprovalHook>();
+            if (hook is not null)
+            {
+                var lessonContentIds = await db.LessonContents.AsNoTracking()
+                    .Where(l => l.CurriculumUnitId == body.LessonId)
+                    .Select(l => l.Id)
+                    .ToListAsync(ct);
+                if (lessonContentIds.Count > 0)
+                    await hook.OnLessonSourceOrCitationsChangedAsync(lessonContentIds, "Quyết định rà soát ngoại lệ đã thay đổi sau khi duyệt.", CancellationToken.None);
+            }
+        }
+        return Results.Ok(new { id, revision = body.Revision, kind, decision });
     }
 
     private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
