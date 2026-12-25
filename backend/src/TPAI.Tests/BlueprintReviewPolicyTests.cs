@@ -172,6 +172,99 @@ public sealed class BlueprintReviewPolicyTests
     }
 
     [Fact]
+    public void PartialVerbatimSnippetDoesNotProveWholeClaimOrCitation()
+    {
+        var snippet = "Hàm số bậc hai có dạng y = ax² với a ≠ 0 được dùng làm ví dụ.";
+        var paraphrase = "Người học cần nhớ rằng hàm số bậc hai có dạng y = ax² với a ≠ 0 được dùng làm ví dụ trong bài.";
+        var lesson = Lesson([TextBlock("b1", paraphrase)],
+            matches: [new SourceMatch("b1", 42, snippet)], citation: "y = ax²");
+        var claim = BlueprintBook.ClaimsForReview(lesson).Single();
+        Assert.False(BlueprintReviewPolicy.IsAutoCheckedClaim(claim));
+        Assert.Equal(BlueprintReviewCategories.NeedsReview, BlueprintReviewPolicy.ClassifyClaim(claim).Category);
+        // A formula-like short string is not a citation at all; use a contained
+        // prose fragment to prove containment alone no longer auto-checks.
+        var contained = Lesson([TextBlock("b1", paraphrase)],
+            matches: [new SourceMatch("b1", 42, snippet)], citation: "hàm số bậc hai có dạng");
+        var citation = BlueprintBook.CitationsForReview(contained).Single();
+        Assert.Equal(BlueprintReviewCategories.NeedsReview,
+            BlueprintReviewPolicy.ClassifyCitation(contained, citation).Category);
+    }
+
+    [Fact]
+    public void ChapterAnchorsWithKbNameInRefAreAccepted()
+    {
+        using var chapter = JsonDocument.Parse("""
+        {
+          "id":"ch_1",
+          "title":"Chương 1",
+          "learning_objectives":["Mục tiêu chương"],
+          "source_anchors":[
+            {"kind":"kb","kb_name":"","ref":"kb-1","snippet":"Đoạn nguồn trích từ tài liệu gốc."},
+            {"kind":"kb","kb_name":"kb-1","snippet":"Đoạn nguồn thứ hai trích từ tài liệu gốc."}
+          ]
+        }
+        """);
+        using var page = JsonDocument.Parse("""
+        {
+          "id":"pg_1",
+          "book_id":"bk_1",
+          "chapter_id":"ch_1",
+          "title":"Trang 1",
+          "learning_objectives":["Mục tiêu chương"],
+          "blocks":[{"id":"b1","type":"text","status":"ready","source_anchors":[{"kind":"kb","kb_name":"","ref":"kb-1","snippet":"Đoạn nguồn trích từ tài liệu gốc."}]}]
+        }
+        """);
+        var chapterContract = DeepTutorContractNormalizer.NormalizeChapter(chapter.RootElement);
+        var contract = DeepTutorContractNormalizer.NormalizePage(page.RootElement, chapterContract, "pg_1", "bk_1", "kb-1");
+        Assert.DoesNotContain(contract.Issues, i => i.Code == "CHAPTER_SOURCE_ANCHOR_INVALID");
+        Assert.DoesNotContain(contract.Issues, i => i.Code == "SOURCE_ANCHOR_INVALID");
+    }
+
+    [Fact]
+    public void QuizStructureDeterminesBlockingVersusReviewSeverity()
+    {
+        var validPayload = JsonSerializer.SerializeToElement(new
+        {
+            questions = new[]
+            {
+                new { question = "Công thức nào có dạng y = ax²?", correct_answer = "A", options = new Dictionary<string, string> { ["A"] = "y = 3x²", ["B"] = "y = 3x + 2" } }
+            }
+        });
+        var valid = Lesson([new LessonBlock("q1", "quiz", "ready", "", validPayload, [], "Câu hỏi kiểm tra.", null)]);
+        var validIssues = LessonQuality.Review(valid, provenanceV2: false).Issues
+            .Where(i => i.Code == "QUIZ_UNVERIFIED").ToArray();
+        var validIssue = Assert.Single(validIssues);
+        Assert.Equal("REVIEW", validIssue.Severity);
+
+        var invalidPayload = JsonSerializer.SerializeToElement(new
+        {
+            questions = new[] { new { question = "Câu hỏi thiếu đáp án hợp lệ", correct_answer = "Z", options = new Dictionary<string, string> { ["A"] = "một" } } }
+        });
+        var invalid = Lesson([new LessonBlock("q1", "quiz", "ready", "", invalidPayload, [], "Câu hỏi kiểm tra.", null)]);
+        var invalidIssue = Assert.Single(LessonQuality.Review(invalid, provenanceV2: false).Issues
+            .Where(i => i.Code == "QUIZ_UNVERIFIED"));
+        Assert.Equal("BLOCKER", invalidIssue.Severity);
+    }
+
+    [Fact]
+    public void SameCoverageTargetAcrossLessonsCountsOnceAndStaysAdvisory()
+    {
+        var text = "Nội dung học tập thông thường về parabol và đồ thị hàm số.";
+        var coverage = new[]
+        {
+            new CoverageItem(3, "Ví dụ 1", "Đoạn yêu cầu nguồn cho ví dụ một.", "NEEDS_REVIEW", [])
+        };
+        var lesson1 = Lesson([TextBlock("b1", text)]) with { Coverage = coverage };
+        var lesson2 = Lesson([TextBlock("b1", text)]) with { Coverage = coverage };
+        // Same source identity is required for the verified-common-cause grouping.
+        lesson2 = lesson2 with { SourceId = lesson1.SourceId };
+        var summary = BlueprintReviewPolicy.Build([lesson1, lesson2], NoRegulation(), "Trường A", "01", 2027);
+        Assert.Single(summary.Exceptions.Where(e => e.Kind == "COVERAGE"));
+        Assert.True(summary.AdvisoryCount >= 1);
+        Assert.Equal(summary.UnresolvedExceptionCount - summary.AdvisoryCount, summary.RequiredHumanDecisionCount);
+    }
+
+    [Fact]
     public void AcceptedCitationBlocksPublishButNotApproval()
     {
         var text = "Nội dung học tập thông thường về parabol và đồ thị hàm số.";

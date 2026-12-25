@@ -131,6 +131,8 @@ type ReviewSummaryData = {
   regulationSatisfied: boolean;
   canApprove: boolean;
   canPublish: boolean;
+  requiredHumanDecisionCount?: number;
+  advisoryCount?: number;
   exceptions: ReviewExceptionItem[];
 };
 type Summary = {
@@ -223,7 +225,7 @@ const citationCategory = (lesson: Lesson, citation: CitationReview): string => {
       ...(lesson.matches ?? []).map((m) => m.snippet),
       ...((lesson.coverage ?? []).map((c) => c.excerpt))
     ];
-    if (snippets.some((s) => { const c = compactText(s ?? ''); return c.length >= 8 && (c.includes(compact) || compact.includes(c)); })) return 'AUTO_CHECKED';
+    if (snippets.some((s) => { const c = compactText(s ?? ''); return c.length >= 8 && c === compact; })) return 'AUTO_CHECKED';
   }
   return 'NEEDS_REVIEW';
 };
@@ -238,19 +240,15 @@ const claimCategory = (lesson: Lesson, claim: ClaimEvidence): string => {
       && hasAudit(claim.reviewedBy, claim.reviewedAt, claim.note)
       && claim.sourceReference?.trim() && claim.sourcePage?.trim() && claim.sourceExcerpt?.trim());
   if (humanResolved) return 'RESOLVED';
-  const compact = compactText(claim.claimText);
   const auto = claim.academicGateStatus === 'VERIFIED'
-    || (claim.origin === 'SOURCE_EXACT' && (claim.evidencePointers ?? []).some((p) => ['PDF_PAGE', 'SOURCE_ANCHOR', 'LESSON_ANCHOR'].includes(p.kind)))
-    || (claim.evidencePointers ?? []).some((p) => {
-      const quote = compactText(((p as unknown as { quote?: string }).quote ?? ''));
-      return quote.length >= 16 && compact.includes(quote) && ['PDF_PAGE', 'SOURCE_ANCHOR', 'LESSON_ANCHOR'].includes(p.kind);
-    });
+    || (claim.origin === 'SOURCE_EXACT' && (claim.evidencePointers ?? []).some((p) => ['PDF_PAGE', 'SOURCE_ANCHOR', 'LESSON_ANCHOR'].includes(p.kind)));
   if (auto) return 'AUTO_CHECKED';
   return 'NEEDS_REVIEW';
 };
 const regulationClaimsPattern = /(điểm chuẩn|chỉ tiêu tuyển sinh|quy chế tuyển sinh|phương thức tuyển sinh|điểm xét tuyển|điều kiện xét tuyển|tuyển sinh lớp|kỳ thi tuyển sinh)/i;
 const localReviewSummary = (rows: Lesson[], applied: boolean, regulationSatisfiedByHuman: boolean): ReviewSummaryData => {
   const exceptions: ReviewExceptionItem[] = [];
+  const coverageByKey = new Map<string, ReviewExceptionItem>();
   const references = new Set<string>();
   const skills = new Set<string>();
   let claimAuto = 0, claimResolved = 0, claimNeeds = 0, claimBlocking = 0, claimTotal = 0;
@@ -270,8 +268,16 @@ const localReviewSummary = (rows: Lesson[], applied: boolean, regulationSatisfie
       exceptions.push({ kind: 'PREREQUISITE', lessonId: lesson.id, lessonTitle: lesson.title, reference: lesson.title, category: 'NEEDS_REVIEW', reason: 'Còn đề xuất liên kết tiên quyết giữa kỹ năng chưa được xác nhận riêng.', sourceFile: lesson.file });
     }
     for (const item of lesson.coverage ?? []) {
-      if (item.state === 'BLOCKED') exceptions.push({ kind: 'COVERAGE', lessonId: lesson.id, lessonTitle: lesson.title, reference: item.label, category: 'BLOCKING', reason: 'Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn.', pdfPage: item.pdfPage, excerpt: item.excerpt, sourceFile: lesson.file });
-      else if (item.state !== 'COVERED') exceptions.push({ kind: 'COVERAGE', lessonId: lesson.id, lessonTitle: lesson.title, reference: item.label, category: 'NEEDS_REVIEW', reason: 'Mục độ phủ chưa được đánh giá đầy đủ ba chiều.', pdfPage: item.pdfPage, excerpt: item.excerpt, sourceFile: lesson.file });
+      if (item.state === 'COVERED') continue;
+      const category = item.state === 'BLOCKED' ? 'BLOCKING' : 'NEEDS_REVIEW';
+      const candidate: ReviewExceptionItem = {
+        kind: 'COVERAGE', lessonId: lesson.id, lessonTitle: lesson.title, reference: item.label, category,
+        reason: category === 'BLOCKING' ? 'Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn.' : 'Mục độ phủ chưa được đánh giá đầy đủ ba chiều đối chiếu nguồn, giảng dạy và tính đúng học thuật.',
+        pdfPage: item.pdfPage, excerpt: item.excerpt, sourceFile: lesson.file
+      };
+      const key = `${lesson.sourceId}|${item.pdfPage}|${item.label}|${item.excerpt}`;
+      const existing = coverageByKey.get(key);
+      if (!existing || (existing.category !== 'BLOCKING' && category === 'BLOCKING')) coverageByKey.set(key, candidate);
     }
     for (const claim of claimsFor(lesson)) {
       claimTotal++;
@@ -311,6 +317,7 @@ const localReviewSummary = (rows: Lesson[], applied: boolean, regulationSatisfie
       else if (issue.severity === 'REVIEW' && !lesson.resolution) exceptions.push({ kind: 'QUALITY', lessonId: lesson.id, lessonTitle: lesson.title, reference: `${issue.blockId}/${issue.code}`, category: 'NEEDS_REVIEW', reason: issue.evidence, blockId: issue.blockId, sourceFile: lesson.file });
     }
   }
+  exceptions.push(...coverageByKey.values());
   const regulationApplicable = applied;
   const blocking = exceptions.filter((e) => e.category === 'BLOCKING');
   if (regulationApplicable && !regulationSatisfiedByHuman) {
@@ -328,6 +335,8 @@ const localReviewSummary = (rows: Lesson[], applied: boolean, regulationSatisfie
     regulationApplicable, regulationSatisfied: regulationSatisfiedByHuman,
     canApprove: rows.length > 0 && approvalBlockers.length === 0,
     canPublish: rows.length > 0 && approvalBlockers.length === 0 && citationAccepted === 0,
+    requiredHumanDecisionCount: exceptions.length - exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && advisory.has(e.kind)).length,
+    advisoryCount: exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && advisory.has(e.kind)).length,
     exceptions
   };
 };
@@ -412,8 +421,12 @@ function ReviewWorkspace(props: {
   const keyOf = (item: ReviewExceptionItem) => `${item.kind}::${item.lessonId}::${item.blockId ?? ''}::${item.reference}`;
   const sorted = [...review.exceptions].sort((a, b) => {
     const rank = (e: ReviewExceptionItem) => e.category === 'BLOCKING' ? 0 : ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind) ? 2 : 1;
-    return rank(a) - rank(b);
+    return rank(a) - rank(b) || a.kind.localeCompare(b.kind) || a.lessonTitle.localeCompare(b.lessonTitle);
   });
+  const kindLabel = (kind: string) => ({
+    TAXONOMY: 'Taxonomy', COVERAGE: 'Độ phủ', PREREQUISITE: 'Tiên quyết', CLAIM: 'Nội dung',
+    CITATION: 'Trích dẫn', QUALITY: 'Kiểm định', STRUCTURE: 'Cấu trúc', REGULATION: 'Quy chế'
+  }[kind] ?? kind);
   const selected = sorted.find((item) => keyOf(item) === props.exceptionKey);
   const selectedLesson = selected ? rows.find((r) => r.id === selected.lessonId) : undefined;
   const selectedClaim = selected?.kind === 'CLAIM' && selectedLesson
@@ -424,6 +437,9 @@ function ReviewWorkspace(props: {
     + review.citationResolved + review.citationAccepted;
   const totalItems = review.claimTotal + review.citationTotal;
   const percent = totalItems > 0 ? Math.round((checkedItems / totalItems) * 100) : 100;
+  const advisoryKinds = ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'];
+  const advisoryCount = review.advisoryCount ?? review.exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && advisoryKinds.includes(e.kind)).length;
+  const requiredDecisions = review.requiredHumanDecisionCount ?? (review.exceptions.length - advisoryCount);
   const manualResolved: string[] = [];
   for (const lesson of rows) {
     for (const claim of claimsFor(lesson)) {
@@ -461,7 +477,8 @@ function ReviewWorkspace(props: {
         {review.lessonCount} bài học · {review.skillCount} kỹ năng · {review.uniqueReferenceCount} tham chiếu duy nhất ·{' '}
         Đã kiểm tra tự động {review.claimAutoChecked + review.citationAutoChecked} · Cần rà soát {review.claimNeedsReview + review.citationNeedsReview} ·{' '}
         Lỗi chặn {review.exceptions.filter((e) => e.category === 'BLOCKING').length} ·{' '}
-        Đã xử lý thủ công {review.claimResolved + review.citationResolved + review.citationAccepted}
+        Đã xử lý thủ công {review.claimResolved + review.citationResolved + review.citationAccepted} ·{' '}
+        Quyết định bắt buộc của bạn: {requiredDecisions} · Lưu ý bao hàm khi phê duyệt: {advisoryCount}
       </p>
       <div className="bp-progress-track" role="progressbar" aria-label="Tiến độ rà soát" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="bp-progress-fill" style={{ width: `${percent}%` }} />
@@ -531,17 +548,26 @@ function ReviewWorkspace(props: {
             <section>
               <h3>Hàng đợi ngoại lệ</h3>
               <p>Chỉ các mục còn vấn đề mới xuất hiện tại đây. Mục đã kiểm tra tự động đạt không bắt buộc xác nhận riêng.</p>
-              {sorted.map((item) => (
-                <button
-                  key={keyOf(item)}
-                  className={`bp-result bp-exception ${keyOf(item) === props.exceptionKey ? 'is-selected' : ''}`}
-                  aria-pressed={keyOf(item) === props.exceptionKey}
-                  onClick={() => props.selectException(item)}
-                >
-                  <strong>{categoryLabel(item.category)}</strong> · {item.lessonTitle || 'Chương trình'} · {item.reference}
-                  <br /><small>{item.reason}</small>
-                </button>
-              ))}
+              {sorted.map((item, idx) => {
+                const groupKey = `${item.kind} ${item.category}`;
+                const groupCount = sorted.filter((x) => `${x.kind} ${x.category}` === groupKey).length;
+                const firstOfGroup = sorted.findIndex((x) => `${x.kind} ${x.category}` === groupKey) === idx;
+                return (
+                  <div key={keyOf(item)}>
+                    {groupCount > 1 && firstOfGroup && (
+                      <p><strong>Nhóm cùng nguyên nhân: {kindLabel(item.kind)} · {categoryLabel(item.category)} ×{groupCount}</strong></p>
+                    )}
+                    <button
+                      className={`bp-result bp-exception ${keyOf(item) === props.exceptionKey ? 'is-selected' : ''}`}
+                      aria-pressed={keyOf(item) === props.exceptionKey}
+                      onClick={() => props.selectException(item)}
+                    >
+                      <strong>{categoryLabel(item.category)}</strong> · {item.lessonTitle || 'Chương trình'} · {item.reference}
+                      <br /><small>{item.reason}</small>
+                    </button>
+                  </div>
+                );
+              })}
             </section>
           )}
           {selected && selectedLesson && (

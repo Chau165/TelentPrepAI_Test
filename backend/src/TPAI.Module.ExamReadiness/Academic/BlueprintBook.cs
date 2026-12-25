@@ -243,19 +243,39 @@ public static class BlueprintBook
                 var reference = LessonBlock.Field(anchor, "ref");
                 pointers.Add(new("SOURCE_ANCHOR",
                     reference.Length > 0 ? reference : $"kb:{LessonBlock.Field(anchor, "kb_name")}",
-                    null, block.Id, SnippetHash(snippet)));
+                    VerifiedAnchorPdfPage(lesson, anchor, snippet), block.Id, SnippetHash(snippet),
+                    Quote: snippet));
             }
         }
         if (block is null) foreach (var anchor in lesson.SourceAnchors)
         {
             var snippet = LessonBlock.Field(anchor, "snippet");
             if (snippet.Length == 0) continue;
-            pointers.Add(new("LESSON_ANCHOR", LessonBlock.Field(anchor, "ref"), null, null, SnippetHash(snippet)));
+            pointers.Add(new("LESSON_ANCHOR", LessonBlock.Field(anchor, "ref"),
+                VerifiedAnchorPdfPage(lesson, anchor, snippet), null, SnippetHash(snippet), Quote: snippet));
         }
         if (pointers.Count == 0 && text.Length > 0)
             pointers.Add(new("BLOCK_TEXT", $"block:{block?.Id ?? "$lesson"}", null, block?.Id, SnippetHash(text)));
         return pointers.GroupBy(pointer => (pointer.Kind, pointer.Reference, pointer.PdfPage, pointer.BlockId, pointer.SnippetHash))
             .Select(group => group.First()).ToArray();
+    }
+
+    /// <summary>
+    /// Upstream anchors carry a real `pdf_page`, but it is only trusted when the
+    /// persisted source manifest for that exact page contains the snippet.
+    /// Otherwise the location stays unknown instead of being fabricated.
+    /// </summary>
+    private static int? VerifiedAnchorPdfPage(BlueprintLesson lesson, JsonElement anchor, string snippet)
+    {
+        if (!anchor.TryGetProperty("pdf_page", out var page) || page.ValueKind != JsonValueKind.Number
+            || !page.TryGetInt32(out var pdfPage) || pdfPage <= 0)
+            return null;
+        var manifest = lesson.SourceManifest;
+        if (manifest is null) return null;
+        var compactSnippet = CompactComparison(snippet);
+        if (compactSnippet.Length < 8) return null;
+        return manifest.Items.Any(item => item.PdfPage == pdfPage
+            && CompactComparison(item.RawText).Contains(compactSnippet)) ? pdfPage : null;
     }
 
     internal static string SnippetHash(string value) =>
@@ -661,16 +681,17 @@ public static class BlueprintBook
                 "Mục tiêu hiện có không trùng mục tiêu trang DeepTutor vừa trả. Cần Quản lý học thuật đối chiếu."));
 
         var taxonomyUpdated = existing.TaxonomyStatus == "UNRESOLVED" && refreshed.TaxonomyStatus == "PROPOSED";
+        var derivedSkills = (existing.SkillProposals?.Length ?? 0) == 0 && (refreshed.SkillProposals?.Length ?? 0) > 0;
         var oldProvenance = existing.DeepTutorProvenance;
         var newProvenance = refreshed.DeepTutorProvenance;
         return existing with
         {
             Domain = taxonomyUpdated ? refreshed.Domain : existing.Domain,
             Topic = taxonomyUpdated ? refreshed.Topic : existing.Topic,
-            Skill = taxonomyUpdated ? refreshed.Skill : existing.Skill,
+            Skill = taxonomyUpdated || derivedSkills ? refreshed.Skill : existing.Skill,
             Objective = objective,
             OriginalTaxonomy = existing.TaxonomyStatus == "APPROVED" ? existing.OriginalTaxonomy : refreshed.OriginalTaxonomy,
-            SkillProposals = taxonomyUpdated ? refreshed.SkillProposals : existing.SkillProposals,
+            SkillProposals = taxonomyUpdated || derivedSkills ? refreshed.SkillProposals : existing.SkillProposals,
             TaxonomyStatus = taxonomyUpdated ? "PROPOSED" : existing.TaxonomyStatus,
             TaxonomyReviewedBy = taxonomyUpdated ? null : existing.TaxonomyReviewedBy,
             TaxonomyReviewedAt = taxonomyUpdated ? null : existing.TaxonomyReviewedAt,
@@ -700,15 +721,20 @@ public static class BlueprintBook
     private static IEnumerable<JsonElement> ArrayItems(JsonElement element, string key) =>
         element.TryGetProperty(key, out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray() : [];
 
-    private static BlueprintTaxonomyProposal PageTaxonomy(JsonElement page, JsonElement chapter, string subject, string kb)
+    private static BlueprintTaxonomyProposal PageTaxonomy(JsonElement page, JsonElement chapter, string subject, string kb, JsonElement spineStructure)
     {
         _ = subject; // Không dùng môn học để tự gán Domain.
         var chapterContract = DeepTutorContractNormalizer.NormalizeChapter(chapter);
         var contract = DeepTutorContractNormalizer.NormalizePage(page, chapterContract,
             Field(page, "id"), Field(page, "book_id"), kb);
         var issues = contract.Issues;
+        // DeepTutor 1.7.7 pages carry no taxonomy; fall back to the deterministic
+        // spine linkage (chapter covers -> dependency nodes) for skill proposals.
+        var skills = contract.Taxonomy.Skills.Length > 0
+            ? contract.Taxonomy.Skills
+            : DeepTutorContractNormalizer.SkillsFromSpineCovers(chapter, spineStructure);
         return new BlueprintTaxonomyProposal(contract.Taxonomy.Domain, contract.Taxonomy.Topic,
-            contract.Taxonomy.Skills.Select(skill => new BlueprintSkillProposal(skill.Name, skill.Objectives)).ToArray(),
+            skills.Select(skill => new BlueprintSkillProposal(skill.Name, skill.Objectives)).ToArray(),
             contract.LearningObjectives.Values.Select(objective => objective.Text).ToArray())
         {
             ResolutionStatus = contract.Taxonomy.Resolved ? "PROPOSED" : "UNRESOLVED",
@@ -1098,7 +1124,7 @@ public static class BlueprintBook
                 if (!lesson.Complete || lesson.BodyText.Split('\n').Where(x => !x.TrimStart().StartsWith('#')).Sum(x => x.Length) < 150)
                     throw new AcademicValidationException($"Trang {page} thiếu nội dung hoặc có khối lỗi.");
                 var chapter = Field(ch, "title");
-                var taxonomy = PageTaxonomy(payload, ch, flow.Subject, m.KnowledgeBaseName!);
+                var taxonomy = PageTaxonomy(payload, ch, flow.Subject, m.KnowledgeBaseName!, structure);
                 var objective = string.Join("\n", taxonomy.Objectives);
                 var requires = resolvedPrerequisites.TryGetValue(Field(ch, "id"), out var targetPages)
                     ? targetPages.Select(targetPage => ids[targetPage]).Distinct().ToArray()

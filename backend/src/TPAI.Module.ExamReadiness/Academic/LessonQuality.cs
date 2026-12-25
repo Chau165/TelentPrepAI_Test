@@ -32,10 +32,30 @@ public static class LessonQuality
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var issues = report.Issues.ToList();
+        var quizClaims = BlueprintBook.ClaimsForReview(row);
         foreach (var block in row.Blocks.Where(b => b.Type == "quiz" ||
                      (b.Payload.ValueKind == JsonValueKind.Object && b.Payload.TryGetProperty("questions", out _))))
-            issues.Add(new("QUIZ_UNVERIFIED", "BLOCKER", block.Id,
-                "Câu hỏi chưa có bằng chứng kiểm định độc lập từng đáp án."));
+        {
+            // Deterministic structural validation first: every question needs
+            // text and an answer that exists among its options (when options
+            // are present). Structurally invalid quizzes always block.
+            if (!QuizStructureValid(block))
+            {
+                issues.Add(new("QUIZ_UNVERIFIED", "BLOCKER", block.Id,
+                    "Câu hỏi thiếu nội dung, đáp án hoặc đáp án không nằm trong các lựa chọn."));
+                continue;
+            }
+            // Structurally valid quizzes still need independent answer
+            // verification, resolved through the block's claim evidence
+            // (automatic exact-source check or a recorded human exception).
+            var quizClaim = quizClaims.FirstOrDefault(c => c.BlockId == block.Id);
+            var quizResolved = quizClaim is not null
+                && (BlueprintReviewPolicy.IsAutoCheckedClaim(quizClaim)
+                    || BlueprintReviewPolicy.IsHumanResolvedClaim(quizClaim));
+            if (!quizResolved)
+                issues.Add(new("QUIZ_UNVERIFIED", "REVIEW", block.Id,
+                    "Câu hỏi đạt cấu trúc nhưng đáp án chưa được kiểm định độc lập với nguồn."));
+        }
         foreach (var issue in row.ContractIssues)
             if (!issues.Any(existing => existing.Code == issue.Code && existing.BlockId == issue.BlockId))
                 issues.Add(issue);
@@ -95,6 +115,26 @@ public static class LessonQuality
     }
 
     private static string NormalizedLabel(string? value) => Regex.Replace(value ?? "", @"\s+", " ").Trim();
+
+    /// <summary>Deterministic structural check only; it never proves the answer correct.</summary>
+    private static bool QuizStructureValid(LessonBlock block)
+    {
+        if (block.Payload.ValueKind != JsonValueKind.Object
+            || !block.Payload.TryGetProperty("questions", out var questions)
+            || questions.ValueKind != JsonValueKind.Array || questions.GetArrayLength() == 0)
+            return false;
+        foreach (var question in questions.EnumerateArray())
+        {
+            if (question.ValueKind != JsonValueKind.Object) return false;
+            if (Field(question, "question").Length == 0) return false;
+            var answer = Field(question, "correct_answer");
+            if (answer.Length == 0) return false;
+            if (question.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Object
+                && options.EnumerateObject().Any() && !options.TryGetProperty(answer, out _))
+                return false;
+        }
+        return true;
+    }
 
     public static void RequireReview(BlueprintLesson row, bool provenanceV2 = true)
     {

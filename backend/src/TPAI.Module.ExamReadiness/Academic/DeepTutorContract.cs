@@ -677,6 +677,39 @@ public static class DeepTutorContractNormalizer
         return new(explicitFields, resolved, domain, topic, skills.ToArray());
     }
 
+    /// <summary>
+    /// Deterministic consumer normalization: DeepTutor 1.7.7 emits no taxonomy on
+    /// pages, but the spine carries skill-like dependency nodes linked to chapters
+    /// through `covers` (or chapter_id). Surface those as skill proposals only;
+    /// this never invents domain/topic and never marks taxonomy resolved.
+    /// </summary>
+    public static DeepTutorSkill[] SkillsFromSpineCovers(JsonElement chapterPayload, JsonElement spinePayload)
+    {
+        if (spinePayload.ValueKind != JsonValueKind.Object
+            || !spinePayload.TryGetProperty("dependency_evidence", out var evidence)
+            || evidence.ValueKind != JsonValueKind.Object
+            || !evidence.TryGetProperty("nodes", out var nodes)
+            || nodes.ValueKind != JsonValueKind.Array)
+            return [];
+        var covers = ReadStrings(chapterPayload, "covers", out _);
+        var chapterId = Text(chapterPayload, "id");
+        var result = new List<DeepTutorSkill>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in nodes.EnumerateArray())
+        {
+            if (node.ValueKind != JsonValueKind.Object) continue;
+            var id = Text(node, "id");
+            var selected = id.Length > 0 && (covers.Contains(id, StringComparer.Ordinal)
+                || (covers.Length == 0 && chapterId.Length > 0 && Text(node, "chapter_id") == chapterId));
+            if (!selected || !seen.Add(id)) continue;
+            var label = Text(node, "label");
+            var description = Text(node, "description");
+            if (NonEmpty(label, 200) && NonEmpty(description, 1000))
+                result.Add(new(label, [description]));
+        }
+        return result.ToArray();
+    }
+
     private static DeepTutorAnchorSet ReadAnchorShape(JsonElement owner)
     {
         if (!owner.TryGetProperty("source_anchors", out var value))
@@ -707,7 +740,11 @@ public static class DeepTutorContractNormalizer
         var invalid = shape.InvalidCount;
         foreach (var anchor in shape.Values)
         {
-            if (Text(anchor, "kind") == "kb" && Text(anchor, "kb_name") == expectedKnowledgeBase &&
+            // Some upstream anchors carry the knowledge-base name in `ref`
+            // instead of `kb_name`; accept that deterministic placement only.
+            var kbName = Text(anchor, "kb_name");
+            if (kbName.Length == 0) kbName = Text(anchor, "ref");
+            if (Text(anchor, "kind") == "kb" && kbName == expectedKnowledgeBase &&
                 NonEmpty(Text(anchor, "snippet"), 4000))
                 valid++;
             else

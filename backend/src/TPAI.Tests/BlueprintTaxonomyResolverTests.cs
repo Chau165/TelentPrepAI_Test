@@ -29,15 +29,61 @@ public sealed class BlueprintTaxonomyResolverTests
           "learning_objectives":["Tính giá trị của hàm số y = ax² + bx + c"]
         }
         """);
+        using var spine = JsonDocument.Parse("{}");
         var pageTaxonomy = typeof(BlueprintBook).GetMethod("PageTaxonomy", BindingFlags.NonPublic | BindingFlags.Static)!;
 
         var proposal = (BlueprintTaxonomyProposal)pageTaxonomy.Invoke(null,
-            [page.RootElement, chapter.RootElement, "Toán", "kb-1"])!;
+            [page.RootElement, chapter.RootElement, "Toán", "kb-1", spine.RootElement])!;
 
         Assert.Equal("", proposal.Domain);
         Assert.Equal("", proposal.Topic);
         Assert.Empty(proposal.Skills);
         Assert.Equal([objective], proposal.Objectives);
+    }
+
+    [Fact]
+    public void Skills_are_derived_from_spine_covers_without_inventing_domain_or_topic()
+    {
+        using var page = JsonDocument.Parse("""
+        {
+          "id":"pg_3f35a435b0",
+          "book_id":"bk_1",
+          "chapter_id":"ch_2aeff61373",
+          "title":"Hàm số y = ax² và bảng giá trị",
+          "learning_objectives":["Nhận dạng hàm số y = ax² và tính giá trị hàm số tại các giá trị x đã cho."],
+          "blocks":[{"id":"b1","type":"text","status":"ready","source_anchors":[{"kind":"kb","kb_name":"kb-1","snippet":"Hàm số bậc hai"}]}]
+        }
+        """);
+        using var chapter = JsonDocument.Parse("""
+        {
+          "id":"ch_2aeff61373",
+          "title":"Hàm số y = ax² và bảng giá trị",
+          "learning_objectives":["Nhận dạng hàm số y = ax² và tính giá trị hàm số tại các giá trị x đã cho."],
+          "covers":["ham_so_bac_hai"]
+        }
+        """);
+        using var spine = JsonDocument.Parse("""
+        {
+          "dependency_evidence": {
+            "nodes": [
+              {"id":"ham_so_bac_hai","label":"Hàm số y = ax²","chapter_id":"ch_2aeff61373","description":"Nhận biết hàm số dạng y = ax² và thay giá trị x vào công thức để tính y."},
+              {"id":"kham_pha_khac","label":"Khái niệm khác","chapter_id":"ch_other","description":"Không thuộc chương này."}
+            ]
+          }
+        }
+        """);
+        var pageTaxonomy = typeof(BlueprintBook).GetMethod("PageTaxonomy", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var proposal = (BlueprintTaxonomyProposal)pageTaxonomy.Invoke(null,
+            [page.RootElement, chapter.RootElement, "Toán", "kb-1", spine.RootElement])!;
+
+        var skill = Assert.Single(proposal.Skills);
+        Assert.Equal("Hàm số y = ax²", skill.Name);
+        Assert.Equal("Nhận biết hàm số dạng y = ax² và thay giá trị x vào công thức để tính y.", Assert.Single(skill.Objectives));
+        // Domain/Topic are not present upstream and must not be invented.
+        Assert.Equal("", proposal.Domain);
+        Assert.Equal("", proposal.Topic);
+        Assert.Equal("UNRESOLVED", proposal.ResolutionStatus);
     }
 
     [Fact]

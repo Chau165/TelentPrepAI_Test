@@ -8,8 +8,8 @@ namespace TPAI.Module.ExamReadiness.Academic;
 /// Machine classification is deliberately distinct from human decisions:
 /// - AUTO_CHECKED: a bounded deterministic check completed with sufficient
 ///   source evidence and no detected conflict in that check's scope
-///   (exact source text, verbatim evidence snippet inside the claim, or a
-///   citation resolvable to persisted source snippets).
+///   (whole-claim exact source text, or a citation identical to a persisted
+///   source snippet). Partial matches never pass automatically.
 /// - NEEDS_REVIEW: missing, ambiguous, incomplete or inconclusive evidence.
 /// - BLOCKING: confirmed contradiction, empty required content, invalid
 ///   essential structure, or another material academic-integrity blocker.
@@ -66,6 +66,8 @@ public sealed record BlueprintReviewSummary(
     bool RegulationSatisfied,
     bool CanApprove,
     bool CanPublish,
+    int RequiredHumanDecisionCount,
+    int AdvisoryCount,
     IReadOnlyList<ReviewExceptionItem> Exceptions);
 
 public static partial class BlueprintReviewPolicy
@@ -127,8 +129,10 @@ public static partial class BlueprintReviewPolicy
             .Concat(lesson.Blocks.SelectMany(b => b.SourceAnchors.Select(a => LessonBlock.Field(a, "snippet"))));
         foreach (var snippet in snippets)
         {
+            // Exact textual identity only: similarity/containment must not
+            // establish a valid source location.
             var compact = Compact(snippet ?? "");
-            if (compact.Length >= 8 && (compact.Contains(text) || text.Contains(compact))) return true;
+            if (compact.Length >= 8 && compact == text) return true;
         }
         return false;
     }
@@ -160,19 +164,12 @@ public static partial class BlueprintReviewPolicy
     {
         if (claim.AcademicGateStatus == "VERIFIED") return true;
         if (claim.MachineResult == "INCORRECT") return false;
-        if (claim.Origin == "SOURCE_EXACT" && claim.EvidencePointers.Any(p =>
-                p.Kind is "PDF_PAGE" or "SOURCE_ANCHOR" or "LESSON_ANCHOR")) return true;
-        var claimCompact = Compact(claim.ClaimText ?? "");
-        if (claimCompact.Length == 0) return false;
-        // A verbatim source snippet inside the generated claim is a real
-        // textual-support check with a bounded scope; it is not semantic
-        // entailment for the surrounding paraphrase.
-        return claim.EvidencePointers.Any(p =>
-        {
-            var quote = Compact(p.Quote ?? "");
-            return quote.Length >= 16 && claimCompact.Contains(quote)
-                && (p.Kind == "PDF_PAGE" || p.Kind == "SOURCE_ANCHOR" || p.Kind == "LESSON_ANCHOR");
-        });
+        // Only whole-claim exact source text (SOURCE_EXACT is assigned solely
+        // when the entire claim text equals a manifest-verified source
+        // snippet) may pass automatically. A matching excerpt inside a
+        // paraphrase does not prove the whole claim correct.
+        return claim.Origin == "SOURCE_EXACT" && claim.EvidencePointers.Any(p =>
+                p.Kind is "PDF_PAGE" or "SOURCE_ANCHOR" or "LESSON_ANCHOR");
     }
 
     public static bool IsHumanResolvedClaim(BlueprintClaimEvidence claim) =>
@@ -236,6 +233,10 @@ public static partial class BlueprintReviewPolicy
         bool provenanceV2 = true)
     {
         var exceptions = new List<ReviewExceptionItem>();
+        // Legacy coverage targets are stored per lesson but describe one source
+        // item; group them by verified identity so the same target is not
+        // counted once per lesson.
+        var coverageByKey = new Dictionary<string, ReviewExceptionItem>(StringComparer.Ordinal);
         var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var skills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int claimTotal = 0, claimAuto = 0, claimResolved = 0, claimNeeds = 0, claimBlocking = 0;
@@ -280,15 +281,19 @@ public static partial class BlueprintReviewPolicy
 
             foreach (var item in lesson.Coverage)
             {
-                if (item.State == "BLOCKED")
-                    exceptions.Add(new("COVERAGE", lesson.Id, lesson.Title, item.Label,
-                        BlueprintReviewCategories.Blocking, "Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn.",
-                        PdfPage: item.PdfPage, Excerpt: item.Excerpt, SourceFile: lesson.File));
-                else if (item.State != "COVERED")
-                    exceptions.Add(new("COVERAGE", lesson.Id, lesson.Title, item.Label,
-                        BlueprintReviewCategories.NeedsReview,
-                        "Mục độ phủ chưa được đánh giá đầy đủ ba chiều đối chiếu nguồn, giảng dạy và tính đúng học thuật.",
-                        PdfPage: item.PdfPage, Excerpt: item.Excerpt, SourceFile: lesson.File));
+                if (item.State == "COVERED") continue;
+                var category = item.State == "BLOCKED"
+                    ? BlueprintReviewCategories.Blocking : BlueprintReviewCategories.NeedsReview;
+                var candidate = new ReviewExceptionItem("COVERAGE", lesson.Id, lesson.Title, item.Label,
+                    category,
+                    category == BlueprintReviewCategories.Blocking
+                        ? "Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn."
+                        : "Mục độ phủ chưa được đánh giá đầy đủ ba chiều đối chiếu nguồn, giảng dạy và tính đúng học thuật.",
+                    PdfPage: item.PdfPage, Excerpt: item.Excerpt, SourceFile: lesson.File);
+                var key = $"{lesson.SourceId}|{item.PdfPage}|{item.Label}|{item.Excerpt}";
+                if (!coverageByKey.TryGetValue(key, out var existing)
+                    || existing.Category != BlueprintReviewCategories.Blocking && category == BlueprintReviewCategories.Blocking)
+                    coverageByKey[key] = candidate;
             }
 
             foreach (var claim in BlueprintBook.ClaimsForReview(lesson))
@@ -346,6 +351,8 @@ public static partial class BlueprintReviewPolicy
             }
         }
 
+        exceptions.AddRange(coverageByKey.Values);
+
         var applicable = RegulationApplicable(ruleSource?.Reference, rows);
         var satisfied = !applicable || (ruleSource is not null
             && RegulationSatisfied(ruleSource, schoolName, provinceCode, year));
@@ -386,6 +393,10 @@ public static partial class BlueprintReviewPolicy
             RegulationSatisfied: satisfied,
             CanApprove: rows.Length > 0 && approvalBlockingExceptions.Count == 0,
             CanPublish: rows.Length > 0 && approvalBlockingExceptions.Count == 0 && citationAccepted == 0,
+            RequiredHumanDecisionCount: unresolved.Count - unresolved.Count(e =>
+                e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
+            AdvisoryCount: unresolved.Count(e =>
+                e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
             Exceptions: unresolved);
     }
 

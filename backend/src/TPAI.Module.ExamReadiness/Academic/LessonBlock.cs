@@ -21,7 +21,23 @@ public record LessonBlock(string Id, string Type, string Status, string Title, J
         var direct = Items(element, "source_anchors").Concat(Items(element, "sourceAnchors"));
         if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("params", out var parameters))
             direct = direct.Concat(Items(parameters, "anchors"));
-        return direct.DistinctBy(a => a.GetRawText()).ToArray();
+        return direct.Select(NormalizeAnchor).DistinctBy(a => a.GetRawText()).ToArray();
+    }
+
+    /// <summary>
+    /// Upstream sometimes places the knowledge-base name in `ref` with an empty
+    /// `kb_name`. Copy it over deterministically; never invent a value.
+    /// </summary>
+    public static JsonElement NormalizeAnchor(JsonElement anchor)
+    {
+        if (anchor.ValueKind != JsonValueKind.Object) return anchor;
+        var kbName = Field(anchor, "kb_name");
+        var reference = Field(anchor, "ref");
+        if (kbName.Length > 0 || reference.Length == 0) return anchor;
+        var node = System.Text.Json.Nodes.JsonNode.Parse(anchor.GetRawText()) as System.Text.Json.Nodes.JsonObject;
+        if (node is null) return anchor;
+        node["kb_name"] = reference;
+        return JsonSerializer.Deserialize<JsonElement>(node.ToJsonString());
     }
 
     public static bool Artifact(string s) => Regex.IsMatch(s,
