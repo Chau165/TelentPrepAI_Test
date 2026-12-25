@@ -107,6 +107,7 @@ public sealed record DeepTutorPageContract(
 public sealed class DeepTutorContractException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
+    public string? Diagnostic { get; init; }
 }
 
 public sealed class DeepTutorPageFailureException(string message, bool retryable) : AcademicValidationException(message)
@@ -175,10 +176,233 @@ public static class DeepTutorContractNormalizer
     }
 
     /// <summary>
-    /// Validates spine structure before DeepTutor confirmation. Missing learning objectives are preserved as
-    /// reviewable diagnostics (blocked draft) instead of being fabricated or silently discarded.
+    /// Validates a proposed spine returned after confirm-proposal (before confirm-spine).
+    /// DeepTutor V3 only creates page shells and populates chapter page_ids during confirm-spine,
+    /// so empty page_ids are expected at this stage; if page_ids are already present, duplicates
+    /// and empty entries are still rejected.
     /// </summary>
-    public static void ValidateSpineForConfirmation(DeepTutorSpineContract spine)
+    public static void ValidateProposedSpine(DeepTutorSpineContract spine) =>
+        ValidateSpineCore(spine, requirePageIds: false);
+
+    /// <summary>
+    /// Validates spine structure after confirmation (or when page shells are required). Missing learning
+    /// objectives are preserved as reviewable diagnostics (blocked draft) instead of being fabricated
+    /// or silently discarded.
+    /// </summary>
+    public static void ValidateSpineForConfirmation(DeepTutorSpineContract spine) =>
+        ValidateSpineCore(spine, requirePageIds: true);
+
+    /// <summary>
+    /// Validates chapter prerequisite references, self-references, and cycles before confirming the spine
+    /// (when target page IDs do not exist yet).
+    /// </summary>
+    public static void ValidateChapterPrerequisites(DeepTutorSpineContract spine) =>
+        _ = ResolveChapterPrerequisitesCore(spine, chapterPages: null);
+
+    /// <summary>
+    /// Deterministically resolves chapter prerequisite references into target page IDs, rejecting
+    /// missing, ambiguous, overview-targeting, self-referencing, cyclic, or page-less targets.
+    /// Precedence: exact canonical chapter ID -> exact trimmed title -> explicit covers alias ->
+    /// exact normalized title (diacritic/case/separator folding). No fuzzy or first-match fallback.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string[]> ResolveChapterPrerequisites(
+        DeepTutorSpineContract spine,
+        IReadOnlyCollection<(string ChapterId, string PageId)> chapterPages) =>
+        ResolveChapterPrerequisitesCore(spine, chapterPages);
+
+    private static IReadOnlyDictionary<string, string[]> ResolveChapterPrerequisitesCore(
+        DeepTutorSpineContract spine,
+        IReadOnlyCollection<(string ChapterId, string PageId)>? chapterPages)
+    {
+        var substantive = spine.Chapters.Where(c => c.ContentType != "overview").ToArray();
+        var overviewIds = spine.Chapters.Where(c => c.ContentType == "overview")
+            .Select(c => c.Id)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToHashSet(StringComparer.Ordinal);
+        var validSummary = string.Join(", ", substantive.Select(c => $"{c.Id} ({c.Title})"));
+        var coversByChapter = substantive.ToDictionary(
+            c => c.Id,
+            c => ReadStrings(c.Payload, "covers", out _)
+                .Select(v => v.Trim())
+                .Where(v => v.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            StringComparer.Ordinal);
+        var pagesByChapter = chapterPages?
+            .GroupBy(p => p.ChapterId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(p => p.PageId).ToArray(), StringComparer.Ordinal);
+
+        var nodeIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var labelByNode = new Dictionary<Guid, string>();
+        for (var i = 0; i < substantive.Length; i++)
+        {
+            var nodeId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"spine-chapter:{i}:{substantive[i].Id}")).AsSpan(0, 16));
+            nodeIds[substantive[i].Id] = nodeId;
+            labelByNode[nodeId] = string.IsNullOrWhiteSpace(substantive[i].Title)
+                ? substantive[i].Id
+                : $"{substantive[i].Title} ({substantive[i].Id})";
+        }
+
+        var edges = new List<(Guid SkillId, Guid PrerequisiteSkillId)>();
+        var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
+
+        foreach (var chapter in substantive)
+        {
+            var prereqIds = ReadStrings(chapter.Payload, "prerequisite_ids", out _);
+            var rawRefs = prereqIds.Length > 0
+                ? prereqIds
+                : ReadStrings(chapter.Payload, "prerequisites", out _);
+
+            var resolvedTargets = new List<string>();
+            var seenTargetChapters = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var rawRef in rawRefs)
+            {
+                var reference = rawRef?.Trim() ?? "";
+                if (reference.Length == 0)
+                    throw new DeepTutorContractException("CHAPTER_PREREQUISITE_INVALID",
+                        $"Chương \"{chapter.Title}\" có tham chiếu tiên quyết rỗng.")
+                    {
+                        Diagnostic = $"chapterId={chapter.Id}; reason=empty_reference"
+                    };
+
+                var (target, matchKind) = MatchPrerequisiteChapter(reference, chapter, substantive, overviewIds, coversByChapter, validSummary);
+                if (target.Id == chapter.Id)
+                    throw new DeepTutorContractException("CHAPTER_PREREQUISITE_SELF",
+                        $"Chương \"{chapter.Title}\" không thể tự tham chiếu chính mình làm chương tiên quyết ({reference}).")
+                    {
+                        Diagnostic = $"chapterId={chapter.Id}; ref={reference}; matchKind={matchKind}; reason=self_reference"
+                    };
+
+                if (!seenTargetChapters.Add(target.Id)) continue;
+
+                var cycle = SkillGraph.FindCyclePath(nodeIds[chapter.Id], nodeIds[target.Id], edges);
+                if (cycle.Length > 0)
+                {
+                    var pathText = SkillGraph.DescribePath(cycle, id => labelByNode[id]);
+                    throw new DeepTutorContractException("CHAPTER_PREREQUISITE_CYCLE",
+                        $"Phát hiện vòng phụ thuộc giữa các chương tiên quyết: {pathText}.")
+                    {
+                        Diagnostic = $"chapterId={chapter.Id}; targetChapterId={target.Id}; ref={reference}; matchKind={matchKind}; cycle={pathText}"
+                    };
+                }
+                edges.Add((nodeIds[chapter.Id], nodeIds[target.Id]));
+
+                if (pagesByChapter is not null)
+                {
+                    if (!pagesByChapter.TryGetValue(target.Id, out var targetPages) || targetPages.Length == 0 || string.IsNullOrWhiteSpace(targetPages[^1]))
+                        throw new DeepTutorContractException("CHAPTER_PREREQUISITE_PAGE_MISSING",
+                            $"Chương tiên quyết \"{target.Title}\" chưa có trang bài học hợp lệ.")
+                        {
+                            Diagnostic = $"chapterId={chapter.Id}; targetChapterId={target.Id}; ref={reference}; matchKind={matchKind}; reason=missing_target_page"
+                        };
+                    resolvedTargets.Add(targetPages[^1]);
+                }
+                else
+                {
+                    resolvedTargets.Add(target.Id);
+                }
+            }
+
+            result[chapter.Id] = resolvedTargets.Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        return result;
+    }
+
+    private static (DeepTutorChapterContract Chapter, string MatchKind) MatchPrerequisiteChapter(
+        string reference,
+        DeepTutorChapterContract owner,
+        DeepTutorChapterContract[] substantive,
+        HashSet<string> overviewIds,
+        Dictionary<string, string[]> coversByChapter,
+        string validSummary)
+    {
+        if (overviewIds.Contains(reference))
+            throw new DeepTutorContractException("CHAPTER_PREREQUISITE_INVALID",
+                $"Chương tiên quyết của \"{owner.Title}\" không thể trỏ đến trang hướng dẫn tổng quan ({reference}).")
+            {
+                Diagnostic = $"chapterId={owner.Id}; ref={reference}; reason=overview_target"
+            };
+
+        var byId = substantive.Where(c => string.Equals(c.Id, reference, StringComparison.Ordinal)).ToArray();
+        if (byId.Length == 1) return (byId[0], "id");
+        if (byId.Length > 1)
+            throw AmbiguousPrerequisite(owner, reference, byId, "id");
+
+        var byTitle = substantive.Where(c => c.Title.Trim().Equals(reference, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (byTitle.Length == 1) return (byTitle[0], "title");
+        if (byTitle.Length > 1)
+            throw AmbiguousPrerequisite(owner, reference, byTitle, "title");
+
+        var byCovers = substantive
+            .Where(c => coversByChapter.TryGetValue(c.Id, out var covers) &&
+                        covers.Contains(reference, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+        if (byCovers.Length == 1) return (byCovers[0], "covers");
+        if (byCovers.Length > 1)
+            throw AmbiguousPrerequisite(owner, reference, byCovers, "covers");
+
+        var normalizedRef = NormalizeAlias(reference);
+        if (normalizedRef.Length > 0)
+        {
+            var byNormalizedTitle = substantive
+                .Where(c => NormalizeAlias(c.Title) == normalizedRef)
+                .ToArray();
+            if (byNormalizedTitle.Length == 1) return (byNormalizedTitle[0], "normalized_title");
+            if (byNormalizedTitle.Length > 1)
+                throw AmbiguousPrerequisite(owner, reference, byNormalizedTitle, "normalized_title");
+        }
+
+        var looksLikeId = reference.StartsWith("ch_", StringComparison.OrdinalIgnoreCase);
+        var reason = looksLikeId ? "stale_or_unknown_chapter_id" : "no_matching_chapter";
+        throw new DeepTutorContractException("CHAPTER_PREREQUISITE_MISSING",
+            $"Không xác định duy nhất chương tiên quyết: {reference} (không tìm thấy chương phù hợp).")
+        {
+            Diagnostic = $"chapterId={owner.Id}; ref={reference}; reason={reason}; matchCount=0; validChapters=[{validSummary}]"
+        };
+    }
+
+    private static DeepTutorContractException AmbiguousPrerequisite(
+        DeepTutorChapterContract owner,
+        string reference,
+        DeepTutorChapterContract[] candidates,
+        string matchKind)
+    {
+        var list = string.Join(", ", candidates.Select(c => $"{c.Id} ({c.Title})"));
+        return new DeepTutorContractException("CHAPTER_PREREQUISITE_AMBIGUOUS",
+            $"Không xác định duy nhất chương tiên quyết: {reference} (khớp {candidates.Length} chương).")
+        {
+            Diagnostic = $"chapterId={owner.Id}; ref={reference}; reason=ambiguous_match; matchKind={matchKind}; matchCount={candidates.Length}; candidates=[{list}]"
+        };
+    }
+
+    private static string NormalizeAlias(string value)
+    {
+        var folded = value.Trim().ToLowerInvariant()
+            .Replace('đ', 'd')
+            .Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(folded.Length);
+        var lastSep = false;
+        foreach (var ch in folded)
+        {
+            var category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch);
+            if (category == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(ch);
+                lastSep = false;
+            }
+            else if (sb.Length > 0 && !lastSep)
+            {
+                sb.Append('_');
+                lastSep = true;
+            }
+        }
+        return sb.ToString().TrimEnd('_');
+    }
+
+    private static void ValidateSpineCore(DeepTutorSpineContract spine, bool requirePageIds)
     {
         var allPageIds = spine.Chapters.SelectMany(chapter => chapter.PageIds).ToArray();
         if (allPageIds.Distinct(StringComparer.Ordinal).Count() != allPageIds.Length &&
@@ -189,8 +413,11 @@ public static class DeepTutorContractNormalizer
         var substantive = spine.Chapters.Where(chapter => chapter.ContentType != "overview").ToArray();
         if (substantive.Length == 0)
             throw new DeepTutorContractException("SPINE_CHAPTER_MISSING", "DeepTutor không trả chương học nào ngoài trang hướng dẫn.");
-        if (substantive.Any(chapter => chapter.Id.Length == 0 || !NonEmpty(chapter.Title, 150) || chapter.PageIds.Length == 0))
-            throw new DeepTutorContractException("SPINE_SHAPE_INVALID", "Chương DeepTutor thiếu mã, tên hoặc danh sách trang.");
+        if (substantive.Any(chapter => chapter.Id.Length == 0 || !NonEmpty(chapter.Title, 150) || (requirePageIds && chapter.PageIds.Length == 0)))
+            throw new DeepTutorContractException("SPINE_SHAPE_INVALID",
+                requirePageIds
+                    ? "Chương DeepTutor thiếu mã, tên hoặc danh sách trang."
+                    : "Chương DeepTutor thiếu mã hoặc tên hợp lệ.");
         var pageIds = substantive.SelectMany(chapter => chapter.PageIds).ToArray();
         if (pageIds.Distinct(StringComparer.Ordinal).Count() != pageIds.Length)
             throw new DeepTutorContractException("SPINE_PAGE_DUPLICATE", "Danh sách trang DeepTutor bị trùng giữa các chương.");

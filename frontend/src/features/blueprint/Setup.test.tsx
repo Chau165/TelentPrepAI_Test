@@ -36,7 +36,7 @@ it('chỉ gợi ý mã địa giới sau khi chọn địa điểm và yêu cầ
 
   const mapsAttribution = container.querySelector('[translate="no"]');
   expect(mapsAttribution?.textContent).toBe('Google Maps');
-  expect(await screen.findByLabelText('Tỉnh, thành phố')).toHaveValue('31');
+  expect(await screen.findByLabelText('Tỉnh, thành phố')).toHaveTextContent('Hải Phòng · 31');
   expect(screen.getByLabelText('Xã, phường')).toHaveTextContent('Hải Dương · 10525');
   expect(screen.getByLabelText('Địa chỉ đã xác nhận')).toHaveValue('');
 
@@ -85,7 +85,7 @@ it('hiển thị xã/phường ngay cả khi chưa chọn tỉnh, lọc theo ô 
 
   await user.click(screen.getByRole('option', { name: /Phường Hải Dương · Hải Phòng · 10525/ }));
   expect(screen.queryByRole('searchbox', { name: 'Tìm xã, phường' })).toBeNull();
-  expect(screen.getByLabelText('Tỉnh, thành phố')).toHaveValue('31');
+  expect(screen.getByLabelText('Tỉnh, thành phố')).toHaveTextContent('Hải Phòng · 31');
   expect(wardTrigger).toHaveTextContent('Phường Hải Dương · 10525');
 
   await user.type(screen.getByLabelText('Tên trường', { selector: 'input' }), 'THPT B');
@@ -132,4 +132,47 @@ it('tìm không dấu và chọn trường DB bằng bàn phím mà không yêu 
   fireEvent.submit(screen.getByRole('button', { name: /Lưu hồ sơ nháp/ }).closest('form')!);
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ schoolId, name: 'Trường THPT Nguyễn Thị Minh Khai', confirmSchoolData: false }));
   expect(fetchMock).toHaveBeenCalled();
+});
+
+it('cho phép tìm kiếm tỉnh/thành phố không dấu hoặc theo mã và reset xã/phường khi đổi tỉnh', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const data = url.includes('/wards')
+      ? [
+          { province: '01', city: 'Hà Nội', code: '00004', name: 'Phường Ba Đình' },
+          { province: '22', city: 'Quảng Ninh', code: '06673', name: 'Phường Hồng Gai' }
+        ]
+      : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Setup create={create} /></QueryClientProvider>);
+
+  await user.click(screen.getByRole('button', { name: '+ Thêm trường mới' }));
+
+  const provinceTrigger = screen.getByRole('combobox', { name: 'Tỉnh, thành phố' });
+  expect(screen.queryByRole('searchbox', { name: 'Tìm tỉnh, thành phố' })).toBeNull();
+  await user.click(provinceTrigger);
+
+  const provinceSearch = screen.getByRole('searchbox', { name: 'Tìm tỉnh, thành phố' });
+  expect(provinceSearch).toHaveFocus();
+  await user.type(provinceSearch, 'quang ninh');
+  expect(screen.queryByRole('option', { name: /Hà Nội/ })).toBeNull();
+  await user.click(screen.getByRole('option', { name: /Quảng Ninh · 22/ }));
+  expect(provinceTrigger).toHaveTextContent('Quảng Ninh · 22');
+
+  const wardTrigger = screen.getByRole('combobox', { name: 'Xã, phường' });
+  await user.click(wardTrigger);
+  expect(await screen.findByRole('option', { name: /Phường Hồng Gai · 06673/ })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: /Phường Ba Đình/ })).toBeNull();
+  await user.click(screen.getByRole('option', { name: /Phường Hồng Gai · 06673/ }));
+  expect(wardTrigger).toHaveTextContent('Phường Hồng Gai · 06673');
+
+  await user.click(provinceTrigger);
+  await user.type(screen.getByRole('searchbox', { name: 'Tìm tỉnh, thành phố' }), '01');
+  await user.keyboard('{Enter}');
+  expect(provinceTrigger).toHaveTextContent('Hà Nội · 01');
+  expect(wardTrigger).toHaveTextContent('Chọn xã/phường');
 });

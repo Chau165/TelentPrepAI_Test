@@ -311,6 +311,9 @@ public sealed class GenerationJobManifest
     public int RepairAttempts { get; set; }
     public int CreatedDraftUnits { get; set; }
     public string? LastFailureKind { get; set; }
+    public string? LastErrorCode { get; set; }
+    public string? LastOperation { get; set; }
+    public int? LastHttpStatus { get; set; }
     public List<BlueprintPageCheckpoint> BlueprintPageCheckpoints { get; set; } = [];
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

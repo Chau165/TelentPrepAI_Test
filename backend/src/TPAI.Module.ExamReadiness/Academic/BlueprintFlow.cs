@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Data.SqlClient;
 using System.Globalization;
 using TPAI.Module.PlatformWorkspaces.Features;
@@ -53,8 +54,24 @@ public static class BlueprintFlow
             h.Items["academicActor"] = principal!.UserId;
             try { return await next(ctx); }
             catch (AcademicValidationException ex) { return Validation(ex.Message); }
+            catch (DeepTutorContractException ex)
+            {
+                h.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(nameof(BlueprintFlow))
+                    .LogWarning("DeepTutor contract failure on {Path}: code={Code} message={Message} diagnostic={Diagnostic}",
+                        h.Request.Path.Value, ex.Code, ex.Message, ex.Diagnostic is null ? null : DeepTutorClient.Redact(ex.Diagnostic));
+                return Validation($"[{ex.Code}] {ex.Message}");
+            }
             catch (Exception ex) when (ex is SqlException or DbUpdateException) { return Conflict("Không lưu được dữ liệu. Kiểm tra migration 004, liên kết và dữ liệu trùng."); }
-            catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or DeepTutorConfigurationException or DeepTutorUpstreamException)
+            catch (DeepTutorUpstreamException ex)
+            {
+                h.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(nameof(BlueprintFlow))
+                    .LogWarning("DeepTutor upstream failure on {Path}: operation={Operation} status={Status} code={Code} detail={Detail}",
+                        h.Request.Path.Value, ex.Operation, ex.StatusCode is { } sc ? (int)sc : (int?)null, ex.UpstreamCode, ex.SafeDiagnostic);
+                return Error(503, ex.StatusCode is { } statusCode
+                    ? $"DeepTutor trả lỗi HTTP {(int)statusCode}{(string.IsNullOrWhiteSpace(ex.Operation) ? "" : $" tại {ex.Operation}")}. Thử lại để tiếp tục."
+                    : "Dịch vụ DeepTutor chưa sẵn sàng. Thử lại để tiếp tục.");
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or DeepTutorConfigurationException)
             { return Error(503, "Dịch vụ hoặc nguồn tài liệu chưa sẵn sàng. Thử lại để tiếp tục."); }
             catch (Exception ex) when (ex is InvalidOperationException or JsonException or KeyNotFoundException or ArgumentException)
             { return Validation("Dữ liệu không duy nhất hoặc cấu trúc sách không hợp lệ. Kiểm tra nguồn và thử lại."); }

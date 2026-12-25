@@ -44,6 +44,188 @@ const foldText = (value: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
+
+type SelectOption = { value: string; label: string; searchText: string };
+
+type SearchableSelectProps = {
+  id: string;
+  name: string;
+  label: string;
+  required?: boolean;
+  value: string;
+  placeholder: string;
+  selectedLabel?: string;
+  options: SelectOption[];
+  maxVisible?: number;
+  searchLabel: string;
+  searchPlaceholder: string;
+  listboxId: string;
+  listboxLabel: string;
+  emptyText: string;
+  footer?: (matchedCount: number) => string;
+  onSelect: (value: string) => void;
+};
+
+function SearchableSelect({
+  id,
+  name,
+  label,
+  required,
+  value,
+  placeholder,
+  selectedLabel,
+  options,
+  maxVisible,
+  searchLabel,
+  searchPlaceholder,
+  listboxId,
+  listboxLabel,
+  emptyText,
+  footer,
+  onSelect
+}: SearchableSelectProps) {
+  const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    searchRef.current?.focus();
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setSearch('');
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [open]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [search, open, options.length]);
+
+  useEffect(() => {
+    setSearch('');
+  }, [value]);
+
+  const folded = foldText(search);
+  const matched = folded ? options.filter((o) => foldText(o.searchText).includes(folded)) : options;
+  const visible = maxVisible && matched.length > maxVisible ? matched.slice(0, maxVisible) : matched;
+  const hint = footer?.(matched.length) ?? '';
+  const activeOption = open ? visible[activeIndex] : undefined;
+
+  const pick = (nextValue: string) => {
+    onSelect(nextValue);
+    setSearch('');
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  return (
+    <div className="bp-ward-field" ref={boxRef}>
+      <label htmlFor={id}>{label}</label>
+      <div className="bp-select-control">
+        <input
+          className="bp-sr-input"
+          tabIndex={-1}
+          aria-hidden="true"
+          required={required}
+          name={name}
+          value={value}
+          onChange={() => {}}
+        />
+        <button
+          ref={triggerRef}
+          id={id}
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          aria-controls={listboxId}
+          className={`bp-select-trigger${selectedLabel ? '' : ' is-placeholder'}`}
+          onClick={() =>
+            setOpen((prev) => {
+              if (prev) setSearch('');
+              return !prev;
+            })
+          }
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setOpen(true);
+            } else if (e.key === 'Escape') {
+              setOpen(false);
+              setSearch('');
+            }
+          }}
+        >
+          <span className="bp-select-value">{selectedLabel || placeholder}</span>
+          <span className="bp-select-chevron" aria-hidden="true">
+            ▾
+          </span>
+        </button>
+        {open && (
+          <div className="bp-select-menu">
+            <div className="bp-select-search">
+              <input
+                ref={searchRef}
+                type="search"
+                aria-label={searchLabel}
+                aria-activedescendant={activeOption ? `${listboxId}-opt-${activeIndex}` : undefined}
+                placeholder={searchPlaceholder}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setOpen(false);
+                    setSearch('');
+                    triggerRef.current?.focus();
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setActiveIndex((i) => Math.min(i + 1, Math.max(visible.length - 1, 0)));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveIndex((i) => Math.max(i - 1, 0));
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (visible[activeIndex]) pick(visible[activeIndex].value);
+                  }
+                }}
+              />
+            </div>
+            <div id={listboxId} className="bp-select-list" role="listbox" aria-label={listboxLabel}>
+              {visible.length === 0 ? (
+                <p className="bp-select-empty">{emptyText}</p>
+              ) : (
+                visible.map((option, index) => (
+                  <button
+                    key={option.value}
+                    id={`${listboxId}-opt-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={option.value === value}
+                    className={`bp-select-option${option.value === value ? ' is-selected' : ''}${index === activeIndex ? ' is-active' : ''}`}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => pick(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))
+              )}
+            </div>
+            {hint && <div className="bp-select-footer">{hint}</div>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const options = Object.entries(levels).map(([id, name]) => (
   <option key={id} value={id}>
     {name}
@@ -66,30 +248,12 @@ export function Setup({ create }: { create: (body: object) => void }) {
   const [places, show] = useState<Place[]>([]);
   const [detail, confirm] = useState<PlaceDetails>();
   const [wardCode, selectWard] = useState('');
-  const [wardSearch, setWardSearch] = useState('');
-  const [wardOpen, setWardOpen] = useState(false);
-  const [wardActiveIndex, setWardActiveIndex] = useState(0);
-  const wardBoxRef = useRef<HTMLDivElement>(null);
-  const wardTriggerRef = useRef<HTMLButtonElement>(null);
-  const wardSearchRef = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState('');
   const [message, notify] = useState('');
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query), 250);
     return () => clearTimeout(timer);
   }, [query]);
-  useEffect(() => {
-    if (!wardOpen) return;
-    wardSearchRef.current?.focus();
-    const handleOutsideClick = (event: MouseEvent) => {
-      if (wardBoxRef.current && !wardBoxRef.current.contains(event.target as Node)) setWardOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [wardOpen]);
-  useEffect(() => {
-    setWardActiveIndex(0);
-  }, [wardSearch, province, wardOpen]);
   const wards = useQuery({
     queryKey: ['flow-wards'],
     queryFn: () => request<Ward[]>('/api/academic/flow/wards'),
@@ -113,21 +277,31 @@ export function Setup({ create }: { create: (body: object) => void }) {
     ...(unlocatedSchools.data ?? []).filter((item) => !item.province)
   ].map((item) => [item.id, item])).values());
   const existing = selected && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selected.id);
-  const foldedWardSearch = foldText(wardSearch);
+  const provinceOptions: SelectOption[] = cities.map(([id, name]) => ({
+    value: id,
+    label: `${name} · ${id}`,
+    searchText: `${name} ${id}`
+  }));
+  const selectedProvince = province ? provinceOptions.find((p) => p.value === province) : undefined;
   const provinceWards = province ? (wards.data ?? []).filter((w) => w.province === province) : (wards.data ?? []);
-  const matchedWards = foldedWardSearch
-    ? provinceWards.filter((w) => foldText(`${w.name} ${w.code} ${province ? '' : w.city}`).includes(foldedWardSearch))
-    : provinceWards;
-  const isWardListCapped = !province && matchedWards.length > MAX_UNFILTERED_WARDS;
-  const visibleWards = isWardListCapped ? matchedWards.slice(0, MAX_UNFILTERED_WARDS) : matchedWards;
-  const selectedWard = wardCode ? wards.data?.find((w) => w.code === wardCode) : undefined;
   const wardLabel = (w: Ward) => (province ? `${w.name} · ${w.code}` : `${w.name} · ${w.city} · ${w.code}`);
-  const chooseWard = (picked: Ward) => {
+  const wardOptions: SelectOption[] = provinceWards.map((w) => ({
+    value: w.code,
+    label: wardLabel(w),
+    searchText: `${w.name} ${w.code} ${province ? '' : w.city}`
+  }));
+  const selectedWard = wardCode ? wards.data?.find((w) => w.code === wardCode) : undefined;
+  const chooseProvince = (code: string) => {
+    if (code !== province) {
+      locate(code);
+      selectWard('');
+    }
+  };
+  const chooseWard = (code: string) => {
+    const picked = wards.data?.find((w) => w.code === code);
+    if (!picked) return;
     selectWard(picked.code);
     if (picked.province !== province) locate(picked.province);
-    setWardSearch('');
-    setWardOpen(false);
-    wardTriggerRef.current?.focus();
   };
   const chooseSchool = (item: Entry) => {
     select(item);
@@ -135,8 +309,6 @@ export function Setup({ create }: { create: (body: object) => void }) {
     setSchoolLevel(item.level);
     setAddress(item.address ?? '');
     selectWard('');
-    setWardSearch('');
-    setWardOpen(false);
     setManual(false);
     setResultsOpen(false);
     show([]);
@@ -146,11 +318,12 @@ export function Setup({ create }: { create: (body: object) => void }) {
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id)) locate(item.province || '');
     else locate('');
   };
-  const wardHint = isWardListCapped
-    ? `Hiển thị ${MAX_UNFILTERED_WARDS}/${matchedWards.length} xã/phường — gõ để tìm chính xác.`
-    : !province && matchedWards.length > 0
-      ? 'Chọn xã/phường sẽ tự động điền tỉnh tương ứng.'
-      : '';
+  const wardFooter = (matchedCount: number) =>
+    !province && matchedCount > MAX_UNFILTERED_WARDS
+      ? `Hiển thị ${MAX_UNFILTERED_WARDS}/${matchedCount} xã/phường — gõ để tìm chính xác.`
+      : !province && matchedCount > 0
+        ? 'Chọn xã/phường sẽ tự động điền tỉnh tương ứng.'
+        : '';
   async function lookup(id?: string) {
     notify('Đang tra cứu…');
     try {
@@ -160,10 +333,8 @@ export function Setup({ create }: { create: (body: object) => void }) {
         if (selectedPlace.locationSuggestion.provinceCode) {
           locate(selectedPlace.locationSuggestion.provinceCode);
           selectWard(selectedPlace.locationSuggestion.wardCode ?? '');
-          setWardSearch('');
         } else {
           selectWard('');
-          setWardSearch('');
         }
       }
       else {
@@ -241,7 +412,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
               <div className="bp-school-footnote">Thông tin nguồn tham khảo chưa thay thế việc xác minh địa chỉ và địa giới.</div>
             </div>}
           </div>
-          <div className="bp-school-mode-row"><span>Chưa thấy trường trong danh mục?</span><Button type="button" variant="secondary" onClick={() => { select(undefined); setManual(true); setSchoolName(query); setSchoolLevel(level || 'THPT'); show([]); confirm(undefined); notify(''); typePlace(query); setAddress(''); selectWard(''); setWardSearch(''); setWardOpen(false); }}>+ Thêm trường mới</Button></div>
+          <div className="bp-school-mode-row"><span>Chưa thấy trường trong danh mục?</span><Button type="button" variant="secondary" onClick={() => { select(undefined); setManual(true); setSchoolName(query); setSchoolLevel(level || 'THPT'); show([]); confirm(undefined); notify(''); typePlace(query); setAddress(''); selectWard(''); }}>+ Thêm trường mới</Button></div>
           {schools.error && <p role="alert">{toUserMessage(schools.error)}</p>}
         </>}
         {(selected || manual) && <div className="bp-selected-school">
@@ -308,7 +479,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
               · Chỉ tham khảo. Nhập địa chỉ từ nguồn độc lập đã được xác nhận.
             </small>
           </details>
-          <div className="bp-fields">
+          <div className="bp-fields bp-school-fields">
             <label>
               Tên trường
               <input required readOnly={!!selected} name="name" value={schoolName} onChange={(e) => setSchoolName(e.target.value)} />
@@ -319,106 +490,40 @@ export function Setup({ create }: { create: (body: object) => void }) {
                 {options}
               </select>
             </label>
-            <label>
-              Tỉnh, thành phố
-              <select name="province" required value={province} onChange={(e) => { locate(e.target.value); selectWard(''); setWardSearch(''); setWardOpen(false); }}>
-                <option value="">Chọn tỉnh, thành phố</option>
-                {cities.map(([id, name]) => <option key={id} value={id}>{name} · {id}</option>)}
-              </select>
-            </label>
-            <div className="bp-ward-field" ref={wardBoxRef}>
-              <label htmlFor="bp-ward-select">Xã, phường</label>
-              <div className="bp-select-control">
-                <input
-                  className="bp-sr-input"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  required
-                  name="ward"
-                  value={wardCode}
-                  onChange={() => {}}
-                />
-                <button
-                  ref={wardTriggerRef}
-                  id="bp-ward-select"
-                  type="button"
-                  role="combobox"
-                  aria-expanded={wardOpen}
-                  aria-haspopup="listbox"
-                  aria-controls="bp-ward-listbox"
-                  className={`bp-select-trigger${selectedWard ? '' : ' is-placeholder'}`}
-                  onClick={() => setWardOpen((open) => !open)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setWardOpen(true);
-                    } else if (e.key === 'Escape') {
-                      setWardOpen(false);
-                    }
-                  }}
-                >
-                  <span className="bp-select-value">
-                    {selectedWard ? wardLabel(selectedWard) : wards.isLoading ? 'Đang tải xã/phường…' : 'Chọn xã/phường'}
-                  </span>
-                  <span className="bp-select-chevron" aria-hidden="true">
-                    ▾
-                  </span>
-                </button>
-                {wardOpen && (
-                  <div className="bp-select-menu">
-                    <div className="bp-select-search">
-                      <input
-                        ref={wardSearchRef}
-                        type="search"
-                        aria-label="Tìm xã, phường"
-                        placeholder="Gõ tên hoặc mã xã/phường..."
-                        value={wardSearch}
-                        onChange={(e) => setWardSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setWardOpen(false);
-                            wardTriggerRef.current?.focus();
-                          } else if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            setWardActiveIndex((i) => Math.min(i + 1, Math.max(visibleWards.length - 1, 0)));
-                          } else if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            setWardActiveIndex((i) => Math.max(i - 1, 0));
-                          } else if (e.key === 'Enter') {
-                            e.preventDefault();
-                            const picked = visibleWards[wardActiveIndex];
-                            if (picked) chooseWard(picked);
-                          }
-                        }}
-                      />
-                    </div>
-                    <div id="bp-ward-listbox" className="bp-select-list" role="listbox" aria-label="Danh sách xã, phường">
-                      {visibleWards.length === 0 ? (
-                        <p className="bp-select-empty">
-                          {wards.isLoading ? 'Đang tải danh sách xã/phường…' : 'Không tìm thấy xã/phường phù hợp.'}
-                        </p>
-                      ) : (
-                        visibleWards.map((w, index) => (
-                          <button
-                            key={w.code}
-                            type="button"
-                            role="option"
-                            aria-selected={w.code === wardCode}
-                            className={`bp-select-option${w.code === wardCode ? ' is-selected' : ''}${index === wardActiveIndex ? ' is-active' : ''}`}
-                            onMouseEnter={() => setWardActiveIndex(index)}
-                            onClick={() => chooseWard(w)}
-                          >
-                            {wardLabel(w)}
-                          </button>
-                        ))
-                      )}
-                    </div>
-                    {wardHint && <div className="bp-select-footer">{wardHint}</div>}
-                  </div>
-                )}
-              </div>
-            </div>
+            <SearchableSelect
+              id="bp-province-select"
+              name="province"
+              label="Tỉnh, thành phố"
+              required
+              value={province}
+              placeholder={wards.isLoading ? 'Đang tải tỉnh, thành phố…' : 'Chọn tỉnh, thành phố'}
+              selectedLabel={selectedProvince?.label}
+              options={provinceOptions}
+              searchLabel="Tìm tỉnh, thành phố"
+              searchPlaceholder="Gõ tên hoặc mã tỉnh/thành..."
+              listboxId="bp-province-listbox"
+              listboxLabel="Danh sách tỉnh, thành phố"
+              emptyText={wards.isLoading ? 'Đang tải danh sách tỉnh, thành phố…' : 'Không tìm thấy tỉnh, thành phố phù hợp.'}
+              onSelect={chooseProvince}
+            />
+            <SearchableSelect
+              id="bp-ward-select"
+              name="ward"
+              label="Xã, phường"
+              required
+              value={wardCode}
+              placeholder={wards.isLoading ? 'Đang tải xã/phường…' : 'Chọn xã/phường'}
+              selectedLabel={selectedWard ? wardLabel(selectedWard) : undefined}
+              options={wardOptions}
+              maxVisible={province ? undefined : MAX_UNFILTERED_WARDS}
+              searchLabel="Tìm xã, phường"
+              searchPlaceholder="Gõ tên hoặc mã xã/phường..."
+              listboxId="bp-ward-listbox"
+              listboxLabel="Danh sách xã, phường"
+              emptyText={wards.isLoading ? 'Đang tải danh sách xã/phường…' : 'Không tìm thấy xã/phường phù hợp.'}
+              footer={wardFooter}
+              onSelect={chooseWard}
+            />
           </div>
           <label>
             Địa chỉ đã xác nhận
