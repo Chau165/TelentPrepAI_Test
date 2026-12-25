@@ -1762,16 +1762,32 @@ class BookEngine:
 
             if manifests:
                 merged_blockers: list[str] = []
-                coverage_summary: dict[str, Any] | None = None
+                merged_warnings: list[str] = []
                 covered = 0
                 required_total = 0
+                ob_covered = 0
+                ob_required_total = 0
+                ob_missing_quiz: list[str] = []
                 for manifest in manifests:
                     gate = _gate_for(manifest)
                     merged_blockers.extend(gate["blockers"])
+                    merged_warnings.extend(gate.get("warnings") or [])
                     if gate.get("coverage"):
                         covered += int(gate["coverage"].get("covered") or 0)
                         required_total += int(gate["coverage"].get("required_total") or 0)
+                    if gate.get("obligations"):
+                        ob_covered += int(gate["obligations"].get("covered") or 0)
+                        ob_required_total += int(gate["obligations"].get("required_total") or 0)
+                        ob_missing_quiz.extend(gate["obligations"].get("missing_quiz_items") or [])
+                    if book.knowledge_bases and not any(
+                        str(it.get("kind") or "")
+                        in {"EXERCISE", "WORKED_EXAMPLE", "FORMULA", "DEFINITION", "LEARNING_OBJECTIVE"}
+                        for it in (manifest.get("items") or [])
+                    ):
+                        doc_ref = str(manifest.get("document_id") or manifest.get("document_sha256") or "unknown")
+                        merged_blockers.append(f"source_manifest_empty:{doc_ref}")
                 merged_blockers = list(dict.fromkeys(merged_blockers))
+                merged_warnings = list(dict.fromkeys(merged_warnings))
                 if any(page.status != "ready" for page in pages):
                     merged_blockers.append("unfinished_pages")
                 academic_blocked = bool(merged_blockers)
@@ -1781,8 +1797,12 @@ class BookEngine:
                     "academic_gate": "ACADEMIC_BLOCKED" if academic_blocked else "NEEDS_REVIEW",
                     "academic_blocked": academic_blocked,
                     "blockers": merged_blockers,
+                    "warnings": merged_warnings,
                     "coverage": {"covered": covered, "required_total": required_total,
                                  "blocked": academic_blocked},
+                    "obligations": {"covered": ob_covered, "required_total": ob_required_total,
+                                    "blocked": bool(ob_missing_quiz),
+                                    "missing_quiz_items": list(dict.fromkeys(ob_missing_quiz))},
                 }
             else:
                 gate_result = _gate_for(None)
@@ -1807,7 +1827,9 @@ class BookEngine:
             book.metadata["academic_gate"] = gate_result["academic_gate"]
             book.metadata["academic_blocked"] = gate_result["academic_blocked"]
             book.metadata["academic_blockers"] = gate_result["blockers"][:50]
+            book.metadata["academic_warnings"] = list(gate_result.get("warnings") or [])[:50]
             book.metadata["source_coverage"] = gate_result.get("coverage")
+            book.metadata["academic_obligations"] = gate_result.get("obligations")
             if book.status == BookStatus.READY and previous != book.metadata["academic_status"]:
                 self.storage.save_book(book)
             if book.status != BookStatus.READY:

@@ -45,9 +45,9 @@ def validate_block_payload(
         return False, [f"{kind}: payload rỗng hoặc không phải object."]
 
     if kind == "text":
-        text = str(payload.get("markdown") or payload.get("content") or payload.get("text") or "").strip()
+        text = str(payload.get("body") or payload.get("markdown") or payload.get("content") or payload.get("text") or "").strip()
         if not text:
-            errors.append("text: thiếu markdown/content.")
+            errors.append("text: thiếu body/markdown/content.")
 
     elif kind == "section":
         subs = payload.get("subsections")

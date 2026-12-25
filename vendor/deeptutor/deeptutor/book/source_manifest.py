@@ -27,10 +27,12 @@ _KINDS_REQUIRED = {"LEARNING_OBJECTIVE", "FORMULA", "WORKED_EXAMPLE", "EXERCISE"
 # Footer/note headings that terminate a preceding exercise, example, or answer
 # span without bleeding unrelated prose into the stem.
 _SECTION_STOP_RE = re.compile(
-    r"(?m)^\s*(?:Lưu\s*ý|Sai\s*lầm\s+(?:thường|hay)\s+gặp|Giới\s*hạn\s+mô\s*hình|Ghi\s*nhớ|"
-    r"Đáp\s*án\s+kèm\s+lập\s+luận|Đáp\s*án\s+và\s+đối\s+chiếu|Đáp\s*án\s+đúng|"
+    r"(?im)^\s*(?:(?:Lưu\s*ý|Sai\s*lầm\s+(?:thường|hay)\s+gặp|Giới\s*hạn\s+mô\s*hình|Ghi\s*nhớ|"
+    r"Đáp\s*án\s+kèm\s+lập\s+luận|Đáp\s*án\s+và\s+(?:đối\s+chiếu|rubric)|Đáp\s*án\s+đúng|"
     r"Kết\s*quả\s+mong\s+đợi|Quy\s*tắc\s+kiểm\s+thử|Các\s+kỹ\s+năng\s+đề\s+xuất|"
-    r"Phân\s*loại\s+dữ\s*liệu|Nguồn\s+kiến\s+thức|Nguồn\s+thông\s+tin)\s*[:\n]?"
+    r"Phân\s*loại\s+dữ\s*liệu|Nguồn\s+kiến\s+thức|Nguồn\s+thông\s+tin)\s*[:\r\n]?|"
+    r"(?:Đáp\s*án\s+chuẩn|Answer\s+key|Kiểm\s+tra\s+lỗi|Failure\s+traps|"
+    r"Quy\s*tắc|Mục\s+tiêu|Kỹ\s+năng|Kiến\s+thức|Grammar\s+note)\s*[:\r\n])"
 )
 
 _ANSWER_TABLE_LINE_RE = re.compile(
@@ -66,7 +68,10 @@ def norm_match(value: Any) -> str:
     return text.casefold()
 
 
-_UNIT_WORDS = {"v", "a", "w", "kw", "kwh", "j", "ω", "ohm", "ôn", "watt", "ampe", "volt", "joule"}
+_UNIT_WORDS = {
+    "v", "a", "w", "kw", "kwh", "j", "ω", "ohm", "ôn", "watt", "ampe", "volt", "joule",
+    "g", "mol", "g/mol", "người", "%",
+}
 
 
 def _is_math_word(word: str) -> bool:
@@ -75,14 +80,14 @@ def _is_math_word(word: str) -> bool:
     stripped = word.strip(".,;:()[]{}\"")
     if not stripped:
         return False
-    if any(ch in stripped for ch in "=×²³Δ·^!≠"):
+    if any(ch in stripped for ch in "=×²³Δ·^!≠→₀₁₂₃₄₅₆₇₈₉%"):
         return True
     if re.fullmatch(r"[+\-*/]", stripped):
         return True
     if re.search(r"\d", stripped):
         return True
-    if re.fullmatch(r"[a-zA-Z]", stripped):
-        return True  # biến số đơn lẻ x, y, a, P, E...
+    if re.fullmatch(r"[a-zA-Z]|[A-Z][a-z]?", stripped):
+        return True  # biến số đơn lẻ hoặc ký hiệu nguyên tố hóa học (Fe, Mg, Ca, ...)
     return stripped.casefold() in _UNIT_WORDS
 
 
@@ -105,7 +110,7 @@ def distinctive_tokens(value: Any) -> list[str]:
             with_eq = [p for p in parts if "=" in p]
             token = with_eq[-1] if with_eq else parts[0]
         token = token.rstrip(".,;:·+-*/×")
-        if "=" in token and len(token) >= 3:
+        if ("=" in token or "→" in token) and len(token) >= 3:
             tokens.add(token)
         sequence.clear()
 
@@ -119,9 +124,10 @@ def distinctive_tokens(value: Any) -> list[str]:
     text = norm_match(raw)
     for match in re.finditer(r"[a-z]\(-?\d+(?:,\d+)?;-?\d+(?:,\d+)?\)", text):
         tokens.add(match.group(0))
-    # Số + đơn vị trên văn bản gốc (đơn vị viết hoa/ký hiệu để tránh "2 và").
-    for match in re.finditer(r"(-?\d[\d\s.,]*?)\s*(kWh|kW|Ω|V|A|W|J)\b", raw):
-        tokens.add(norm_match(match.group(1) + match.group(2)))
+    # Số + đơn vị trên văn bản gốc (hỗ trợ điện, hóa học, địa lí).
+    for match in re.finditer(r"(-?\d[\d\s.,]*?)\s*(?:(kWh|kW|g/mol|mol|Ω|V|A|W|J|g|người)\b|(%))", raw):
+        unit = match.group(2) or match.group(3)
+        tokens.add(norm_match(match.group(1) + unit))
     for match in re.finditer(r"(-?\d+(?:,\d+)?)\s*giờ", raw):
         tokens.add(norm_match(match.group(0)))
         tokens.add("giờ")
@@ -150,11 +156,16 @@ def _chunk_id(document_sha256: str, page: int, start: int, end: int) -> str:
 
 
 _MARKERS: list[tuple[str, re.Pattern[str], str | None]] = [
-    # (kind, pattern, nhóm nhãn) — thứ tự ưu tiên theo vị trí xuất hiện trong trang.
+    # (kind, pattern, nhóm nhãn) — hỗ trợ đa môn học (Toán, Vật lí, Hóa, Sinh, Văn, Anh, Sử, Địa).
     ("WORKED_EXAMPLE", re.compile(r"Ví dụ\s+(\d+)\s*:"), "1"),
-    ("EXERCISE", re.compile(r"Bài(?:\s*tập)?\s+([A-F])\s*[:—–-]"), "1"),
+    ("WORKED_EXAMPLE", re.compile(r"(?m)^\s*Ví dụ có lời giải\s*$"), None),
+    ("EXERCISE", re.compile(r"Bài(?:\s*tập)?\s+([A-Z]{1,3}\d{0,2}|\d+)\s*(?:[:—–-]|(?=\s*\r?\n))"), "1"),
+    ("EXERCISE", re.compile(r"(?m)^\s*Question\s+([A-Z]{1,3}\d{0,2}|\d+)\s*(?:[:—–-]|(?=\s*\r?\n))"), "1"),
     ("SKILL_OBJECTIVE", re.compile(r"Skill\s+(\d+)\s*:"), "1"),
 ]
+
+_GENETIC_RATIO_RE = re.compile(r"(?i)\b(?:kiểu\s*(?:gen|hình)|lặn|trội|aa\s*:\s*aa|aa\s*=\s*1\s*:)")
+_INLINE_ANSWER_LABEL_RE = re.compile(r"(?<![A-Za-zÀ-ỹ0-9])([A-Z]{1,3}\d{1,2})\s*:\s*")
 
 
 def build_source_manifest(
@@ -173,20 +184,39 @@ def build_source_manifest(
 
     seen_formula_keys: set[str] = set()
     for page_index, page_text in enumerate(page_texts, start=1):
-        # Mục "Đáp án" cuối cùng trên trang (trang bài tập thường nhắc đáp án
-        # ở tiêu đề trước khi liệt kê bài, rồi mới có mục đáp án thật).
-        answer_headings = [m.start() for m in re.finditer(r"đáp\s*án", page_text.casefold())]
+        # Ưu tiên dòng tiêu đề "Đáp án..." / "Answer key" thực sự để tránh bắt nhầm chữ "đáp án" ở footer.
+        answer_headings = [
+            m.start()
+            for m in re.finditer(
+                r"(?m)^\s*(?:đáp\s*án(?:\s+chuẩn|\s+và\s+(?:rubric|đối\s+chiếu)|\s+kèm\s+lập\s+luận|\s+đúng)?|answer\s*key)\s*:?\s*$",
+                page_text.casefold(),
+            )
+        ]
+        if not answer_headings:
+            answer_headings = [
+                m.start()
+                for m in re.finditer(r"đáp\s*án(?:\s+chuẩn|\s+và\s+(?:rubric|đối\s+chiếu))?|answer\s*key", page_text.casefold())
+            ]
         answer_section_start = answer_headings[-1] if answer_headings else -1
         # Phát hiện trang bảng đáp án (ví dụ: Vật lí trang 5) để bỏ qua công thức rời.
         is_answer_table_page = bool(re.search(r"đáp\s*án\s+và\s+đối\s+chiếu|bài\s*tập\s+đáp\s*án\s+đúng", page_text.casefold()))
         found: list[tuple[int, int, str, str]] = []  # start, end(marker), kind, label
         for kind, pattern, group in _MARKERS:
             for match in pattern.finditer(page_text):
-                label = match.group(int(group)) if group else ""
+                if kind == "EXERCISE" and answer_section_start >= 0 and match.start() >= answer_section_start:
+                    continue
+                label = match.group(int(group)) if group else ("WE" if kind == "WORKED_EXAMPLE" else "")
                 found.append((match.start(), match.end(), kind, label))
         # Đáp án dạng "Bài X:" sau mục Đáp án (Toán trang 6).
         if answer_section_start >= 0:
-            for match in re.finditer(r"Bài\s+([A-F])\s*:", page_text[answer_section_start:]):
+            ans_tail = page_text[answer_section_start:]
+            ans_stop = _SECTION_STOP_RE.search(ans_tail, pos=20)
+            ans_region = ans_tail[:ans_stop.start()] if ans_stop is not None else ans_tail
+            for match in re.finditer(r"Bài\s+([A-F])\s*:", ans_region):
+                start = answer_section_start + match.start()
+                found.append((start, answer_section_start + match.end(), "ANSWER", match.group(1)))
+            # Đáp án đa môn dạng "H1: ...", "S1: ...", "V1: ...", "E1: ...", "LS1: ...", "DL1: ...".
+            for match in _INLINE_ANSWER_LABEL_RE.finditer(ans_region):
                 start = answer_section_start + match.start()
                 found.append((start, answer_section_start + match.end(), "ANSWER", match.group(1)))
         # Cùng vị trí: ANSWER thắng EXERCISE (dòng "Bài A:" trong mục đáp án).
@@ -273,6 +303,8 @@ def build_source_manifest(
                 f_start = line_start + match.start(1) + lead_trim
                 f_end = line_start + match.end(1) - trail_trim
                 if f_end <= f_start or any(s <= f_start < e for s, e in marker_spans):
+                    continue
+                if _GENETIC_RATIO_RE.search(line):
                     continue
                 quote = " ".join(page_text[f_start:f_end].split())[:160]
                 key = norm_match(quote)
