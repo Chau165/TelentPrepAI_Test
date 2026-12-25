@@ -1,0 +1,12 @@
+[
+ {"id":"P0-1a","status":"CONFIRMED","source":"bk_5c64e74420/pages/pg_5a6fc801e7.json#/blocks/5/payload/questions/2","after":"INVALID"},
+ {"id":"P0-1b","status":"CONFIRMED","source":"bk_5c64e74420/pages/pg_5a6fc801e7.json#/blocks/5/payload/questions/0","after":"INVALID"},
+ {"id":"P0-1c","status":"CONFIRMED","source":"bk_5c64e74420/pages/pg_e8131c7c61.json#/blocks/5/payload/questions/0","after":"INVALID"},
+ {"id":"P0-2","status":"CONFIRMED","source":["Toán p6 A–C","Vật lí p4 E, ví dụ 5"],"after":"BLOCKED"},
+ {"id":"P1-3a","status":"NOT_REPRODUCED","source":"spine.json#/concept_graph/edges","detail":"Cả bốn cạnh cứng trong hai sách đều đúng thứ tự."},
+ {"id":"P1-3b","status":"CONFIRMED","source":"spine_synthesizer.py:_remove_cycles","after":"REJECT_CYCLE"},
+ {"id":"P1-4","status":"CONFIRMED","source":"pages/*#/blocks","after":"UNVERIFIED"},
+ {"id":"P1-5","status":"NOT_REPRODUCED","source":"LessonBlock.Read, LessonPreview.Block","detail":"Payload còn nguyên. Chưa thử qua SQL trực tiếp."},
+ {"id":"P1-5b","status":"INFERRED","source":"InteractiveBlock.tsx, QuizBlock.tsx","detail":"Có đường chuyển HTML và chấm theo khóa mô hình. Chưa chứng minh sự cố khai thác."},
+ {"id":"GATE","status":"CONFIRMED","source":"BlueprintFlow.cs:252 tại d7bc59d","after":"NEEDS_REVIEW"}
+]

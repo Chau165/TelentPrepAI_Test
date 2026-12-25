@@ -62,6 +62,66 @@ def _none_label(language: str) -> str:
     return "(无)" if language == "zh" else "(none)"
 
 
+def build_obligation_context(
+    source_item_ids: list[str] | None,
+    manifests: list[dict[str, Any]] | None,
+    *,
+    max_chars: int = 3600,
+) -> tuple[str, dict[str, Any]]:
+    """Format assigned source items (with full quotes & paired answers) within a hard char budget.
+
+    Never silently drops an item: any overflow is reported via ``truncated`` and ``omitted_ids``.
+    """
+    wanted = [str(x) for x in (source_item_ids or []) if x]
+    if not wanted or not manifests:
+        return "", {"included_ids": [], "omitted_ids": [], "truncated": False, "budget_chars": max_chars}
+
+    items_by_id: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for manifest in manifests:
+        for item in manifest.get("items") or []:
+            iid = str(item.get("id") or "")
+            if iid:
+                items_by_id[iid] = (item, manifest)
+
+    lines: list[str] = []
+    included: list[str] = []
+    omitted: list[str] = []
+    used = 0
+    for sid in wanted:
+        entry = items_by_id.get(sid)
+        if not entry:
+            continue
+        item, manifest = entry
+        label = str(item.get("label") or "")
+        kind = str(item.get("kind") or "")
+        quote = str(item.get("quote") or "").strip()
+        ans_line = ""
+        if kind == "EXERCISE" and label:
+            for cand in manifest.get("items") or []:
+                if cand.get("kind") == "ANSWER" and str(cand.get("label") or "") == label:
+                    ans_line = f"\n  Đáp án gốc: {str(cand.get('quote') or '').strip()}"
+                    break
+        req_toks = ", ".join(str(t) for t in (item.get("required_tokens") or [])[:12])
+        tok_line = f"\n  Biểu thức/dữ kiện bắt buộc: {req_toks}" if req_toks else ""
+        block = f"- [{kind} {label} | id={sid}] {quote}{ans_line}{tok_line}"
+        cost = len(block) + (1 if lines else 0)
+        if used + cost > max_chars:
+            omitted.append(sid)
+            continue
+        lines.append(block)
+        included.append(sid)
+        used += cost
+
+    meta = {
+        "included_ids": included,
+        "omitted_ids": omitted,
+        "truncated": bool(omitted),
+        "budget_chars": max_chars,
+        "used_chars": used,
+    }
+    return "\n".join(lines), meta
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Generator
 # ─────────────────────────────────────────────────────────────────────────────
@@ -88,6 +148,20 @@ class SectionGenerator(BlockGenerator):
             ctx=ctx,
         )
 
+        # Inject assigned source obligations explicitly (full givens, subparts, answers)
+        # so worked examples like M(2;2)/N(2;3) or series/parallel steps are never dropped.
+        manifests = list(getattr(ctx.exploration, "source_manifests", []) or []) if ctx.exploration else []
+        ob_text, ob_meta = build_obligation_context(
+            list(params.get("source_item_ids") or []),
+            manifests,
+            max_chars=3600,
+        )
+        combined_rag_context = (
+            f"[MANDATORY ASSIGNED SOURCE ITEMS — preserve EVERY number, equation, subpart, and answer]\n{ob_text}\n\n{rag.text}"
+            if ob_text
+            else rag.text
+        )
+
         # ── Pass 1: outline ───────────────────────────────────────────
         outline = await self._make_outline(
             ctx=ctx,
@@ -97,7 +171,7 @@ class SectionGenerator(BlockGenerator):
             focus_topic=focus_topic,
             section_role=section_role,
             target_words=target_words,
-            rag_context=rag.text,
+            rag_context=combined_rag_context,
         )
         if not outline.get("subsections"):
             raise GenerationFailure("SectionArchitect produced no subsections in outline pass.")
@@ -118,6 +192,7 @@ class SectionGenerator(BlockGenerator):
                 outline_intro=outline.get("intro", ""),
                 sub=sub,
                 chunks=relevant_chunks,
+                obligation_context=ob_text,
             )
             for sub in subs
         ]
@@ -146,26 +221,33 @@ class SectionGenerator(BlockGenerator):
 
         anchors = list(rag.anchors)
         # Add anchors for any per-subsection chunks not yet covered.
-        seen_refs = {(a.kind, a.ref) for a in anchors}
+        from ..source_manifest import anchor_from_chunk
+
+        seen_keys = {(a.kind, a.ref, a.chunk_id, a.item_id) for a in anchors}
         for ch in relevant_chunks:
-            key = (ch.source or "kb", str(ch.ref or ch.chunk_id or ""))
-            if key in seen_refs:
-                continue
-            seen_refs.add(key)
-            anchors.append(
-                SourceAnchor(
+            canonical = anchor_from_chunk(ch)
+            if canonical:
+                anchor_obj = SourceAnchor(**canonical)
+                anchor_obj.kb_name = anchor_obj.kb_name or str(ctx.primary_kb or "")[:120]
+            else:
+                anchor_obj = SourceAnchor(
                     kind=ch.source or "kb",
                     kb_name=str(ch.kb_name or ctx.primary_kb or "")[:120],
-                    ref=str(ch.ref or ch.chunk_id or "")[:200],
+                    ref=str(ch.ref or ch.chunk_id or "").replace("\\", "/").split("/")[-1][:200],
                     snippet=_clip(ch.text or "", 300),
                 )
-            )
+            key = (anchor_obj.kind, anchor_obj.ref, anchor_obj.chunk_id, anchor_obj.item_id)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            anchors.append(anchor_obj)
 
         metadata = {
             "subsection_count": len(filled),
             "outline_target_words": target_words,
             "used_rag": rag.used,
             "kb": ctx.primary_kb,
+            "obligation_context": ob_meta,
         }
         return payload, anchors[:8], metadata
 
@@ -189,7 +271,7 @@ class SectionGenerator(BlockGenerator):
         none_label = _none_label(ctx.language)
         obj_block = "\n".join(f"- {o}" for o in objectives) or none_label
         rag_section = (
-            f"\n[Relevant source evidence]\n{_clip(rag_context, 1800)}\n" if rag_context else ""
+            f"\n[Relevant source evidence]\n{_clip(rag_context, 5000)}\n" if rag_context else ""
         )
         user_prompt = get_book_prompt(prompts, "outline_user").format(
             chapter_title=chapter_title,
@@ -264,6 +346,7 @@ class SectionGenerator(BlockGenerator):
         outline_intro: str,
         sub: dict[str, Any],
         chunks: list[SourceChunk],
+        obligation_context: str = "",
     ) -> str:
         heading = sub.get("heading") or ""
         role = sub.get("role") or "core"
@@ -285,12 +368,21 @@ class SectionGenerator(BlockGenerator):
 
         evidence_block = ""
         if slice_chunks:
-            evidence_block = "\n".join(f"- {_clip(c.text or '', 320)}" for c in slice_chunks)
+            evidence_block = "\n".join(
+                f"- {_clip(c.text or '', 900 if (c.metadata or {}).get('item_id') else 320)}"
+                for c in slice_chunks
+            )
 
         prompts = load_book_prompts("section", ctx.language)
         none_label = _none_label(ctx.language)
         same_as_heading = "(同标题)" if ctx.language == "zh" else "(same as heading)"
         evidence_section = f"\nReference evidence:\n{evidence_block}\n" if evidence_block else ""
+        if obligation_context:
+            evidence_section = (
+                f"\nMandatory assigned source items (include EVERY subpart, number, and verification step verbatim):\n"
+                f"{obligation_context}\n"
+                + evidence_section
+            )
         user_prompt = get_book_prompt(prompts, "subsection_user").format(
             chapter_title=chapter_title,
             section_focus=section_focus,
@@ -366,4 +458,4 @@ def _fallback_outline(
     }
 
 
-__all__ = ["SectionGenerator"]
+__all__ = ["SectionGenerator", "build_obligation_context"]

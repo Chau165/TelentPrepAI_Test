@@ -16,6 +16,14 @@ public record LessonBlock(string Id, string Type, string Status, string Title, J
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
             ? v.EnumerateArray().Select(x => x.Clone()).ToArray() : [];
 
+    public static JsonElement[] Anchors(JsonElement element)
+    {
+        var direct = Items(element, "source_anchors").Concat(Items(element, "sourceAnchors"));
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("params", out var parameters))
+            direct = direct.Concat(Items(parameters, "anchors"));
+        return direct.DistinctBy(a => a.GetRawText()).ToArray();
+    }
+
     public static bool Artifact(string s) => Regex.IsMatch(s,
         """(?im)^\s*(?:[{\[]\s*["']|["']?(?:type|datasets|data|options|labels)["']?\s*:|(?:const|let|var|function)\s+\w+|(?:document|window)\.|new Chart\b|\x60{3}(?:html|javascript|js|json|mermaid|svg)\b)|<\s*(?:!doctype|/?[a-z][\w:-]*(?:\s[^<>]*)?/?)>|["']?datasets["']?\s*:""",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(300));
@@ -34,8 +42,7 @@ public record LessonBlock(string Id, string Type, string Status, string Title, J
             var status = b.TryGetProperty("status", out _) ? Field(b, "status") : "ready";
             var p = b.TryGetProperty("payload", out var payload) ? payload.Clone() : b.Clone();
             if (type == "" && Field(p, "text") != "") type = "text";
-            var anchors = Items(b, "source_anchors").Concat(Items(b, "sourceAnchors")).ToArray();
-            if (anchors.Length == 0 && b.TryGetProperty("params", out var parameters)) anchors = Items(parameters, "anchors");
+            var anchors = Anchors(b);
             var error = Field(b, "error");
             if (p.ValueKind != JsonValueKind.Object || anchors.Length > 100 || anchors.Any(a => a.ValueKind != JsonValueKind.Object) ||
                 status != "ready" || Field(page, "status") is "error" or "partial" or "pending" or "generating")

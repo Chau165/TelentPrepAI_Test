@@ -19,10 +19,9 @@ import Tooltip from "@/shared/ui/Tooltip";
 import BlockBodyEditor from "./BlockBodyEditor";
 import TextBlock from "./TextBlock";
 import CalloutBlock from "./CalloutBlock";
-import QuizBlock, { type QuizAttemptArgs } from "./QuizBlock";
+import type { QuizAttemptArgs } from "./QuizBlock";
 import UserNoteBlock from "./UserNoteBlock";
 import FigureBlock from "./FigureBlock";
-import InteractiveBlock from "./InteractiveBlock";
 import AnimationBlock from "./AnimationBlock";
 import CodeBlock from "./CodeBlock";
 import TimelineBlock from "./TimelineBlock";
@@ -90,10 +89,6 @@ export default function BlockRenderer({
   onChangeType,
   onDeepDive,
   onOpenPage,
-  onQuizAttempt,
-  onRequestSupplement,
-  supplementing = false,
-  attempts,
   onUpdateBody,
   pendingDeepDiveTopic,
   bookId,
@@ -166,15 +161,22 @@ export default function BlockRenderer({
       break;
     case "quiz":
       body = (
-        <QuizBlock
-          block={block}
-          onAttempt={onQuizAttempt}
-          attempts={attempts}
-          onRequestSupplement={
-            onRequestSupplement ? () => onRequestSupplement(block) : undefined
-          }
-          supplementing={supplementing}
-        />
+        <aside role="note">
+          {t("Chưa kiểm định. Đã khóa đáp án và chấm điểm.")}
+          <ol>
+            {Array.isArray(block.payload?.questions) &&
+              block.payload.questions.slice(0, 8).map((item: unknown, index: number) => {
+                const stem = (item as { question?: unknown } | null)?.question;
+                return (
+                  <li key={index}>
+                    {typeof stem === "string" && !/\[generation failed\]/i.test(stem)
+                      ? stem.slice(0, 16000)
+                      : t("Câu lỗi đã cách ly.")}
+                  </li>
+                );
+              })}
+          </ol>
+        </aside>
       );
       break;
     case "user_note":
@@ -194,7 +196,14 @@ export default function BlockRenderer({
       body = <FigureBlock block={block} />;
       break;
     case "interactive":
-      body = <InteractiveBlock block={block} />;
+      body = (
+        <aside role="note">
+          {t("Đã tắt HTML tương tác chưa kiểm định.")}
+          {typeof block.payload?.description === "string" && (
+            <p>{block.payload.description.slice(0, 16000)}</p>
+          )}
+        </aside>
+      );
       break;
     case "animation":
       body = <AnimationBlock block={block} />;

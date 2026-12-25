@@ -118,7 +118,7 @@ class CompilerOptions:
     architect_llm_enabled: bool = True
     """When True, ``SectionArchitect`` may use the LLM layer to plan blocks."""
 
-    block_retry_attempts: int = 1
+    block_retry_attempts: int = 2
     """Extra attempts for a block whose failure metadata says ``retryable``.
 
     Transient provider hiccups (a 429, a stalled response) are the single most
@@ -330,23 +330,68 @@ class BookCompiler:
         )
 
     async def _generate_with_retry(self, generator, ctx: BlockContext, block: Block) -> None:
-        """Run *generator*, retrying once (backed off) on a retryable failure.
+        """Run *generator*, validate payload schema, and retry boundedly on failure."""
+        from .block_recovery import RecoveryLedger, block_content_hash, validate_block_payload
 
-        ``BlockGenerator.generate`` never raises — it records the outcome on the
-        block, tagging failures with a ``kind`` and a ``retryable`` flag. This
-        is the only place that acts on that flag; without it the classification
-        was computed and then thrown away.
-        """
         attempts = max(0, self.options.block_retry_attempts) + 1
+        ledger: RecoveryLedger | None = None
+        if hasattr(self.storage, "book_dir"):
+            try:
+                ledger = RecoveryLedger(self.storage.book_dir(ctx.book_id) / "recovery-attempts.jsonl")
+            except Exception:  # noqa: BLE001
+                ledger = None
+
         for attempt in range(attempts):
+            before_hash = block_content_hash(block)
+            if attempt > 0:
+                block.params["_recovery_hint"] = (
+                    f"Retry {attempt}/{attempts - 1} for {block.type.value}. "
+                    f"Previous error: {block.error or 'invalid payload'}. "
+                    "Return non-empty, schema-valid output grounded in the assigned source items."
+                )
             t0 = time.time()
             await generator.generate(ctx)
             block.metadata.setdefault("generation_ms", int((time.time() - t0) * 1000))
 
+            if block.status == BlockStatus.READY:
+                ok, v_errors = validate_block_payload(block.type, block.payload, block.params)
+                if not ok:
+                    block.status = BlockStatus.ERROR
+                    block.error = "; ".join(v_errors)
+                    block.metadata["failure"] = {
+                        "kind": "invalid_payload",
+                        "message": block.error,
+                        "retryable": True,
+                        "source": "validate_block_payload",
+                    }
+
+            after_hash = block_content_hash(block)
             if block.status != BlockStatus.ERROR:
+                block.params.pop("_recovery_hint", None)
+                if attempt > 0 and ledger:
+                    ledger.append({
+                        "book_id": ctx.book_id, "page_id": ctx.page.id, "block_id": block.id,
+                        "block_type": block.type.value, "attempt": attempt + 1, "max_attempts": attempts,
+                        "before_hash": before_hash, "after_hash": after_hash,
+                        "failure_kind": "", "failure_reason": "", "validation_ok": True,
+                        "validation_errors": [], "outcome": "RECOVERED",
+                    })
                 return
+
             failure = (block.metadata or {}).get("failure") or {}
-            if not failure.get("retryable") or attempt == attempts - 1:
+            exhausted = (not failure.get("retryable")) or (attempt == attempts - 1)
+            if ledger:
+                ledger.append({
+                    "book_id": ctx.book_id, "page_id": ctx.page.id, "block_id": block.id,
+                    "block_type": block.type.value, "attempt": attempt + 1, "max_attempts": attempts,
+                    "before_hash": before_hash, "after_hash": after_hash,
+                    "failure_kind": str(failure.get("kind") or "error"),
+                    "failure_reason": block.error, "validation_ok": False,
+                    "validation_errors": [block.error],
+                    "outcome": "EXHAUSTED" if exhausted else "RETRYING",
+                })
+            if exhausted:
+                block.params.pop("_recovery_hint", None)
                 return
 
             delay = self.options.block_retry_backoff_seconds * (2**attempt)
@@ -356,6 +401,54 @@ class BookCompiler:
             )
             await asyncio.sleep(delay)
             block.metadata["retry_attempts"] = attempt + 1
+
+    async def recover_failed_blocks(
+        self,
+        *,
+        book_id: str,
+        chapter: Chapter,
+        page: Page,
+        knowledge_bases: list[str] | None = None,
+        language: str = "en",
+        exploration: ExplorationReport | None = None,
+        max_attempts: int = 2,
+    ) -> dict[str, Any]:
+        """Targeted idempotent recovery for ONLY non-READY blocks on *page*."""
+        from .block_recovery import RecoveryLedger, recover_page_blocks
+
+        ledger: RecoveryLedger | None = None
+        if hasattr(self.storage, "book_dir"):
+            try:
+                ledger = RecoveryLedger(self.storage.book_dir(book_id) / "recovery-attempts.jsonl")
+            except Exception:  # noqa: BLE001
+                ledger = None
+
+        async def _runner(blk: Block, _attempt: int, _hint: str) -> None:
+            gen = self.registry.get(blk.type)
+            if gen is None:
+                blk.status = BlockStatus.ERROR
+                blk.error = f"No generator registered for {blk.type.value}"
+                return
+            ctx = BlockContext(
+                book_id=book_id,
+                chapter=chapter,
+                page=page,
+                block=blk,
+                language=language,
+                knowledge_bases=knowledge_bases or [],
+                rag_enabled=self.options.rag_enabled,
+                exploration=exploration,
+            )
+            await gen.generate(ctx)
+
+        return await recover_page_blocks(
+            page,
+            _runner,
+            ledger=ledger,
+            book_id=book_id,
+            max_attempts=max_attempts,
+            on_save=self.storage.save_page,
+        )
 
     # ── Bridge text attachment ─────────────────────────────────────────
 

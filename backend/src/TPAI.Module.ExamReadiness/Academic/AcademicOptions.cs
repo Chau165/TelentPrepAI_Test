@@ -7,6 +7,16 @@ public sealed class AcademicStagingOptions
     public int MaxRepairAttempts { get; set; } = 3;
     public int MinimumEvidenceLength { get; set; } = 16;
     public long MaxFileBytes { get; set; } = 25L * 1024 * 1024;
+    /// <summary>Fail-closed strict DeepTutor contract diagnostics and spine pre-confirmation validation.</summary>
+    public bool StrictContractDiagnostics { get; set; } = true;
+    /// <summary>Build and evaluate the versioned SourceCoverageManifest from the original PDF.</summary>
+    public bool SourceCoverageManifest { get; set; } = true;
+    /// <summary>Keep RELATED/APPLIES/UNKNOWN separate from PREREQUISITE relation semantics.</summary>
+    public bool RelationSemantics { get; set; } = true;
+    /// <summary>Run deterministic duplicate detection (advisory only, never auto-delete).</summary>
+    public bool DeterministicDeduplication { get; set; } = true;
+    /// <summary>Per-claim provenance v2 (origin, evidence pointers, provider/version, review history).</summary>
+    public bool ProvenanceV2 { get; set; } = true;
 }
 
 public sealed class DeepTutorOptions

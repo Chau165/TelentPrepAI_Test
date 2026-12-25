@@ -697,6 +697,9 @@ class BookEngine:
                         stream=bus,
                     )
                     self.storage.save_exploration(book.id, exploration)
+                    manifests = list(getattr(exploration, "source_manifests", []) or [])
+                    if manifests and hasattr(self.storage, "save_source_manifest"):
+                        self.storage.save_source_manifest(book.id, manifests)
                     book.metadata = {
                         **(book.metadata or {}),
                         "source_quality": _source_quality_summary(inputs, exploration),
@@ -766,11 +769,15 @@ class BookEngine:
             async with bstream.stage(STAGE_SYNTHESIS):
                 await bstream.progress("Synthesising spine + concept graph…", stage=STAGE_SYNTHESIS)
                 try:
+                    _manifests = list(getattr(exploration, "source_manifests", []) or [])
+                    _synthesize_kwargs: dict[str, Any] = (
+                        {"source_manifests": _manifests} if _manifests else {})
                     spine = await synthesizer.synthesize(
                         book_id=book.id,
                         proposal=proposal,
                         exploration=exploration,
                         on_round=_on_round,
+                        **_synthesize_kwargs,
                     )
                 except Exception:
                     # The action socket reports the exception only to its caller.
@@ -1731,6 +1738,100 @@ class BookEngine:
         if not any(p.status in _UNFINISHED_PAGE_STATUSES for p in pages):
             # Every page has settled — READY, or PARTIAL with blocks that will
             # not come back. The book is as done as it is going to get.
+            from .integrity import evaluate_book_gate
+
+            spine = self.storage.load_spine(book_id)
+            manifests: list[dict[str, Any]] = []
+            if hasattr(self.storage, "load_source_manifest"):
+                try:
+                    manifests = self.storage.load_source_manifest(book_id)
+                except Exception:  # noqa: BLE001
+                    manifests = []
+            if not manifests and spine is not None:
+                manifests = list(getattr(spine, "source_manifests", []) or [])
+                if not manifests and getattr(spine, "source_manifest", None):
+                    manifests = [spine.source_manifest]
+
+            def _gate_for(manifest: dict[str, Any] | None) -> dict[str, Any]:
+                return evaluate_book_gate(
+                    pages,
+                    list(spine.chapters) if spine is not None else [],
+                    manifest=manifest,
+                    concept_graph=spine.concept_graph if spine is not None else None,
+                )
+
+            if manifests:
+                merged_blockers: list[str] = []
+                merged_warnings: list[str] = []
+                covered = 0
+                required_total = 0
+                ob_covered = 0
+                ob_required_total = 0
+                ob_missing_quiz: list[str] = []
+                for manifest in manifests:
+                    gate = _gate_for(manifest)
+                    merged_blockers.extend(gate["blockers"])
+                    merged_warnings.extend(gate.get("warnings") or [])
+                    if gate.get("coverage"):
+                        covered += int(gate["coverage"].get("covered") or 0)
+                        required_total += int(gate["coverage"].get("required_total") or 0)
+                    if gate.get("obligations"):
+                        ob_covered += int(gate["obligations"].get("covered") or 0)
+                        ob_required_total += int(gate["obligations"].get("required_total") or 0)
+                        ob_missing_quiz.extend(gate["obligations"].get("missing_quiz_items") or [])
+                    if book.knowledge_bases and not any(
+                        str(it.get("kind") or "")
+                        in {"EXERCISE", "WORKED_EXAMPLE", "FORMULA", "DEFINITION", "LEARNING_OBJECTIVE"}
+                        for it in (manifest.get("items") or [])
+                    ):
+                        doc_ref = str(manifest.get("document_id") or manifest.get("document_sha256") or "unknown")
+                        merged_blockers.append(f"source_manifest_empty:{doc_ref}")
+                merged_blockers = list(dict.fromkeys(merged_blockers))
+                merged_warnings = list(dict.fromkeys(merged_warnings))
+                if any(page.status != "ready" for page in pages):
+                    merged_blockers.append("unfinished_pages")
+                academic_blocked = bool(merged_blockers)
+                gate_result = {
+                    "compilation_status": "TECHNICALLY_COMPILED",
+                    "academic_status": "BLOCKED" if academic_blocked else "NEEDS_REVIEW",
+                    "academic_gate": "ACADEMIC_BLOCKED" if academic_blocked else "NEEDS_REVIEW",
+                    "academic_blocked": academic_blocked,
+                    "blockers": merged_blockers,
+                    "warnings": merged_warnings,
+                    "coverage": {"covered": covered, "required_total": required_total,
+                                 "blocked": academic_blocked},
+                    "obligations": {"covered": ob_covered, "required_total": ob_required_total,
+                                    "blocked": bool(ob_missing_quiz),
+                                    "missing_quiz_items": list(dict.fromkeys(ob_missing_quiz))},
+                }
+            else:
+                gate_result = _gate_for(None)
+                if book.knowledge_bases:
+                    # Sách dựng từ KB mà không có SourceContentManifest: không
+                    # thể kiểm chứng bao phủ nguồn nên phải chặn (fail-closed),
+                    # thay vì cho qua NEEDS_REVIEW như trước.
+                    gate_result["academic_status"] = "BLOCKED"
+                    gate_result["academic_gate"] = "ACADEMIC_BLOCKED"
+                    gate_result["academic_blocked"] = True
+                    gate_result["blockers"] = list(gate_result.get("blockers") or []) + [
+                        "source_manifest_missing"]
+                if any(page.status != "ready" for page in pages):
+                    gate_result["academic_status"] = "BLOCKED"
+                    gate_result["academic_gate"] = "ACADEMIC_BLOCKED"
+                    gate_result["academic_blocked"] = True
+                    gate_result["blockers"] = list(gate_result.get("blockers") or []) + ["unfinished_pages"]
+
+            previous = book.metadata.get("academic_status")
+            book.metadata["compilation_status"] = gate_result["compilation_status"]
+            book.metadata["academic_status"] = gate_result["academic_status"]
+            book.metadata["academic_gate"] = gate_result["academic_gate"]
+            book.metadata["academic_blocked"] = gate_result["academic_blocked"]
+            book.metadata["academic_blockers"] = gate_result["blockers"][:50]
+            book.metadata["academic_warnings"] = list(gate_result.get("warnings") or [])[:50]
+            book.metadata["source_coverage"] = gate_result.get("coverage")
+            book.metadata["academic_obligations"] = gate_result.get("obligations")
+            if book.status == BookStatus.READY and previous != book.metadata["academic_status"]:
+                self.storage.save_book(book)
             if book.status != BookStatus.READY:
                 book.status = BookStatus.READY
                 book.metadata = {
@@ -1743,7 +1844,7 @@ class BookEngine:
                 run_owners = getattr(self, "_run_owners", None)
                 if run_owners is not None:
                     run_owners.discard(book_id)
-                self.storage.append_log(book_id, "all pages ready → status=READY", op="finalize")
+                self.storage.append_log(book_id, "compilation settled → technical READY", op="finalize")
                 # Without this the reader never learns the book finished:
                 # the last page event fires while the book is still COMPILING.
                 await BookStream(get_book_bus(book_id)).book_event(

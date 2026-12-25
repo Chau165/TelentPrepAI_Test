@@ -17,6 +17,11 @@ it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', asy
     chapter: 'Chương I',
     body: '{"type":"line","data":{"datasets":[]}}',
     blocks: [{ id: 'b', type: 'section', status: 'ready', payload: { intro: '**Nội dung có ví dụ.**' } }],
+    claimEvidence: [{
+      blockId: '$lesson', claimText: '{"type":"line","data":{"datasets":[]}}', machineResult: 'NOT_RUN',
+      verificationStatus: 'HUMAN_EXCEPTION', reviewerDecision: 'SUPPORTED', sourceId: 'source-1', sourceReference: 'Sách Toán 9', sourcePage: '42',
+      sourceExcerpt: 'Nguồn hỗ trợ nội dung.', reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: 'Đã đối chiếu.'
+    }],
     requires: [],
     page: 'p1',
     file: 'Toán.pdf',
@@ -133,6 +138,12 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
           text: citation.text, status: citation.decision, evidence: citation.evidence,
           reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: citation.note
         }));
+        lesson.claimEvidence = body.claims.map((claim: { humanException?: boolean; blockId: string; decision: string; sourceReference: string; sourcePage: string; sourceExcerpt: string; note: string }) => ({
+          blockId: claim.blockId, claimText: lesson.body, machineResult: 'NOT_RUN', reviewerDecision: claim.decision,
+          verificationStatus: claim.humanException ? 'HUMAN_EXCEPTION' : 'NEEDS_REVIEW',
+          sourceId: lesson.sourceId, sourceReference: claim.sourceReference, sourcePage: claim.sourcePage,
+          sourceExcerpt: claim.sourceExcerpt, reviewedBy: 'manager-1', reviewedAt: '2026-12-18T08:00:00Z', note: claim.note
+        }));
       }
       if (path.endsWith('/publish')) flow.publishedAt = '2026-12-18T08:01:00Z';
       return new Response(JSON.stringify({ id: flow.id }), { status: 200 });
@@ -149,13 +160,129 @@ it('lưu quyết định có kiểm toán cho nguồn quy chế và từng tríc
   fireEvent.change(screen.getByLabelText('Ghi chú rà soát quy chế'), { target: { value: 'Đã ghi nhận văn bản chưa đối chiếu.' } });
   await user.click(screen.getByRole('button', { name: 'Lưu rà soát nguồn quy chế' }));
   await waitFor(() => expect(screen.getByLabelText('Quyết định cho trích dẫn Trang 12')).toBeEnabled());
-  await user.selectOptions(screen.getByLabelText('Quyết định cho trích dẫn Trang 12'), 'ACCEPTED_UNRESOLVED');
-  fireEvent.change(screen.getByLabelText('Ghi chú cho trích dẫn Trang 12'), { target: { value: 'Chấp nhận có ghi nhận.' } });
-  await user.click(screen.getByRole('button', { name: 'Lưu rà soát trích dẫn' }));
+  await user.selectOptions(screen.getByLabelText('Quyết định cho trích dẫn Trang 12'), 'VERIFIED');
+  fireEvent.change(screen.getByLabelText('Bằng chứng cho trích dẫn Trang 12'), { target: { value: 'Sách Toán 9, trang in 42.' } });
+  fireEvent.change(screen.getByLabelText('Ghi chú cho trích dẫn Trang 12'), { target: { value: 'Đã đối chiếu.' } });
+  await user.selectOptions(screen.getByLabelText('Kết luận evidence cho claim $lesson'), 'SUPPORTED');
+  fireEvent.change(screen.getByLabelText('Nguồn cho claim $lesson'), { target: { value: 'Sách Toán 9' } });
+  fireEvent.change(screen.getByLabelText('Trang cho claim $lesson'), { target: { value: '42' } });
+  fireEvent.change(screen.getByLabelText('Evidence trích dẫn cho claim $lesson'), { target: { value: 'Đoạn hướng dẫn và ví dụ ở trang 42.' } });
+  const exception = screen.getByRole('checkbox', {name:/Cho phép ngoại lệ riêng/});
+  expect(exception).not.toBeChecked();
+  await user.click(exception);
+  fireEvent.change(screen.getByLabelText('Ghi chú cho claim $lesson'), { target: { value: 'Đã xác minh claim với evidence.' } });
+  await user.click(screen.getByRole('button', { name: 'Lưu rà soát citation và claim' }));
 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: 'Xuất bản chương trình' }));
   expect(actions).toEqual(['review-flow/rule-source/review', 'review-flow/citations/review', 'review-flow/publish']);
+});
+
+it('hiển thị provenance, đề xuất mục tiêu, manifest, trùng lặp và phân biệt loại quan hệ kỹ năng', async () => {
+  const user = userEvent.setup();
+  const flow: any = {
+    id: 'integrity-review-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Vật lí', grade: 9,
+    academicYear: 2027, revision: 1, approvedAt: null, publishedAt: null,
+    history: [{ lessons: [
+      {
+        id: 'lesson-rich', domain: 'Vật lí', topic: 'Điện học', skill: 'Định luật Ôm', objective: '',
+        title: 'Bài định luật Ôm', chapter: 'Chương I', body: 'Nội dung định luật Ôm đủ dài để hiển thị.', requires: [],
+        page: 'p1', file: 'KHTN.pdf', sourceId: 'source-1', citation: 'Trang 12', locked: false,
+        citationReviews: [{
+          text: 'Trang 12', status: 'VERIFIED', evidence: 'SGK Vật lí 9 trang 2.',
+          reviewedBy: 'manager-1', reviewedAt: '2026-12-22T08:00:00Z', note: 'Đã đối chiếu.'
+        }],
+        quality: {
+          state: 'BLOCKED',
+          issues: [{ blockId: 'b1', code: 'CLAIM_VERIFICATION', severity: 'BLOCKER', evidence: 'Cần xác minh độc lập.' }],
+          claims: [{
+            blockId: 'b1', origin: 'SOURCE_DERIVED', evidence: [],
+            provenanceOrigin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED',
+            providerName: 'DeepTutor', providerVersion: '1.7.7', confidence: 1,
+            evidencePointers: [{ kind: 'PDF_PAGE', reference: 'pdf-page:2', pdfPage: 2, blockId: 'b1' }],
+            reviewHistory: [{ reviewedAt: '2026-12-22T08:00:00Z', decision: 'SUPPORTED', origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED' }]
+          }]
+        },
+        deepTutorProvenance: {
+          providerName: 'DeepTutor', providerVersion: '1.7.7', contractVersion: '1.7.7', revision: '2',
+          chapterObjectivesState: 0, pageObjectivesState: 0, chapterAnchorsState: 0,
+          pageAnchorsState: 3, blockAnchorsState: 3,
+          validationDiagnostics: ['CHAPTER_OBJECTIVES_MISSING: Chương thiếu mục tiêu.'],
+          spineResponseSha256: 'a'.repeat(64), pageResponseSha256: 'b'.repeat(64)
+        },
+        objectiveSuggestions: [{
+          text: 'Phát biểu định luật Ôm', evidenceSnippet: 'Định luật Ôm cho đoạn mạch.', status: 'UNAPPROVED_SUGGESTION'
+        }],
+        sourceManifest: {
+          manifestVersion: '1.0',
+          items: [{ itemId: 'src-1', pdfPage: 2, contentType: 'EXAMPLE', state: 'COVERED', protectedTokens: ['EQ:u=8'], missingProtectedTokens: [], coveredByBlockIds: ['b1'] }],
+          regenerateProposals: []
+        },
+        duplicateCandidates: [{
+          id: 'dup-1', scope: 'BLOCK', kind: 'SOLVED_EXAMPLE', leftKey: '1/b1', rightKey: '2/b2',
+          reason: 'Trùng ví dụ có lời giải', exempt: false, status: 'NEEDS_REVIEW'
+        }],
+        originalTaxonomy: {
+          skillRelations: [{ sourceSkill: 'Giải bài toán', targetSkill: 'Chuyển đổi đơn vị', relationType: 'RELATED', evidence: 'Hai kỹ năng hỗ trợ nhau.' }]
+        },
+        skillPrerequisiteProposals: [{
+          skillName: 'Định luật Ôm', prerequisiteLessonId: 'lesson-parent', prerequisiteSkillName: 'Chuyển đổi đơn vị',
+          evidence: 'Liên hệ hai chiều.', status: 'PROPOSED', relationType: 'RELATED'
+        }],
+        claimEvidence: [{
+          blockId: 'b1', claimText: 'Nội dung định luật Ôm.', machineResult: 'NOT_RUN', reviewerDecision: 'SUPPORTED',
+          sourceId: 'source-1', sourceReference: 'SGK Vật lí 9', sourcePage: '2', sourceExcerpt: 'Định luật Ôm cho đoạn mạch.',
+          reviewedBy: 'manager-1', reviewedAt: '2026-12-22T08:00:00Z', note: 'Đã đối chiếu.',
+          origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED', providerName: 'DeepTutor', providerVersion: '1.7.7', confidence: 1,
+          evidencePointers: [{ kind: 'PDF_PAGE', reference: 'pdf-page:2', pdfPage: 2, blockId: 'b1' }],
+          reviewHistory: [{ reviewedAt: '2026-12-22T08:00:00Z', decision: 'SUPPORTED', origin: 'SOURCE_EXACT', verificationStatus: 'VERIFIED' }]
+        }],
+        blocks: [{ id: 'b1', type: 'text', status: 'ready', payload: { body: 'Nội dung định luật Ôm.' }, text: 'Nội dung định luật Ôm.' }]
+      },
+      {
+        id: 'lesson-parent', domain: 'Vật lí', topic: 'Điện học', skill: 'Chuyển đổi đơn vị', objective: 'Đổi đơn vị',
+        title: 'Bài đổi đơn vị', chapter: 'Chương I', body: 'Nội dung bài đổi đơn vị đủ dài.', requires: [],
+        page: 'p0', file: 'KHTN.pdf', sourceId: 'source-1', citation: 'Trang 10', locked: false, blocks: []
+      }
+    ] }]
+  };
+  const actions: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST') actions.push(path);
+    const data = path === '' ? [flow] : path === flow.id ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), flow.id);
+  await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
+
+  const article = screen.getByRole('article');
+  expect(article).toHaveTextContent('Mục tiêu chương: MISSING');
+  expect(article).toHaveTextContent('CHAPTER_OBJECTIVES_MISSING');
+  expect(article).toHaveTextContent('Phát biểu định luật Ôm');
+  expect(article).toHaveTextContent('Định luật Ôm cho đoạn mạch.');
+  expect(article).toHaveTextContent('Kế hoạch độ phủ nguồn (phiên bản 1.0)');
+  expect(article).toHaveTextContent('Cảnh báo trùng lặp nội dung');
+  expect(article).toHaveTextContent('SOLVED_EXAMPLE');
+  expect(article).toHaveTextContent('SOURCE_EXACT');
+  expect(article).toHaveTextContent('VERIFIED');
+  expect(article).toHaveTextContent('pdf-page:2');
+  expect(article).toHaveTextContent('Lịch sử rà soát claim');
+  expect(article).toHaveTextContent('Đã xác minh bởi Quản lý học thuật');
+
+  await user.click(screen.getByText('Chỉnh sửa cấu trúc và bài học'));
+  const objective = screen.getByLabelText('Mục tiêu');
+  expect(objective).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Dùng đề xuất mục tiêu: Phát biểu định luật Ôm' }));
+  expect(objective).toHaveValue('Phát biểu định luật Ôm');
+  expect(actions).toEqual([]);
+
+  expect(screen.getByLabelText('Loại quan hệ')).toHaveValue('RELATED');
+  expect(screen.getByRole('option', { name: /RELATED · Liên hệ hai chiều/ })).toBeInTheDocument();
+  expect(screen.getByText(/Giải bài toán → Chuyển đổi đơn vị · RELATED/)).toBeInTheDocument();
 });
 
 it('giữ khóa bài đã khóa và không cho mở khóa từ giao diện', async () => {
@@ -247,6 +374,44 @@ it('hiện trạng thái chờ khi sinh nội dung và cho phép thử lại sau
   await user.click(screen.getByRole('button', { name: 'Sinh bản thiết kế AI' }));
   expect(await screen.findByRole('button', { name: 'Rà soát nội dung →' })).toBeVisible();
   expect(attempts).toBe(2);
+});
+
+it('đọc lại metadata DeepTutor trên sách gốc khi mục tiêu học tập đang chặn', async () => {
+  const user = userEvent.setup();
+  const flow = {
+    id: 'metadata-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9, academicYear: 2027,
+    revision: 1, approvedAt: null, publishedAt: null, history: [{ lessons: [{
+      id: 'lesson-1', domain: '', topic: '', skill: '', objective: '', title: 'Bài parabol', chapter: 'Chương I',
+      body: 'Nội dung bài học có đủ độ dài để giữ lại làm bản nháp rà soát.', requires: [], page: 'pg-1',
+      file: 'Toán.pdf', sourceId: 'source-1', generationJobId: 'job-original', kb: 'tpai-source', citation: '', locked: false,
+      quality: { state: 'BLOCKED', issues: [{ blockId: 'lesson', code: 'PAGE_OBJECTIVES_MISSING', severity: 'BLOCKER', evidence: 'DeepTutor trả mảng mục tiêu rỗng.' }], claims: [] }
+    }] }]
+  };
+  let postedBody: Record<string, unknown> | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST' && path === 'metadata-flow/revisions') {
+      postedBody = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ id: flow.id }), { status: 200 });
+    }
+    const data = path === '' ? [flow] : path === 'metadata-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'metadata-flow');
+  await user.click(await screen.findByRole('button', { name: /Rà soát nội dung/ }));
+
+  await user.click(await screen.findByRole('button', { name: 'Rà lại metadata từ DeepTutor' }));
+
+  await waitFor(() => expect(postedBody).toMatchObject({
+    sourceId: 'source-1',
+    generationMode: 'REPAIR_METADATA',
+    generationJobId: 'job-original',
+    target: null,
+    lessons: null
+  }));
 });
 
 it('cho phép xóa tài liệu chưa đưa vào bản thiết kế và ẩn nút xóa với tài liệu đã dùng', async () => {
@@ -395,4 +560,72 @@ it('khôi phục thanh tiến trình khi có tác vụ đang chạy trên server
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'resume-flow');
   expect(await screen.findByText(/Tác vụ DeepTutor gần nhất đã dừng \(FAILED\)/)).toBeVisible();
   expect(screen.getByText(/SPINE_CONFIRMED \(0\/4 trang\)/)).toBeVisible();
+});
+
+it('lưu duyệt taxonomy, coverage ba chiều và ánh xạ prerequisite giữa skill cụ thể', async () => {
+  const user = userEvent.setup();
+  const flow: any = {
+    id: 'academic-review-flow', school: 'Trường A', exam: 'Thi lớp 10', subject: 'Toán', grade: 9,
+    academicYear: 2027, revision: 1, approvedAt: null, publishedAt: null,
+    history: [{ lessons: [
+      {
+        id: 'lesson-current', domain: '', topic: '', skill: '', objective: 'Tính tọa độ đỉnh', title: 'Bài hiện tại',
+        chapter: 'Chương I', body: 'Nội dung học đủ độ dài để lưu revision kiểm thử.', requires: ['lesson-parent'],
+        page: 'p1', file: 'Toán.pdf', sourceId: 'source-1', citation: 'Trang 12', locked: false,
+        taxonomyStatus: 'UNRESOLVED', skillProposals: [{ name: 'Tính tọa độ đỉnh', objectives: ['Tính tọa độ đỉnh'] }],
+        skillPrerequisiteProposals: [],
+        coverage: [{ pdfPage: 42, label: 'Tọa độ đỉnh', excerpt: 'Nguồn yêu cầu tìm tọa độ đỉnh.', state: 'NEEDS_REVIEW',
+          blocks: [], textMatch: 'PARTIAL', sourceAlignment: 'UNASSESSED', instructionalCoverage: 'UNASSESSED',
+          academicCorrectness: 'UNASSESSED', reviewedBy: null, reviewedAt: null, reviewNote: null }],
+        blocks: [{ id: 'block-current', type: 'text', status: 'ready', payload: { body: 'Nguồn yêu cầu tìm tọa độ đỉnh.' }, text: 'Nguồn yêu cầu tìm tọa độ đỉnh.' }]
+      },
+      {
+        id: 'lesson-parent', domain: 'Đại số', topic: 'Hàm số', skill: 'Nhận diện hệ số', objective: 'Nhận diện hệ số',
+        title: 'Bài tiên quyết', chapter: 'Chương I', body: 'Nội dung bài tiên quyết đủ độ dài để được lưu.', requires: [],
+        page: 'p2', file: 'Toán.pdf', sourceId: 'source-1', citation: 'Trang 11', locked: false,
+        skillProposals: [{ name: 'Nhận diện hệ số', objectives: ['Nhận diện hệ số'] }], blocks: []
+      }
+    ] }]
+  };
+  let savedLessons: any[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split('/flow/')[1];
+    if (init.method === 'POST' && path === 'academic-review-flow/revisions') {
+      savedLessons = JSON.parse(String(init.body)).lessons;
+      return new Response(JSON.stringify({ id: flow.id }), { status: 200 });
+    }
+    const data = path === '' ? [flow] : path === 'academic-review-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), flow.id);
+  await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
+  await user.click(screen.getByText('Chỉnh sửa cấu trúc và bài học'));
+
+  await user.selectOptions(screen.getByLabelText(/Trạng thái taxonomy/), 'APPROVED');
+  await user.click(screen.getByRole('button', { name: '+ Thêm ánh xạ tiên quyết tường minh' }));
+  await user.selectOptions(screen.getByLabelText('Kỹ năng của bài hiện tại'), 'Tính tọa độ đỉnh');
+  await user.selectOptions(screen.getByLabelText('Bài tiên quyết'), 'lesson-parent');
+  await user.selectOptions(screen.getByLabelText('Kỹ năng tiên quyết'), 'Nhận diện hệ số');
+  fireEvent.change(screen.getByLabelText('Căn cứ cho quan hệ kỹ năng'), { target: { value: 'Nhận diện hệ số là bước cần thiết trước khi tính tọa độ đỉnh.' } });
+  await user.selectOptions(screen.getByLabelText('Quyết định của Quản lý học thuật'), 'APPROVED');
+  await user.click(screen.getByText(/Đánh giá coverage theo yêu cầu nguồn/));
+  await user.selectOptions(screen.getByLabelText('Đối chiếu với nguồn'), 'SUPPORTED');
+  await user.selectOptions(screen.getByLabelText('Mức độ được giảng dạy'), 'COVERED');
+  await user.selectOptions(screen.getByLabelText('Tính đúng học thuật'), 'CORRECT');
+  await user.click(screen.getByRole('checkbox', { name: /p1 · block-current/ }));
+  fireEvent.change(screen.getByLabelText(/Ghi chú rà soát của Quản lý học thuật/), { target: { value: 'Đã kiểm tra danh mục, quan hệ kỹ năng và cả ba chiều coverage.' } });
+  await user.click(screen.getByRole('button', { name: 'Lưu phiên bản' }));
+
+  await waitFor(() => expect(savedLessons).toHaveLength(2));
+  expect(savedLessons[0].taxonomyStatus).toBe('APPROVED');
+  expect(savedLessons[0].skillPrerequisiteProposals).toMatchObject([{
+    skillName: 'Tính tọa độ đỉnh', prerequisiteLessonId: 'lesson-parent', prerequisiteSkillName: 'Nhận diện hệ số',
+    status: 'APPROVED'
+  }]);
+  expect(savedLessons[0].coverage[0]).toMatchObject({
+    sourceAlignment: 'SUPPORTED', instructionalCoverage: 'COVERED', academicCorrectness: 'CORRECT', blocks: ['p1/block-current']
+  });
 });

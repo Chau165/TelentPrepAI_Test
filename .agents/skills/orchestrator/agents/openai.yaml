@@ -1,0 +1,6 @@
+interface:
+  display_name: "Astra Luna Orchestrator"
+  short_description: "Astra plans and reviews. Luna implements and tests."
+
+policy:
+  allow_implicit_invocation: false

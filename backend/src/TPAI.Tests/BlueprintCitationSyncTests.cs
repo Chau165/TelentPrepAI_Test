@@ -51,28 +51,21 @@ public sealed class BlueprintCitationSyncTests
         string title = "Bài 1: Phương trình bậc nhất",
         string citation = "SGK Toán 9, trang 12 • SBT Toán 9, trang 15",
         BlueprintCitationEvidence[]? reviews = null,
-        string hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") =>
-        new(
-            id ?? Guid.NewGuid(),
-            "Đại số",
-            "Phương trình",
-            "Giải phương trình bậc nhất",
-            "Giải và biện luận phương trình ax + b = 0",
-            [],
-            "Chương 1",
-            title,
-            new string('a', 200),
-            false,
-            sourceId ?? Guid.NewGuid(),
-            "toan9.txt",
-            hash,
-            "book-1",
-            "page-1",
-            citation)
+        string hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    {
+        var lessonId = id ?? Guid.NewGuid();
+        var materialId = sourceId ?? Guid.NewGuid();
+        var body = new string('a', 200);
+        return new BlueprintLesson(lessonId, "Đại số", "Phương trình", "Giải phương trình bậc nhất",
+            "Giải và biện luận phương trình ax + b = 0", [], "Chương 1", title, body, false, materialId,
+            "toan9.txt", hash, "book-1", "page-1", citation)
         {
             CitationReviews = reviews,
+            ClaimEvidence = [new BlueprintClaimEvidence("$lesson", body, "NOT_RUN", "SUPPORTED", materialId,
+                "Sách Toán 9", "Trang in 12", body, ManagerId, ReviewedAt, "Đã đối chiếu với nguồn." ).WithException()],
             SkillProposals = [new BlueprintSkillProposal("Giải phương trình bậc nhất", ["Giải phương trình ax + b = 0"])]
         };
+    }
 
     private static LessonContent CreateDraftLessonContent(
         BlueprintLesson lesson,
@@ -328,6 +321,18 @@ public sealed class BlueprintCitationSyncTests
                 }
             })),
             validLesson));
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task SqlServer_Setup_AllowsMissingOfficialRuleReference()
+    {
+        await using var qa = new SqlBlueprintHarness(GetRequiredLocalDbCrudConnectionString());
+        await qa.InitializeAsync();
+
+        var flowId = await qa.CreateMathFlowAsync(reference: "");
+
+        Assert.NotEqual(Guid.Empty, flowId);
     }
 
     [SqlServerCrudFact]
@@ -833,12 +838,12 @@ public sealed class BlueprintCitationSyncTests
         public Guid UserId { get; private set; }
         public IReadOnlyCollection<Guid> AllLessonIds => _lessonIds;
 
-        public async Task<Guid> CreateMathFlowAsync()
+        public async Task<Guid> CreateMathFlowAsync(string reference = "Quyết định 123/QĐ-SGDĐT")
         {
             var subject = $"Toán_{Suffix}";
             var response = await Client.PostAsJsonAsync("/api/academic/flow/",
                 new BlueprintFlow.Setup(_schoolId.ToString(),"","","","","",$"Kỳ thi Test {Suffix}",
-                    2027,"Quyết định 123/QĐ-SGDĐT",subject,9));
+                    2027,reference,subject,9));
             response.EnsureSuccessStatusCode();
             var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
             _flowIds.Add(id);

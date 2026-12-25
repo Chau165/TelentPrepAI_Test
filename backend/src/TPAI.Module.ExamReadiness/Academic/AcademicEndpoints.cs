@@ -144,7 +144,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var ruleSet = await db.AdmissionRuleSets.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (ruleSet is null) return NotFound("RuleSet");
-            if (ruleSet.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
             if (ruleSet.Status != "DRAFT") return Conflict($"Không thể xuất bản RuleSet đang ở trạng thái {ruleSet.Status}.");
             ruleSet.Status = "PUBLISHED"; ruleSet.PublishedAt = DateTime.UtcNow; ruleSet.PublishedBy = principal!.UserId;
             await SaveOrConflictAsync(db, ct);
@@ -317,17 +317,26 @@ public static class AcademicEndpoints
         group.MapPost("/skills/{id:guid}/prerequisites", async (Guid id, HttpContext http, LearningDbContext db, AcademicAuthService auth, SignedTokenService tokens, PrerequisiteRequest body, CancellationToken ct) =>
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
-            if (!await db.Skills.AnyAsync(s => s.Id == id, ct)) return NotFound("Kỹ năng");
-            if (!await db.Skills.AnyAsync(s => s.Id == body.PrerequisiteSkillId, ct)) return Validation("prerequisiteSkillId không tồn tại.");
-            if (body.MinMasteryThreshold is < 0 or > 100) return Validation("minMasteryThreshold phải thuộc 0..100 (CK_prereq_threshold).");
-            if (await db.SkillPrerequisites.AnyAsync(p => p.SkillId == id && p.PrerequisiteSkillId == body.PrerequisiteSkillId, ct)) return Conflict("Quan hệ tiên quyết đã tồn tại.");
-            var edges = await db.SkillPrerequisites.AsNoTracking().Select(p => new { p.SkillId, p.PrerequisiteSkillId }).ToListAsync(ct);
-            if (SkillGraph.WouldCreateCycle(id, body.PrerequisiteSkillId, edges.Select(e => (e.SkillId, e.PrerequisiteSkillId))))
-                return Validation("Quan hệ tiên quyết này tạo chu trình (DAG bị vi phạm).");
-            var link = new SkillPrerequisite { Id = Guid.NewGuid(), SkillId = id, PrerequisiteSkillId = body.PrerequisiteSkillId, MinMasteryThreshold = body.MinMasteryThreshold, CreatedAt = DateTime.UtcNow };
-            db.SkillPrerequisites.Add(link); await SaveOrConflictAsync(db, ct);
-            await AuditQuietlyAsync(auth, principal!.UserId, "SKILL_PREREQUISITE_CREATED", "skill_prerequisites", link.Id, new { SkillId = id, body.PrerequisiteSkillId }, ct);
-            return Results.Created($"/api/academic/skills/{id}/prerequisites", new { link.Id, link.SkillId, link.PrerequisiteSkillId, link.MinMasteryThreshold });
+            if (!string.Equals((body.RelationType ?? "PREREQUISITE").Trim(), "PREREQUISITE", StringComparison.OrdinalIgnoreCase))
+                return Error(422, "Chỉ quan hệ PREREQUISITE đã được duyệt mới ghi vào đồ thị tiên quyết; RELATED/APPLIES/UNKNOWN được lưu kèm bằng chứng riêng và không ép thành tiên quyết.", "RELATION_NOT_PREREQUISITE");
+            var outcome = await SkillPrerequisiteWriter.AddAsync(db, id, body.PrerequisiteSkillId, body.MinMasteryThreshold, ct);
+            if (!outcome.Success)
+                return Results.Json(new
+                {
+                    error = outcome.Message,
+                    code = outcome.Code,
+                    cyclePath = outcome.CyclePath?.Select(step => new { skillId = step.SkillId, label = step.Label }).ToArray(),
+                    topologicalOrder = outcome.TopologicalOrder
+                }, statusCode: outcome.StatusCode);
+            var link = outcome.Link!;
+            await AuditQuietlyAsync(auth, principal!.UserId, "SKILL_PREREQUISITE_CREATED", "skill_prerequisites", link.Id,
+                new { SkillId = id, body.PrerequisiteSkillId, body.MinMasteryThreshold, outcome.TopologicalOrder }, ct);
+            return Results.Created($"/api/academic/skills/{id}/prerequisites", new
+            {
+                link.Id, link.SkillId, link.PrerequisiteSkillId, link.MinMasteryThreshold,
+                cyclePath = Array.Empty<object>(),
+                topologicalOrder = outcome.TopologicalOrder
+            });
         });
 
         // ---- Configuration summary (A/B/C/D acceptance shape) ----
@@ -405,5 +414,5 @@ public static class AcademicEndpoints
     public sealed record TaxonomyDomainRequest(Guid SubjectId, string Code, string Name);
     public sealed record TaxonomyTopicRequest(Guid DomainId, string Code, string Name);
     public sealed record SkillRequest(string Code, string Name, Guid TopicId, string? LearningObjective, byte GradeLevel, string? Description, byte DifficultyTier, bool? IsActive);
-    public sealed record PrerequisiteRequest(Guid PrerequisiteSkillId, decimal MinMasteryThreshold);
+    public sealed record PrerequisiteRequest(Guid PrerequisiteSkillId, decimal MinMasteryThreshold, string? RelationType = "PREREQUISITE");
 }

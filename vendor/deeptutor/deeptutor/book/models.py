@@ -246,6 +246,21 @@ class SourceAnchor(BaseModel):
     kb_name: str = ""  # populated for KB-backed anchors
     ref: str = ""  # KB doc id, notebook record id, message id…
     snippet: str = ""  # short preview (≤300 chars)
+    # ── Bằng chứng nguồn chuẩn (source-first, không phá tương thích cũ) ──
+    quote: str = ""  # trích đoạn nguyên văn từ nguồn
+    normalized_quote: str = ""
+    pdf_page: int | None = None  # số trang vật lí trong PDF (từ 1)
+    span: dict[str, int] | None = None  # page-local 0-based half-open codepoint offsets
+    span_semantics: str = ""
+    extraction_version: str = ""
+    chunk_id: str = ""  # định danh chunk ổn định
+    item_id: str = ""  # mục trong SourceContentManifest
+    document_id: str = ""  # tên tệp nguồn (không chứa đường dẫn tuyệt đối)
+    document_sha256: str = ""
+    source_document_sha256: str = ""  # bí danh tương thích với bộ kiểm tra cũ
+    origin: str = ""  # SOURCE_EXACT | SOURCE_DERIVED | AI_ADDED | TEACHER_AUTHORED | UNKNOWN
+    verification_status: str = ""  # UNVERIFIED | NEEDS_REVIEW | VERIFIED (mặc định chưa kiểm chứng)
+    alias_source: str = ""
 
 
 class Chapter(BaseModel):
@@ -259,6 +274,8 @@ class Chapter(BaseModel):
     content_type: ContentType = ContentType.THEORY
     source_anchors: list[SourceAnchor] = Field(default_factory=list)
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
+    prerequisite_ids: list[str] = Field(default_factory=list)  # chương tiên quyết đã resolve
+    source_item_ids: list[str] = Field(default_factory=list)  # mục bắt buộc trong SourceContentManifest
     page_ids: list[str] = Field(default_factory=list)
     summary: str = ""
     order: int = 0
@@ -373,6 +390,14 @@ class Spine(BaseModel):
     # New (BookEngine v2): structural / source-grounding companions
     concept_graph: ConceptGraph = Field(default_factory=ConceptGraph)
     exploration_summary: str = ""
+    #: Bản ghi đồ thị khái niệm gốc do LLM đề xuất (bằng chứng kiểm toán tiên quyết).
+    dependency_evidence: dict[str, Any] = Field(default_factory=dict)
+    #: SourceContentManifest đã dùng khi lập kế hoạch (nếu nguồn là tệp/PDF).
+    source_manifest: dict[str, Any] = Field(default_factory=dict)
+    #: source_manifests (nhiều tài liệu) — tương thích khi không có tệp đơn lẻ.
+    source_manifests: list[dict[str, Any]] = Field(default_factory=list)
+    #: Kết quả kiểm định tiên quyết ngữ nghĩa ở thời điểm tạo spine.
+    prerequisite_audit: dict[str, Any] = Field(default_factory=dict)
 
     def chapter_by_id(self, chapter_id: str) -> Chapter | None:
         for chapter in self.chapters:
@@ -420,6 +445,8 @@ class ExplorationReport(BaseModel):
     book_id: str = ""
     queries: list[str] = Field(default_factory=list)
     chunks: list[SourceChunk] = Field(default_factory=list)
+    #: SourceContentManifest xác định dựng từ tệp nguồn gốc trước LLM (nếu có).
+    source_manifests: list[dict[str, Any]] = Field(default_factory=list)
     summary: str = ""  # short LLM summary of recurring themes
     coverage: dict[str, int] = Field(default_factory=dict)  # source → chunk count
     candidate_concepts: list[str] = Field(default_factory=list)
@@ -519,6 +546,8 @@ class QuizAttempt(BaseModel):
     block_id: str
     page_id: str
     question_id: str = ""
+    canonical_question_id: str = ""
+    question_instance_id: str = ""
     user_answer: str = ""
     # ``None`` = revealed but ungraded. Written answers can only be graded by
     # the reader, and folding "not graded" into "wrong" would both understate

@@ -222,6 +222,13 @@ class InteractiveGenerator(BlockGenerator):
         if not ok:
             raise GenerationFailure(f"interactive html failed validation: {validation_error}")
 
+        from ..integrity import interactive_safety
+
+        safe, reasons = interactive_safety(code, "html")
+        if not safe:
+            raise GenerationFailure(
+                "unsafe interactive payload: " + "; ".join(reasons[:3]))
+
         return (
             {
                 "render_type": "html",
@@ -233,6 +240,11 @@ class InteractiveGenerator(BlockGenerator):
             {
                 "review_changed": False,
                 "review_notes": "Passed local validation.",
+                # HTML tương tác không bao giờ chạy ở origin tin cậy: frontend
+                # phải cách ly sandbox hoặc tắt hiển thị cho đến khi được duyệt.
+                "requires_sandbox": True,
+                "trusted_origin_execution": False,
+                "academic_status": "NEEDS_REVIEW",
             },
         )
 

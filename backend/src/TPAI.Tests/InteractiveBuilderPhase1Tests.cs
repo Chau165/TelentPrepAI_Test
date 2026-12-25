@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Interactive;
 using TPAI.Module.ExamReadiness.Interactive.Infrastructure;
@@ -123,6 +124,34 @@ public sealed class InteractiveBuilderPhase1Tests
 
         var noSkills = CreateApprovedRecord() with { Skills = [] };
         Assert.Throws<InteractiveDomainException>(() => CanonicalLessonAdapter.CreateSnapshot(noSkills));
+    }
+
+    [Fact]
+    public void CanonicalLessonAdapter_reads_objectives_separately_when_skill_has_no_learning_objective()
+    {
+        const string objective = "Sau bài, học sinh giải đúng ít nhất 4/5 phương trình bậc hai.";
+        var record = CreateApprovedRecord(objective: "");
+        var content = JsonNode.Parse(record.ContentJson!)!.AsObject();
+        content["learningObjectives"] = JsonSerializer.SerializeToNode(new[]
+        {
+            new
+            {
+                id = Guid.NewGuid(),
+                text = objective,
+                skillIds = new[] { record.Skills[0].SkillId },
+                assessmentCriteria = "Ít nhất 4/5 câu đúng.",
+                lessonId = record.CurriculumUnitId,
+                revision = record.FlowRevision,
+                sourceEvidence = Array.Empty<string>()
+            }
+        });
+        var detachedSkill = record.Skills[0] with { LearningObjective = null };
+        var updated = record with { ContentJson = content.ToJsonString(), Skills = [detachedSkill] };
+
+        var snapshot = CanonicalLessonAdapter.CreateSnapshot(updated);
+
+        Assert.Equal([objective], snapshot.LearningObjectives);
+        Assert.Null(Assert.Single(snapshot.Skills).LearningObjective);
     }
 
     [Theory]

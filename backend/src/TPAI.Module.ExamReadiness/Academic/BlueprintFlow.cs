@@ -19,14 +19,16 @@ namespace TPAI.Module.ExamReadiness.Academic;
 public static class BlueprintFlow
 {
     public record Setup(string? SchoolId, string Name, string Address, string Province, string Ward, string Level,
-        string Exam, short Year, string Reference, string Subject, byte Grade)
+        string Exam, short Year, string? Reference, string Subject, byte Grade)
     {
         public bool ConfirmSchoolData { get; init; }
     }
     public record Decision(int Revision, decimal MaxScore);
     public record RuleSourceReviewRequest(int Revision, string SourceType, string? Evidence, string Decision, string? Note);
     public record CitationReviewDecision(Guid LessonId, string Text, string Decision, string? Evidence, string? Note);
-    public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations);
+    public record ClaimReviewDecision(Guid LessonId, string BlockId, string Decision, string? SourceReference,
+        string? SourcePage, string? SourceExcerpt, string? Note, bool HumanException = false);
+    public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
     {
@@ -159,7 +161,7 @@ public static class BlueprintFlow
         var previous = history.LastOrDefault()?.Lessons ?? [];
         if (body.Lessons != null) BlueprintBook.Validate(body.Lessons);
         if (body.Feedback?.Length > 2000) return Validation("Yêu cầu chỉnh sửa tối đa 2.000 ký tự.");
-        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h));
+        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h), staging.ProvenanceV2, staging.DeterministicDeduplication);
         if (lessons.Sum(x => BlueprintBook.CitationsForReview(x).Length) > 500)
             return Validation("Vượt giới hạn 500 trích dẫn. Hãy chia nhỏ tài liệu.");
         history.Add(new BlueprintRevision(body.Lessons != null ? "Chỉnh sửa thủ công" : body.Target == null ? "Sinh từ tài liệu" : body.Feedback!, lessons));
@@ -214,7 +216,8 @@ public static class BlueprintFlow
         if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
 
         var history = BlueprintHistory.Read(flow.History, flow.Revision).ToList();
-        if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500)
+        if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500 ||
+            body.Claims is null || body.Claims.Length > 500)
             return Validation("Danh sách trích dẫn không hợp lệ.");
         var index = flow.Revision - 1;
         var rows = history[index].Lessons;
@@ -224,7 +227,14 @@ public static class BlueprintFlow
             required.Except(decisions).Any() || decisions.Except(required).Any())
             return Validation("Rà soát phải bao gồm chính xác từng trích dẫn đang hiển thị.");
 
+        var requiredClaims = rows.SelectMany(row => BlueprintBook.ClaimsForReview(row).Select(claim => (row.Id, claim.BlockId))).ToArray();
+        var claimDecisions = body.Claims.Select(claim => (claim.LessonId, claim.BlockId)).ToArray();
+        if (claimDecisions.Distinct().Count() != claimDecisions.Length || claimDecisions.Length != requiredClaims.Length ||
+            requiredClaims.Except(claimDecisions).Any() || claimDecisions.Except(requiredClaims).Any())
+            return Validation("Rà soát phải bao gồm chính xác từng claim/block đang hiển thị.");
+
         var byCitation = body.Citations.ToDictionary(c => (c.LessonId, c.Text));
+        var byClaim = body.Claims.ToDictionary(c => (c.LessonId, c.BlockId));
         var now = DateTime.UtcNow;
         var reviewed = rows.Select(row => row with
         {
@@ -235,8 +245,36 @@ public static class BlueprintFlow
                     actor, now, decision.Note);
                 BlueprintPublicationPolicy.ValidateCitation(result);
                 return result;
+            }).ToArray(),
+            ClaimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim =>
+            {
+                var decision = byClaim[(row.Id, claim.BlockId)];
+                var verification = BlueprintBook.VerificationStatusForDecision(decision.Decision);
+                if (decision.HumanException)
+                {
+                    if (claim.MachineResult != "NOT_RUN" || decision.Decision != "SUPPORTED" ||
+                        claim.Origin == "UNVERIFIED" || string.IsNullOrWhiteSpace(decision.Note))
+                        throw new AcademicValidationException("Ngoại lệ cần căn cứ và không được ghi đè kết quả máy.");
+                    verification = "HUMAN_EXCEPTION";
+                }
+                var result = claim with
+                {
+                    ReviewerDecision = decision.Decision,
+                    SourceReference = decision.SourceReference?.Trim(),
+                    SourcePage = decision.SourcePage?.Trim(),
+                    SourceExcerpt = decision.SourceExcerpt?.Trim(),
+                    ReviewedBy = actor,
+                    ReviewedAt = now,
+                    Note = decision.Note?.Trim(),
+                    VerificationStatus = verification,
+                    ReviewHistory = [.. claim.ReviewHistory, new ClaimReviewHistory(now, actor, decision.Decision,
+                        decision.Note?.Trim(), claim.Origin, verification)]
+                };
+                BlueprintPublicationPolicy.ValidateClaimReview(result);
+                return result;
             }).ToArray()
         }).ToArray();
+        reviewed = reviewed.Select(row => row with { Quality = LessonQuality.Review(row) }).ToArray();
         history[index] = history[index] with { Lessons = reviewed };
         var json = BlueprintHistory.Write(history);
         var count = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET History={json} WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND PublishedAt IS NULL AND History={flow.History}", ct);
@@ -262,8 +300,10 @@ public static class BlueprintFlow
 
     private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
     {
-        if (!NonEmpty(body.Exam, 200) || !NonEmpty(body.Subject, 150) || !NonEmpty(body.Reference, 1000) || body.Grade is < 1 or > 12 || body.Year is < 2020 or > 2100)
-            return Validation("Kiểm tra kỳ thi, môn, lớp, năm và nguồn quy chế.");
+        if (!NonEmpty(body.Exam, 200) || !NonEmpty(body.Subject, 150) ||
+            (!string.IsNullOrWhiteSpace(body.Reference) && !NonEmpty(body.Reference, 1000)) ||
+            body.Grade is < 1 or > 12 || body.Year is < 2020 or > 2100)
+            return Validation("Kiểm tra kỳ thi, môn, lớp và năm.");
         var actor = Actor(h);
         var now = DateTime.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
@@ -295,7 +335,7 @@ public static class BlueprintFlow
 
         var subject = body.Subject.Trim();
         var exam = body.Exam.Trim();
-        var reference = body.Reference.Trim();
+        string? reference = string.IsNullOrWhiteSpace(body.Reference) ? null : body.Reference.Trim();
         var existing = await (from offering in db.SchoolExamOfferings
                               join candidateTrack in db.ExamTracks on offering.ExamTrackId equals candidateTrack.Id
                               join candidateRule in db.AdmissionRuleSets on candidateTrack.RuleSetId equals candidateRule.Id

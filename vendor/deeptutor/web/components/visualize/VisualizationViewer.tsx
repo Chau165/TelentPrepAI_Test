@@ -160,7 +160,7 @@ function HtmlRenderer({ html }: { html: string }) {
       if (!iframe || e.source !== iframe.contentWindow) return;
       const data = e.data as { type?: string; text?: string; height?: number };
       if (!data || typeof data !== "object") return;
-      if (data.type === "dt:visualize-prompt" && data.text) {
+      if (data.type === "dt:visualize-prompt" && typeof data.text === "string" && data.text.length > 0 && data.text.length <= 2000) {
         window.dispatchEvent(
           new CustomEvent("dt:visualize-prompt", { detail: data.text }),
         );
@@ -235,7 +235,9 @@ function PluginIframeRenderer({ result }: { result: VisualizeCanvasResult }) {
       if (
         (data.type === "deeptutor:visualization:prompt" ||
           data.type === "dt:visualize-prompt") &&
-        data.text
+        typeof data.text === "string" &&
+        data.text.length > 0 &&
+        data.text.length <= 2000
       ) {
         window.dispatchEvent(
           new CustomEvent("dt:visualize-prompt", { detail: data.text }),
@@ -271,6 +273,12 @@ function PluginIframeRenderer({ result }: { result: VisualizeCanvasResult }) {
       className="w-full rounded-lg border-0 bg-[var(--card)]"
       style={{ minHeight: 320, height }}
       onLoad={() => {
+        let targetOrigin = "*";
+        try {
+          targetOrigin = new URL(entryUrl, window.location.origin).origin;
+        } catch {
+          targetOrigin = window.location.origin;
+        }
         iframeRef.current?.contentWindow?.postMessage(
           {
             type: "deeptutor:visualization:render",
@@ -280,7 +288,7 @@ function PluginIframeRenderer({ result }: { result: VisualizeCanvasResult }) {
             presentation: result.presentation,
             interaction: result.interaction,
           },
-          "*",
+          targetOrigin,
         );
       }}
     />
@@ -315,8 +323,18 @@ function sanitizeSvg(raw: string): string {
   ];
   root.querySelectorAll(STRIP.join(",")).forEach((n) => n.remove());
 
+  // Scope CSS @import / external url() and block dangerous attributes.
   const walk = (el: Element) => {
     const tag = el.nodeName.toLowerCase();
+    if (tag === "feimage" || tag === "style") {
+      if (tag === "feimage") {
+        el.remove();
+        return;
+      }
+      if (el.textContent && /@import\b|url\(\s*['"]?\s*(?:https?:)?\/\/|javascript:|data\s*:\s*text\/html/i.test(el.textContent)) {
+        el.textContent = "";
+      }
+    }
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
       const val = attr.value.replace(/\s+/g, "").toLowerCase();
@@ -325,17 +343,20 @@ function sanitizeSvg(raw: string): string {
       } else if (
         (name === "href" || name === "xlink:href") &&
         (val.startsWith("javascript:") ||
+          val.startsWith("http:") ||
+          val.startsWith("https:") ||
+          val.startsWith("//") ||
           (val.startsWith("data:") && !val.startsWith("data:image/")))
       ) {
         el.removeAttribute(attr.name);
-      } else if (name === "style" && val.includes("javascript:")) {
+      } else if (name === "style" && (val.includes("javascript:") || val.includes("@import") || /url\(['"]?(?:https?:)?\/\//.test(val))) {
         el.removeAttribute(attr.name);
       } else if (
         (tag === "set" || tag === "animate") &&
         name === "attributename" &&
-        val.startsWith("on")
+        (val.startsWith("on") || val === "href" || val === "xlink:href")
       ) {
-        // <set attributeName="onclick" .../> can inject a handler — drop it.
+        // <set attributeName="onclick|href" .../> can inject a handler or javascript URI.
         el.remove();
         return;
       }

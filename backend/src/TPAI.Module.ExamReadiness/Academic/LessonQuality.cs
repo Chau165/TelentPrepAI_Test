@@ -5,14 +5,22 @@ using static TPAI.Module.ExamReadiness.Academic.LessonBlock;
 namespace TPAI.Module.ExamReadiness.Academic;
 
 public record QualityIssue(string Code, string Severity, string BlockId, string Evidence);
-public record BlockReview(string BlockId, string Origin, SourceMatch[] Evidence);
+public record BlockReview(string BlockId, string Origin, SourceMatch[] Evidence)
+{
+    public string? ProvenanceOrigin { get; init; }
+    public string? VerificationStatus { get; init; }
+    public string? ProviderName { get; init; }
+    public string? ProviderVersion { get; init; }
+    public double? Confidence { get; init; }
+    public ClaimEvidencePointer[] EvidencePointers { get; init; } = [];
+}
 public record QualityReport(string State, QualityIssue[] Issues, BlockReview[] Claims);
 public record AcademicResolution(Guid Reviewer, DateTime ReviewedAt, string Note);
 
 public static class LessonQuality
 {
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    public static QualityReport Review(BlueprintLesson row)
+    public static QualityReport Review(BlueprintLesson row, bool provenanceV2 = true)
     {
         var report = Check(row.Body, row.Blocks, row.GradeNineMath, row.Kb,
             BlueprintBook.SkillsForLesson(row).Select(s => s.Name).ToArray(), row.Matches, row.Coverage,
@@ -23,22 +31,74 @@ public static class LessonQuality
             .Select(skill => skill.Name.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (conflated.Length == 0) return report;
-
-        var issue = new QualityIssue("SKILL_OBJECTIVE_CONFLATION", "REVIEW", "lesson",
-            $"Xác nhận ranh giới giữa kỹ năng và mục tiêu cho: {string.Join(", ", conflated)}");
+        var issues = report.Issues.ToList();
+        foreach (var block in row.Blocks.Where(b => b.Type == "quiz" ||
+                     (b.Payload.ValueKind == JsonValueKind.Object && b.Payload.TryGetProperty("questions", out _))))
+            issues.Add(new("QUIZ_UNVERIFIED", "BLOCKER", block.Id,
+                "Câu hỏi chưa có bằng chứng kiểm định độc lập từng đáp án."));
+        foreach (var issue in row.ContractIssues)
+            if (!issues.Any(existing => existing.Code == issue.Code && existing.BlockId == issue.BlockId))
+                issues.Add(issue);
+        var approvedTaxonomyHasAudit = row.TaxonomyStatus == "APPROVED" && row.TaxonomyReviewedBy is not null &&
+            row.TaxonomyReviewedBy != Guid.Empty && row.TaxonomyReviewedAt is not null &&
+            !string.IsNullOrWhiteSpace(row.TaxonomyReviewNote);
+        if (row.SchemaVersion > 0 && (row.TaxonomyStatus is "UNRESOLVED" or "PROPOSED" ||
+            row.TaxonomyStatus == "APPROVED" && !approvedTaxonomyHasAudit))
+            issues.Add(new("TAXONOMY_UNRESOLVED", "BLOCKER", "lesson",
+                $"Cần Quản lý học thuật xác nhận Domain, Topic và Skill. Trạng thái hiện tại: {row.TaxonomyStatus}."));
+        else if (row.SchemaVersion > 0 && row.TaxonomyStatus == "LEGACY_REVIEW")
+            issues.Add(new("TAXONOMY_LEGACY_REVIEW", "REVIEW", "lesson",
+                "Bản cũ chưa có dấu vết duyệt taxonomy; cần người quản lý xác nhận trước khi tiếp tục."));
+        if (row.SkillPrerequisiteProposals.Any(proposal => proposal.Status != "APPROVED" || proposal.ReviewedBy is null ||
+                proposal.ReviewedBy == Guid.Empty || proposal.ReviewedAt is null || proposal.ReviewedAt > DateTime.UtcNow.AddMinutes(1) ||
+                string.IsNullOrWhiteSpace(proposal.Note) || string.IsNullOrWhiteSpace(proposal.Evidence)))
+            issues.Add(new("SKILL_PREREQUISITE_REVIEW", "BLOCKER", "lesson",
+                "Skill prerequisite cần ánh xạ tường minh, căn cứ và xác nhận của Quản lý học thuật."));
+        var claims = BlueprintBook.ClaimsForReview(row);
+        if (row.SchemaVersion > 0 && (claims.Length == 0 || claims.Any(claim => claim.ReviewerDecision != "SUPPORTED" ||
+                claim.ReviewedBy is null || claim.ReviewedBy == Guid.Empty || claim.ReviewedAt is null ||
+                string.IsNullOrWhiteSpace(claim.Note) || string.IsNullOrWhiteSpace(claim.SourceReference) ||
+                string.IsNullOrWhiteSpace(claim.SourcePage) || string.IsNullOrWhiteSpace(claim.SourceExcerpt))))
+            issues.Add(new("CLAIM_EVIDENCE", "BLOCKER", "lesson",
+                "Mỗi claim/block cần evidence gắn với nguồn và quyết định SUPPORTED riêng của Quản lý học thuật."));
+        if (provenanceV2 && row.SchemaVersion > 0 && claims.Any(claim => claim.Origin == "UNVERIFIED"))
+            issues.Add(new("CLAIM_PROVENANCE", "BLOCKER", "lesson",
+                "Có claim/block chưa xác định được nguồn gốc (UNVERIFIED). Không thể phê duyệt hoặc xuất bản."));
+        if (claims.Length == 0 || claims.Any(claim => claim.AcademicGateStatus == "BLOCKED"))
+            issues.Add(new("CLAIM_VERIFICATION", "BLOCKER", "lesson",
+                "Cần xác minh độc lập hoặc ngoại lệ có ghi nhận cho từng nội dung."));
+        if (conflated.Length > 0)
+            issues.Add(new("SKILL_OBJECTIVE_CONFLATION", "BLOCKER", "lesson",
+                $"Skill và learning objective phải được phân tách trước khi phê duyệt: {string.Join(", ", conflated)}"));
+        var enrichedClaims = provenanceV2
+            ? report.Claims.Select(claim =>
+            {
+                var evidence = claims.FirstOrDefault(item => item.BlockId == claim.BlockId);
+                return evidence is null ? claim : claim with
+                {
+                    ProvenanceOrigin = evidence.Origin,
+                    VerificationStatus = evidence.VerificationStatus,
+                    ProviderName = evidence.ProviderName,
+                    ProviderVersion = evidence.ProviderVersion,
+                    Confidence = evidence.Confidence,
+                    EvidencePointers = evidence.EvidencePointers
+                };
+            }).ToArray()
+            : report.Claims;
+        if (issues.Count == report.Issues.Length && enrichedClaims.SequenceEqual(report.Claims)) return report;
         return report with
         {
-            State = report.State == "BLOCKED" ? "BLOCKED" : "NEEDS_REVIEW",
-            Issues = [.. report.Issues, issue]
+            State = issues.Any(issue => issue.Severity == "BLOCKER") ? "BLOCKED" : "NEEDS_REVIEW",
+            Issues = issues.ToArray(),
+            Claims = enrichedClaims
         };
     }
 
     private static string NormalizedLabel(string? value) => Regex.Replace(value ?? "", @"\s+", " ").Trim();
 
-    public static void RequireReview(BlueprintLesson row)
+    public static void RequireReview(BlueprintLesson row, bool provenanceV2 = true)
     {
-        var report = Review(row);
+        var report = Review(row, provenanceV2);
         if (row.SchemaVersion == 0 && GradeNineMath.Errors(row.Body).Any())
             throw new AcademicValidationException("Cần sửa lời giải trước khi duyệt.");
         if (report.State == "BLOCKED" || (report.State == "NEEDS_REVIEW" && row.Resolution == null))
@@ -88,8 +148,10 @@ public static class LessonQuality
             catch (RegexMatchTimeoutException) { Add("LIMIT","Biểu thức quá phức tạp"); }
         }
 
-        if (coverage?.Any(x => x.State != "COVERED") == true)
-            Add("COVERAGE","Đối chiếu các mục thiếu hoặc chưa xác minh","REVIEW");
+        if (coverage?.Any(x => x.State == "BLOCKED") == true)
+            Add("COVERAGE_ACADEMIC_ERROR","Có mục coverage bị đánh giá sai hoặc mâu thuẫn với nguồn");
+        else if (coverage?.Any(x => x.State != "COVERED") == true)
+            Add("COVERAGE_ASSESSMENT","Mỗi yêu cầu cần đánh giá riêng source alignment, instructional coverage và academic correctness");
         if (math && domain != null && (domain.Equals("Toán",StringComparison.OrdinalIgnoreCase) || domain == topic))
             Add("DOMAIN","Mạch kiến thức trùng môn hoặc chủ đề. Kiểm tra phân loại trước khi duyệt.","REVIEW");
         foreach (var skill in skills ?? [])

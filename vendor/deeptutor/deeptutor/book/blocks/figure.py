@@ -111,6 +111,13 @@ class FigureGenerator(BlockGenerator):
         final_ok, residual_error = validate_visualization(final_code, render_type)
         if not final_ok:
             raise GenerationFailure(f"figure failed validation after repair: {residual_error}")
+
+        from ..integrity import interactive_safety
+
+        safe, reasons = interactive_safety(final_code, render_type)
+        if not safe:
+            raise GenerationFailure(
+                "unsafe figure payload: " + "; ".join(reasons[:3]))
         lang_tag = {
             "svg": "svg",
             "mermaid": "mermaid",
@@ -128,6 +135,7 @@ class FigureGenerator(BlockGenerator):
             {
                 "review_changed": review.changed,
                 "review_notes": review.review_notes,
+                "academic_status": "NEEDS_REVIEW",
             },
         )
 

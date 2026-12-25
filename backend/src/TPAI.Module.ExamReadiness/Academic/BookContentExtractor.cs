@@ -83,7 +83,8 @@ public static class BookContentExtractor
         CollectCitations(page, 0, citations);
         return [new ExtractedLesson(pageId, title, complete ? prose : "", citations.Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
         {
-            Blocks = blocks, Complete = complete, SourceAnchors = LessonBlock.Items(page, "source_anchors")
+            Blocks = blocks, Complete = complete,
+            SourceAnchors = LessonBlock.Anchors(page)
         }];
     }
 

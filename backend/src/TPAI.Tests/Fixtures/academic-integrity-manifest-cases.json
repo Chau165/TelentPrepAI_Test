@@ -1,0 +1,44 @@
+{
+  "provenance": "Synthetic sanitized fixture authored for regression tests. No private PDF text, credentials, or production data.",
+  "mathSystem": {
+    "subject": "Toán",
+    "pdfPage": 1,
+    "sourceLines": [
+      "Ví dụ 1. Giải hệ phương trình: 2x + 3y = 210; 3x + 2y = 240.",
+      "Lời giải: Cộng hai phương trình theo từng vế ta được 5x + 5y = 450, suy ra x + y = 90.",
+      "Từ đó giải được x = 60; y = 30.",
+      "Thử lại: 2×60 + 3×30 = 210 và 3×60 + 2×30 = 240."
+    ],
+    "coveredBlocks": [
+      "Ví dụ 1. Giải hệ phương trình: 2x + 3y = 210; 3x + 2y = 240.",
+      "Lời giải: Cộng hai phương trình theo từng vế ta được 5x + 5y = 450, suy ra x + y = 90.",
+      "Từ đó giải được x = 60; y = 30.",
+      "Thử lại: 2×60 + 3×30 = 210 và 3×60 + 2×30 = 240."
+    ],
+    "transformedBlocks": [
+      "Ví dụ 1. Giải hệ phương trình: 2x + 3y = 210; 3x + 2y = 240.",
+      "Lời giải: Cộng hai phương trình theo từng vế ta được 5x + 5y = 450, suy ra x + y = 90.",
+      "Từ đó giải được x = 60; y = 40.",
+      "Thử lại: 2×60 + 3×30 = 210 và 3×60 + 2×30 = 240."
+    ],
+    "missingBlocks": [
+      "Ví dụ 1. Giải hệ phương trình: 2x + 3y = 210; 3x + 2y = 240.",
+      "Lời giải: Cộng hai phương trình theo từng vế ta được 5x + 5y = 450, suy ra x + y = 90.",
+      "Thử lại: 2×60 + 3×30 = 210 và 3×60 + 2×30 = 240."
+    ]
+  },
+  "physicsOhm": {
+    "subject": "Vật lí",
+    "pdfPage": 2,
+    "sourceLines": [
+      "Ví dụ 1. Một đoạn mạch có cường độ dòng điện I = 0,2 A và điện trở R = 40 Ω.",
+      "Áp dụng định luật Ôm U = I.R ta có U = 0,2 × 40 = 8 V.",
+      "Vậy hiệu điện thế giữa hai đầu đoạn mạch là U = 8 V."
+    ],
+    "coveredBlocks": [
+      "Ví dụ 1. Một đoạn mạch có cường độ dòng điện I = 0,2 A và điện trở R = 40 Ω.",
+      "Áp dụng định luật Ôm U = I.R ta có U = 0,2 × 40 = 8 V.",
+      "Vậy hiệu điện thế giữa hai đầu đoạn mạch là U = 8 V."
+    ]
+  }
+}

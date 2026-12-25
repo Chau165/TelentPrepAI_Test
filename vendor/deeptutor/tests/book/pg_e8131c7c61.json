@@ -1,0 +1,15 @@
+{
+  "question_id": "q_1",
+  "question": "Một quyển vở giá x nghìn đồng, một cây bút giá y nghìn đồng. Hệ phương trình là x + 2y = 14 và 2x + y = 16. Nghiệm nào khi thay vào thỏa mãn cả hai phương trình?",
+  "question_type": "choice",
+  "options": {
+    "A": "x = 4, y = 5",
+    "B": "x = 5, y = 4",
+    "C": "x = 6, y = 4",
+    "D": "x = 4, y = 6"
+  },
+  "correct_answer": "B",
+  "explanation": "Thay x = 5, y = 4 vào phương trình thứ nhất được 5 + 2 × 4 = 13, không bằng 14. Thay vào phương trình thứ hai được 2 × 5 + 4 = 14, không bằng 16. Vì vậy các phương án không có nghiệm đúng.",
+  "difficulty": "medium",
+  "concentration": "Thay nghiệm tìm được vào cả hai phương trình của hệ mô hình giá vở và bút để xác nhận nghiệm."
+}

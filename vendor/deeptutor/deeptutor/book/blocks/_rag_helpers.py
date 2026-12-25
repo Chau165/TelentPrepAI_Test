@@ -24,6 +24,10 @@ class RagLookup:
     used: bool = False
 
 
+def _safe_ref(value: Any) -> str:
+    return str(value or "").replace("\\", "/").split("/")[-1][:200]
+
+
 def _coerce_anchors(sources: list[dict] | None) -> list[SourceAnchor]:
     if not sources:
         return []
@@ -33,12 +37,23 @@ def _coerce_anchors(sources: list[dict] | None) -> list[SourceAnchor]:
             continue
         ref = src.get("id") or src.get("doc_id") or src.get("path") or src.get("source") or ""
         snippet = src.get("text") or src.get("snippet") or src.get("content") or ""
+        meta = src.get("metadata") if isinstance(src.get("metadata"), dict) else {}
+        page = src.get("pdf_page") or meta.get("pdf_page")
         anchors.append(
             SourceAnchor(
                 kind="kb",
                 kb_name=str(src.get("kb_name") or src.get("kb") or "")[:120],
-                ref=str(ref)[:200],
+                ref=_safe_ref(ref),
                 snippet=str(snippet)[:300],
+                quote=str(snippet)[:700] if meta.get("document_sha256") else "",
+                pdf_page=page if isinstance(page, int) else None,
+                chunk_id=str(src.get("chunk_id") or meta.get("chunk_id") or "")[:200],
+                item_id=str(meta.get("item_id") or "")[:200],
+                document_id=_safe_ref(ref),
+                document_sha256=str(meta.get("document_sha256") or "")[:64],
+                source_document_sha256=str(meta.get("document_sha256") or "")[:64],
+                origin="SOURCE_EXACT" if meta.get("document_sha256") else "",
+                verification_status="UNVERIFIED" if meta.get("document_sha256") else "",
             )
         )
     return anchors
@@ -72,16 +87,24 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
         text = "\n\n".join(
             f"- {(c.text or '').strip()}" for c in local_chunks if (c.text or "").strip()
         )
-        anchors = [
-            SourceAnchor(
-                kind=c.source or "kb",
-                kb_name=str(c.kb_name or ctx.primary_kb or "")[:120],
-                ref=str(c.ref or c.chunk_id or "")[:200],
-                snippet=str(c.text or "")[:300],
-            )
-            for c in local_chunks
-            if (c.text or "").strip()
-        ]
+        from ..source_manifest import anchor_from_chunk
+
+        anchors = []
+        for c in local_chunks:
+            if not (c.text or "").strip():
+                continue
+            canonical = anchor_from_chunk(c)
+            if canonical:
+                anchors.append(SourceAnchor(**canonical))
+            else:
+                anchors.append(
+                    SourceAnchor(
+                        kind=c.source or "kb",
+                        kb_name=str(c.kb_name or ctx.primary_kb or "")[:120],
+                        ref=_safe_ref(c.ref or c.chunk_id or ""),
+                        snippet=str(c.text or "")[:300],
+                    )
+                )
         if text or anchors:
             return RagLookup(text=text, anchors=anchors, used=True)
 

@@ -1,0 +1,31 @@
+{
+  "capturedDateUtc": "2026-12-23",
+  "contractVersion": "1.7.7",
+  "job": {
+    "id": "ae7d0067-7eca-4c44-a5cc-d15ed37ba439",
+    "bookId": "bk_72d992dec1",
+    "failedPageId": "pg_2ffa3b635e",
+    "sourceId": "b7472d0e-81c4-4287-a9c5-6d5111df9845",
+    "status": "FAILED",
+    "stage": "COMPILING_PAGES",
+    "createdDraftUnits": 0
+  },
+  "spine": {
+    "httpStatus": 200,
+    "rawSha256": "3ef825f2876bf250724fc7971060977c3ca7be2cecd3a90ed6ac2f38ddff9850",
+    "bookId": "bk_72d992dec1",
+    "substantiveChapterCount": 4,
+    "learningObjectivesState": "empty",
+    "learningObjectivesCount": 0
+  },
+  "failedPage": {
+    "httpStatus": 200,
+    "rawSha256": "1a3dbbab30268eeb0d324e0fee1923896397fc4c9e03d332c927456dfb437bb9",
+    "id": "pg_2ffa3b635e",
+    "learningObjectivesState": "empty",
+    "learningObjectivesCount": 0,
+    "readyBlockCount": 7,
+    "validSourceAnchorForSelectedKnowledgeBase": true
+  },
+  "redaction": "Payload text, source excerpts, account details, and local paths are intentionally omitted."
+}

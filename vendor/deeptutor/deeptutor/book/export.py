@@ -17,6 +17,8 @@ should be able to tell that something was there.
 from __future__ import annotations
 
 import re
+import zipfile
+from pathlib import Path
 from typing import Any
 
 from .models import Block, BlockStatus, BlockType, Book, Page, Spine, pages_in_reading_order
@@ -389,4 +391,28 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
     return "\n\n".join(out).rstrip() + "\n"
 
 
-__all__ = ["render_block", "render_book_markdown", "export_filename"]
+def write_book_zip(book_dir: Path, out_path: Path) -> list[str]:
+    """Đóng gói ZIP chứa đúng một thư mục sách (book_<id>), không lẫn sách khác.
+
+    Chặn đường dẫn traversal/đường dẫn ngoài thư mục sách. Trả về danh sách
+    thành viên của ZIP để kiểm toán độ thuần khiết.
+    """
+    book_dir = Path(book_dir)
+    if not book_dir.is_dir():
+        raise ValueError(f"Thư mục sách không tồn tại: {book_dir}")
+    root_name = book_dir.name
+    members: list[str] = []
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(book_dir.rglob("*")):
+            if path.is_dir():
+                continue
+            rel = path.relative_to(book_dir)
+            if ".." in rel.parts:
+                raise ValueError(f"Đường dẫn không an toàn trong sách: {rel}")
+            arcname = f"{root_name}/{rel.as_posix()}"
+            archive.write(path, arcname)
+            members.append(arcname)
+    return members
+
+
+__all__ = ["render_block", "render_book_markdown", "export_filename", "write_book_zip"]

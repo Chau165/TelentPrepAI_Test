@@ -36,6 +36,9 @@ class FlashCardsGenerator(BlockGenerator):
             chapter_summary=chapter_summary or none_label,
             objectives_inline="; ".join(objectives) or none_label,
         )
+        recovery_hint = str(params.get("_recovery_hint") or "").strip()
+        if recovery_hint:
+            user_prompt = f"{user_prompt}\n\n[Recovery constraint] {recovery_hint}"
         data = await llm_json(
             user_prompt=user_prompt,
             system_prompt=system_prompt,

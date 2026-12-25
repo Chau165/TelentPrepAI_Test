@@ -32,7 +32,8 @@ from .models import Progress, QuizAttempt
 
 
 def _question_key(attempt: QuizAttempt) -> tuple[str, str]:
-    return (attempt.block_id, attempt.question_id)
+    instance_or_qid = attempt.question_instance_id or attempt.question_id
+    return (attempt.block_id, instance_or_qid)
 
 
 def latest_attempts(progress: Progress) -> dict[tuple[str, str], QuizAttempt]:
@@ -77,6 +78,8 @@ def record_attempt(
     is_correct: bool | None,
     page_to_chapter: dict[str, str],
     submission_id: str = "",
+    canonical_question_id: str = "",
+    question_instance_id: str = "",
 ) -> Progress:
     """Append an attempt and refresh everything derived from the set."""
     if submission_id:
@@ -87,6 +90,7 @@ def record_attempt(
                 existing.page_id != page_id
                 or existing.block_id != block_id
                 or existing.question_id != question_id
+                or (question_instance_id and existing.question_instance_id != question_instance_id)
                 or existing.user_answer != user_answer
                 or existing.is_correct != is_correct
             ):
@@ -97,6 +101,8 @@ def record_attempt(
             block_id=block_id,
             page_id=page_id,
             question_id=question_id,
+            canonical_question_id=canonical_question_id or question_id,
+            question_instance_id=question_instance_id,
             user_answer=user_answer,
             is_correct=is_correct,
             submission_id=submission_id,

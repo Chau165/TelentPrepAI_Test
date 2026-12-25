@@ -29,9 +29,16 @@ public static class BlueprintApply
             throw new AcademicValidationException("Thiếu lịch sử bản thiết kế.");
         var rows = currentHistory[current.Revision - 1].Lessons;
         BlueprintBook.Validate(rows);
+        BlueprintPublicationPolicy.RequireCoverage(rows);
+        var ownershipCheck = QuestionOwnershipValidator.ValidateLessons(rows);
+        if (!ownershipCheck.IsValid)
+            throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
+                string.Join("; ", ownershipCheck.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
         foreach (var row in rows)
         {
-            LessonQuality.RequireReview(row);
+            LessonQuality.RequireReview(row, staging.ProvenanceV2);
+            foreach (var claim in BlueprintBook.ClaimsForReview(row))
+                BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
             if (row.CitationReviewRequired || row.Blocks.Any(b => b.EditedText != null || b.EditedFigureContent != null))
                 ValidateLessonCitations(ExtractRequiredLessonCitations(row));
         }
@@ -61,7 +68,12 @@ public static class BlueprintApply
                     throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
                 var memberLessons = history[member.Revision - 1].Lessons;
                 BlueprintBook.Validate(memberLessons);
-                foreach (var row in memberLessons) LessonQuality.RequireReview(row);
+                BlueprintPublicationPolicy.RequireCoverage(memberLessons);
+                var memberOwnership = QuestionOwnershipValidator.ValidateLessons(memberLessons);
+                if (!memberOwnership.IsValid)
+                    throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
+                        string.Join("; ", memberOwnership.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
+                foreach (var row in memberLessons) LessonQuality.RequireReview(row, staging.ProvenanceV2);
                 cohortRows.Add((member, memberLessons));
             }
 
@@ -152,18 +164,12 @@ public static class BlueprintApply
         var approvedDomainTopic = new Dictionary<Guid, (Guid DomainId, string DomainName, Guid TopicId, string TopicName)>();
         foreach (var row in rows)
         {
-            var domain = await learning.KnowledgeDomains.SingleOrDefaultAsync(d => d.SubjectId == subject.Id && d.Name == row.Domain, ct);
-            if (domain == null)
-            {
-                domain = new KnowledgeDomain { Id = Guid.NewGuid(), SubjectId = subject.Id, Code = Code(), Name = row.Domain };
-                learning.KnowledgeDomains.Add(domain);
-            }
-            var topic = await learning.KnowledgeTopics.SingleOrDefaultAsync(t => t.DomainId == domain.Id && t.Name == row.Topic, ct);
-            if (topic == null)
-            {
-                topic = new KnowledgeTopic { Id = Guid.NewGuid(), DomainId = domain.Id, Code = Code(), Name = row.Topic };
-                learning.KnowledgeTopics.Add(topic);
-            }
+            var domainCandidates = await learning.KnowledgeDomains
+                .Where(d => d.SubjectId == subject.Id && d.Name == row.Domain.Trim()).Take(2).ToListAsync(ct);
+            var domain = TaxonomyResolver.ResolveDomain(subject.Id, row.Domain, domainCandidates);
+            var topicCandidates = await learning.KnowledgeTopics
+                .Where(t => t.DomainId == domain.Id && t.Name == row.Topic.Trim()).Take(2).ToListAsync(ct);
+            var topic = TaxonomyResolver.ResolveTopic(domain.Id, row.Topic, topicCandidates);
             var rowSkillIds = new List<Guid>();
             var rowSkillRefs = new List<CanonicalSkillRef>();
             foreach (var proposal in BlueprintBook.SkillsForLesson(row))
@@ -177,7 +183,7 @@ public static class BlueprintApply
                         TopicId = topic.Id,
                         Code = Code(),
                         Name = proposal.Name.Trim(),
-                        LearningObjective = string.Join("\n", proposal.Objectives.Select(objective => objective.Trim())),
+                        LearningObjective = null,
                         GradeLevel = current.Grade,
                         DifficultyTier = 1,
                         IsActive = true,
@@ -195,15 +201,12 @@ public static class BlueprintApply
             await learning.SaveChangesAsync(ct);
         }
         var edges = (await learning.SkillPrerequisites.Select(e => new { e.SkillId, e.PrerequisiteSkillId }).ToListAsync(ct)).Select(e => (e.SkillId, e.PrerequisiteSkillId)).ToList();
-        foreach (var r in rows)
-            foreach (var p in r.Requires)
+        foreach (var edge in BlueprintSkillPrerequisiteResolver.ResolveApprovedEdges(rows, skillIds, edges, staging.RelationSemantics))
+            learning.SkillPrerequisites.Add(new SkillPrerequisite
             {
-                var edge = (skillIds[r.Id][0], skillIds[p][0]);
-                if (edges.Contains(edge)) continue;
-                if (SkillGraph.WouldCreateCycle(edge.Item1, edge.Item2, edges)) throw new AcademicValidationException("Tiên quyết xung đột với đồ thị hiện tại.");
-                learning.SkillPrerequisites.Add(new SkillPrerequisite { Id = Guid.NewGuid(), SkillId = edge.Item1, PrerequisiteSkillId = edge.Item2, MinMasteryThreshold = 0.7m, CreatedAt = now });
-                edges.Add(edge);
-            }
+                Id = Guid.NewGuid(), SkillId = edge.SkillId, PrerequisiteSkillId = edge.PrerequisiteSkillId,
+                MinMasteryThreshold = 0.7m, CreatedAt = now
+            });
         await learning.SaveChangesAsync(ct);
         if (await db.CurriculumVersions.AnyAsync(x => x.Id == curriculumId, ct))
         {
@@ -271,9 +274,44 @@ public static class BlueprintApply
                     quality = JsonSerializer.SerializeToElement(row.Quality, LessonQuality.Web),
                     coverage = JsonSerializer.SerializeToElement(row.Coverage, LessonQuality.Web),
                     resolution = JsonSerializer.SerializeToElement(row.Resolution, LessonQuality.Web),
+                    claimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim => new
+                    {
+                        blockId = claim.BlockId,
+                        claimText = claim.ClaimText,
+                        machineResult = claim.MachineResult,
+                        claim.AcademicGateStatus,
+                        claim.MachineVerificationStatus,
+                        claim.HumanReviewStatus,
+                        reviewerDecision = claim.ReviewerDecision,
+                        sourceId = claim.SourceId,
+                        sourceReference = claim.SourceReference,
+                        sourcePage = claim.SourcePage,
+                        sourceExcerpt = claim.SourceExcerpt,
+                        reviewedBy = claim.ReviewedBy,
+                        reviewedAt = claim.ReviewedAt,
+                        note = claim.Note,
+                        origin = claim.Origin,
+                        verificationStatus = claim.VerificationStatus,
+                        providerName = claim.ProviderName,
+                        modelName = claim.ModelName,
+                        providerVersion = claim.ProviderVersion,
+                        confidence = claim.Confidence,
+                        evidencePointers = claim.EvidencePointers,
+                        reviewHistory = claim.ReviewHistory
+                    }),
                     kb = row.Kb,
                     originalTaxonomy = JsonSerializer.SerializeToElement(row.OriginalTaxonomy, LessonQuality.Web),
                     objective = row.Objective,
+                    learningObjectives = BlueprintBook.LearningObjectivesForLesson(row, skillIds[row.Id], revision).Select(objective => new
+                    {
+                        id = objective.Id,
+                        text = objective.Text,
+                        skillIds = objective.SkillIds,
+                        assessmentCriteria = objective.AssessmentCriteria,
+                        lessonId = objective.LessonId,
+                        revision = objective.Revision,
+                        sourceEvidence = objective.SourceEvidence
+                    }),
                     domain = row.Domain,
                     topic = row.Topic,
                     skillProposals = BlueprintBook.SkillsForLesson(row).Select((proposal, index) => new
@@ -282,7 +320,7 @@ public static class BlueprintApply
                         name = proposal.Name,
                         objectives = proposal.Objectives
                     }),
-                    citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = "UNVERIFIED" }),
+                    citations = BlueprintBook.CitationsForReview(row).Select(c => new { value = c.Text, status = c.Status }),
                     provenance = new { deepTutorBookId = row.Book, pageId = row.Page, generationJobId = row.GenerationJobId, sourceId = row.SourceId, sha256 = row.Hash }
                 })
             };
@@ -361,6 +399,8 @@ public static class BlueprintApply
                 if (!citationsByLessonId.TryAdd(row.Id, lessonCitations))
                     throw new AcademicValidationException("Mã bài học bị trùng giữa các môn trong kỳ thi.");
                 allCitations.AddRange(lessonCitations);
+                foreach (var claim in BlueprintBook.ClaimsForReview(row))
+                    BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
             }
         }
 
@@ -385,6 +425,8 @@ public static class BlueprintApply
 
         var citations = (reviewedCitations ?? ExtractRequiredLessonCitations(lesson)).ToArray();
         ValidateLessonCitations(citations);
+        var claimEvidence = BlueprintBook.ClaimsForReview(lesson);
+        foreach (var claim in claimEvidence) BlueprintPublicationPolicy.ValidateClaimForPublication(claim);
 
         if (string.IsNullOrWhiteSpace(lessonContent.ContentJson))
             throw new AcademicValidationException("Nội dung bài học không hợp lệ để đồng bộ trích dẫn.");
@@ -424,6 +466,31 @@ public static class BlueprintApply
             reviewedBy = citation.ReviewedBy!.Value,
             reviewedAt = NormalizeUtc(citation.ReviewedAt!.Value),
             note = citation.Note!.Trim()
+        }));
+        root["claimEvidence"] = JsonSerializer.SerializeToNode(claimEvidence.Select(claim => new
+        {
+            blockId = claim.BlockId,
+            claimText = claim.ClaimText,
+            machineResult = claim.MachineResult,
+            claim.AcademicGateStatus,
+            claim.MachineVerificationStatus,
+            claim.HumanReviewStatus,
+            reviewerDecision = claim.ReviewerDecision,
+            sourceId = claim.SourceId,
+            sourceReference = claim.SourceReference!.Trim(),
+            sourcePage = claim.SourcePage!.Trim(),
+            sourceExcerpt = claim.SourceExcerpt!.Trim(),
+            reviewedBy = claim.ReviewedBy!.Value,
+            reviewedAt = NormalizeUtc(claim.ReviewedAt!.Value),
+            note = claim.Note!.Trim(),
+            origin = claim.Origin,
+            verificationStatus = claim.VerificationStatus,
+            providerName = claim.ProviderName,
+            modelName = claim.ModelName,
+            providerVersion = claim.ProviderVersion,
+            confidence = claim.Confidence,
+            evidencePointers = claim.EvidencePointers,
+            reviewHistory = claim.ReviewHistory
         }));
         return root.ToJsonString();
     }
