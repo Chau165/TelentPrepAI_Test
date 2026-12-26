@@ -700,9 +700,16 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
         coverage = coverage_audit(manifest, candidates)
         blockers.extend(f"source_coverage:{b}" for b in coverage["blockers"])
         plan = build_coverage_plan(chapters or [], [manifest])
+        for conflict in plan["conflicts"]:
+            if conflict["code"] == "MISSING_INSTRUCTION":
+                blockers.append(f"obligation:MISSING_INSTRUCTION:{conflict['topic']}")
+            elif conflict["code"] == "WRONG_INSTRUCTIONAL_OWNER":
+                blockers.append(f"obligation:WRONG_INSTRUCTIONAL_OWNER:{conflict['source_item_id']}")
+        system_examples = {ob["source_item_id"] for ob in plan["obligations"]
+                           if ob.get("instructional_topic") == "hệ phương trình" and ob["kind"] == "WORKED_EXAMPLE"}
         obligation_audit = audit_obligations(plan, pages or [])
         for row in obligation_audit["rows"]:
-            if row["obligation_type"] == "quiz" and row["status"] not in ("EXACT", "EQUIVALENT_VERIFIED"):
+            if (row["obligation_type"] == "quiz" or row["source_item_id"] in system_examples) and row["status"] not in ("EXACT", "EQUIVALENT_VERIFIED"):
                 msg = f"obligation:{row['status']}:{row['kind']}-{row['label'] or row['source_item_id']}:{row['reason']}"
                 if msg not in blockers:
                     blockers.append(msg)

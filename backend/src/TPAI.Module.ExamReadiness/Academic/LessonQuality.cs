@@ -183,7 +183,8 @@ public static class LessonQuality
                 Add("UNITS","Kiểm tra hệ số nghìn đồng","REVIEW");
             try
             {
-                foreach (var (code, claim) in GradeNineMath.Errors(text)) Add(code,claim);
+                foreach (var (code, claim) in GradeNineMath.Errors(text))
+                    Add(code, claim, code == "ARITHMETIC_UNVERIFIED" ? "REVIEW" : "BLOCKER");
             }
             catch (RegexMatchTimeoutException) { Add("LIMIT","Biểu thức quá phức tạp"); }
         }

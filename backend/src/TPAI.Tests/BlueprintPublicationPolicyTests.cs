@@ -48,9 +48,10 @@ public sealed class BlueprintPublicationPolicyTests
             BlueprintPublicationPolicy.RequireBookGateNotBlocked("NEEDS_REVIEW", "ACADEMIC_BLOCKED"));
 
         using var blocked = System.Text.Json.JsonDocument.Parse(
-            """{"id":"bk_a","status":"ready","metadata":{"academic_status":"BLOCKED","academic_gate":"ACADEMIC_BLOCKED"}}""");
-        Assert.Throws<AcademicValidationException>(() =>
+            """{"id":"bk_a","status":"ready","metadata":{"academic_status":"BLOCKED","academic_gate":"ACADEMIC_BLOCKED","academic_blockers":["source_coverage:partial:WORKED_EXAMPLE-2"]}}""");
+        var error = Assert.Throws<AcademicValidationException>(() =>
             BlueprintBook.RequireBookGateNotBlocked(blocked.RootElement));
+        Assert.Contains("source_coverage:partial:WORKED_EXAMPLE-2", error.Message);
         using var open = System.Text.Json.JsonDocument.Parse(
             """{"id":"bk_a","status":"ready","metadata":{"academic_status":"NEEDS_REVIEW"}}""");
         BlueprintBook.RequireBookGateNotBlocked(open.RootElement);

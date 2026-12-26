@@ -58,6 +58,22 @@ public sealed class BlueprintReviewPolicyTests
     }
 
     [Fact]
+    public void Quality_note_does_not_require_reapproving_exact_claims_or_clear_unknown_claims()
+    {
+        var text = string.Concat(Enumerable.Repeat("Hàm số bậc hai có dạng y = ax² với a ≠ 0. ", 5));
+        var lesson = Lesson([TextBlock("b1", text)], matches: [new SourceMatch("b1", 3, text)])
+            with { SchemaVersion = 1, TaxonomyStatus = "PROPOSED" };
+        var edit = lesson with { ReviewNote = "Đã đối chiếu mục hàm số trang 3." };
+        var result = BlueprintBook.Merge([lesson], [edit], ManagerId).Single();
+        Assert.Equal(ManagerId, result.Resolution?.Reviewer);
+        Assert.Equal("PROPOSED", result.TaxonomyStatus);
+        Assert.Null(BlueprintBook.ClaimsForReview(result).Single().ReviewedBy);
+        var unknown = lesson with { Matches = [] };
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintBook.Merge([unknown], [unknown with { ReviewNote = edit.ReviewNote }], ManagerId));
+    }
+
+    [Fact]
     public void ExactSourceTextIsAutomaticallyCheckedWithoutHumanRecord()
     {
         var text = "Hàm số bậc hai có dạng y = ax² với a ≠ 0 được dùng làm ví dụ.";

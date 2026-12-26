@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any, Iterable
 
-from .source_manifest import distinctive_tokens, norm_match
+from .source_manifest import distinctive_tokens, norm_match, required_tokens, instructional_topic, required_topics, teaches_topic
 
 COVERAGE_PLAN_VERSION = "source-coverage-plan-v1"
 
@@ -45,6 +45,9 @@ def parse_atomic_subparts(quote: str, kind: str) -> list[str]:
             return [raw, m.group(1).strip()]
         return [raw]
     if kind == "WORKED_EXAMPLE":
+        # Existing v2 manifests may end mid-row of the following process table.
+        # Keep the original span and tokens; the table header isn't a worked assertion.
+        raw = re.split(r"(?<=[.!?])\s+Quy trình mô hình hóa\s+Bước\s+Thao tác\s+1\b", raw, maxsplit=1)[0]
         # Split distinct worked assertions (e.g. "Điểm M(2;2) ... Điểm N(2;3) ...")
         sents = [s.strip() for s in _SENTENCE_SPLIT_RE.split(raw) if s.strip()]
         return sents if len(sents) >= 2 else [raw]
@@ -112,6 +115,7 @@ def build_coverage_plan(
     taxonomy_mappings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a deterministic versioned Source Coverage Plan before page generation."""
+    manifests = list(manifests or [])
     ch_list = list(chapters or [])
     ch_by_id = {str(_chapter_field(c, "id", "")): c for c in ch_list}
     item_owners = _build_item_index(ch_list)
@@ -123,6 +127,9 @@ def build_coverage_plan(
 
     obligations: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
+    for topic in sorted(required_topics(manifests)):
+        if not any(teaches_topic(ch, topic) for ch in ch_list):
+            conflicts.append({"code": "MISSING_INSTRUCTION", "topic": topic})
     seen_item_ids: set[str] = set()
 
     for manifest in manifests or []:
@@ -138,6 +145,9 @@ def build_coverage_plan(
             seen_item_ids.add(item_id)
             owners = item_owners.get(item_id) or []
             owner_cid = owners[0] if owners else ""
+            topic = instructional_topic(item)
+            if topic and not teaches_topic(ch_by_id.get(owner_cid, {}), topic):
+                conflicts.append({"code": "WRONG_INSTRUCTIONAL_OWNER", "source_item_id": item_id})
             if len(owners) > 1:
                 conflicts.append({
                     "code": "MULTIPLE_OWNERS",
@@ -174,11 +184,12 @@ def build_coverage_plan(
                 "subparts": subparts,
                 "givens": _extract_givens(item),
                 "requested_outputs": _required_outputs(item, answer_item),
-                "required_tokens": list(item.get("required_tokens") or []),
+                "required_tokens": required_tokens(item),
                 "answer_item_id": str((answer_item or {}).get("id") or ""),
                 "answer_quote": str((answer_item or {}).get("quote") or ""),
                 "owner_chapter_id": owner_cid,
                 "planned_page_id": planned_page_id,
+                **({"instructional_topic": topic} if topic else {}),
                 "skill_candidates": skill_candidates,
                 "skill_mapping_status": mapping_status,
                 "required": bool(item.get("required", kind != "DEFINITION")),
@@ -266,6 +277,7 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
     containing a question linked to that source_item_id — lesson prose is never enough.
     """
     page_list = list(pages or [])
+    chapter_by_page = {_page_field(p, "id"): _page_field(p, "chapter_id") for p in page_list}
     all_block_texts: list[tuple[str, str, str, str]] = []  # (page_id, block_id, block_type, norm_text)
     quiz_questions: list[tuple[str, str, dict[str, Any]]] = []  # (page_id, block_id, q_dict)
 
@@ -281,7 +293,10 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             if bstatus in ("error", "pending"):
                 continue
             blob = json.dumps(payload, ensure_ascii=False, default=str)
-            all_block_texts.append((pid, bid, btype, norm_match(blob)))
+            # Inline TeX delimiters and spacing are presentation, not arithmetic
+            # parentheses. Preserve the latter when comparing worked assertions.
+            prose = re.sub(r"\\{1,2}(?:[()]|(?= ))", "", blob)
+            all_block_texts.append((pid, bid, btype, norm_match(prose)))
             if btype == "quiz" and isinstance(payload, dict):
                 for q in payload.get("questions") or []:
                     if isinstance(q, dict):
@@ -291,11 +306,13 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
     for ob in plan.get("obligations") or []:
         sid = ob["source_item_id"]
         ob_type = ob["obligation_type"]
+        owned = bool(ob.get("instructional_topic"))
         if ob_type == "quiz":
             matched_qs = [
                 (pid, bid, q)
                 for pid, bid, q in quiz_questions
-                if sid in (q.get("source_item_ids") or []) or q.get("source_item_id") == sid
+                if (sid in (q.get("source_item_ids") or []) or q.get("source_item_id") == sid)
+                and (not owned or chapter_by_page.get(pid) == ob["owner_chapter_id"])
             ]
             if not matched_qs:
                 rows.append({
@@ -341,13 +358,17 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             continue
 
         # Exposition obligation: inspect non-quiz (or all) blocks, requiring ALL subparts.
-        combined_norm = " ".join(txt for _p, _b, _t, txt in all_block_texts)
+        texts = all_block_texts
+        if owned:
+            texts = [row for row in texts if chapter_by_page.get(row[0]) == ob["owner_chapter_id"]
+                     and row[2] in {"section", "text", "example"}]
+        combined_norm = " ".join(txt for _p, _b, _t, txt in texts)
         quote_norm = norm_match(ob.get("quote") or "")
         needed = _filter_need_tokens(ob.get("required_tokens") or [])
         subparts = ob.get("subparts") or []
         best_ptr = ""
         best_hits = -1
-        for pid, bid, _bt, txt in all_block_texts:
+        for pid, bid, _bt, txt in texts:
             hits = sum(1 for t in needed if _token_present(t, txt))
             if hits > best_hits:
                 best_hits = hits

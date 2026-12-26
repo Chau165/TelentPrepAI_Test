@@ -30,6 +30,7 @@ _SECTION_STOP_RE = re.compile(
     r"(?im)^\s*(?:(?:Lưu\s*ý|Sai\s*lầm\s+(?:thường|hay)\s+gặp|Giới\s*hạn\s+mô\s*hình|Ghi\s*nhớ|"
     r"Đáp\s*án\s+kèm\s+lập\s+luận|Đáp\s*án\s+và\s+(?:đối\s+chiếu|rubric)|Đáp\s*án\s+đúng|"
     r"Kết\s*quả\s+mong\s+đợi|Quy\s*tắc\s+kiểm\s+thử|Các\s+kỹ\s+năng\s+đề\s+xuất|"
+    r"Quy trình mô hình hóa(?=\s+Bước\s+Thao tác\s+1\b)|"
     r"Phân\s*loại\s+dữ\s*liệu|Nguồn\s+kiến\s+thức|Nguồn\s+thông\s+tin)\s*[:\r\n]?|"
     r"(?:Đáp\s*án\s+chuẩn|Answer\s+key|Kiểm\s+tra\s+lỗi|Failure\s+traps|"
     r"Quy\s*tắc|Mục\s+tiêu|Kỹ\s+năng|Kiến\s+thức|Grammar\s+note)\s*[:\r\n])"
@@ -57,9 +58,16 @@ _VI_STOPWORDS = {
 
 def norm_match(value: Any) -> str:
     """Chuẩn hóa để so khớp: bỏ khoảng trắng, gộp ký hiệu, xử lý phân tách nghìn/nghìn."""
-    text = unicodedata.normalize("NFKC", str(value or ""))
+    # NFKC làm mất số mũ (2² → 22). Giữ phép lũy thừa trước khi chuẩn hóa.
+    text = unicodedata.normalize("NFKC", str(value or "").replace("²", "^2").replace("³", "^3"))
+    # Payload có thể là chuỗi LaTeX gốc hoặc JSON đã escape dấu gạch chéo.
+    text = re.sub(r"\\{1,2}times(?![a-zA-Z])", "×", text)
+    text = re.sub(r"\\{1,2}neq?(?![a-zA-Z])", "!=", text)
+    # Only a signed atom can lose numerator braces without changing precedence.
+    text = re.sub(r"\\{1,2}[dt]?frac\s*\{\s*([+−-]?\s*[a-zA-Z0-9]+)\s*\}\s*\{([a-zA-Z0-9 ]+)\}",
+                  r"\1/(\2)", text)
     text = text.replace("\\Omega", "Ω").replace("\\text", "")
-    text = text.replace("−", "-").replace("–", "-").replace("²", "^2").replace("³", "^3")
+    text = text.replace("−", "-").replace("–", "-")
     text = text.replace("≠", "!=")
     text = re.sub(r"\s+", "", text)
     # Dấu chấm phân tách nghìn kiểu VN (1.080.000) trước khi xử lý thập phân.
@@ -452,9 +460,21 @@ def required_items(manifest: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [i for i in manifest.get("items", []) if i.get("required")]
 
 
+def required_tokens(item: dict[str, Any]) -> list[str]:
+    givens = list(item.get("required_tokens") or [])
+    # Manifest v2 cũ lưu số mũ đã bị NFKC làm phẳng. Chỉ phục hồi từ trích đoạn gốc.
+    quote = item.get("quote") or ""
+    if "²" in quote or "³" in quote:
+        for token in distinctive_tokens(quote):
+            flat = token.replace("^2", "2").replace("^3", "3")
+            if flat != token and flat in givens and token not in givens:
+                givens[givens.index(flat)] = token
+    return givens
+
+
 def _item_status(item: dict[str, Any], candidates_norm: list[tuple[str, str]]) -> dict[str, Any]:
     quote_norm = norm_match(item.get("quote", ""))
-    givens = list(item.get("required_tokens") or [])
+    givens = required_tokens(item)
     expected = list(item.get("expected_tokens") or [])
     best: dict[str, Any] | None = None
     rank = {"MISSING": 0, "PARTIAL": 1, "SEMANTIC_EQUIVALENT": 2, "EXACT": 3}
@@ -729,6 +749,58 @@ def _content_words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-zà-ỹ0-9]{2,}", str(text or "").casefold()) if w not in _VI_STOPWORDS and not w.isdigit()}
 
 
+# Require instructional evidence for recognizable source problems, independently
+# of chapter titles, estimates, or the number of topics grouped in one lesson.
+_TOPIC_PATTERNS = {
+    "hệ phương trình": r"\b(?:hệ (?:hai |2 )?(?:phương trình|bậc nhất|hai ẩn|2 ẩn)|(?:lập|giải) hệ|systems? of (?:linear )?equations)\b",
+    "phương trình bậc hai": r"phương trình (?:bậc (?:hai|2)|quadratic)|biệt thức|delta|Δ|quadratic equation|x[²^2].*=\s*0",
+    "hàm số và đồ thị": r"hàm số|đồ thị|parabol|bảng giá trị|y\s*=\s*[\d.,a]*x(?:²|\^2)|quadratic function",
+    "Vi-ét": r"vi[\s–-]?ét|vi[eè]te|tổng.{0,25}tích.{0,25}nghiệm",
+}
+
+
+def instructional_topic(item: dict[str, Any]) -> str:
+    if item.get("kind") not in {"EXERCISE", "WORKED_EXAMPLE"} or not item.get("required"):
+        return ""
+    quote = item.get("quote", "")
+    # Include the paired answer when the application states only the givens.
+    text = norm_match(" ".join([quote, *(item.get("expected_tokens") or [])]))
+    equations = re.findall(r"(\d*)x([+-]\d*)y=-?\d+", text)
+    if len(set(equations)) >= 2:
+        return "hệ phương trình"
+    if re.search(r"x\^2[+-]\d*x[+-]\d+=0", text):
+        return "phương trình bậc hai"
+    if re.search(r"y=[\d.,a]*x\^2", text):
+        return "hàm số và đồ thị"
+    return ""
+
+
+def teaches_topic(chapter: Any, topic: str, *, require_skill: bool = True) -> bool:
+    def relevant(text: str) -> bool:
+        return bool(re.search(_TOPIC_PATTERNS[topic], text, re.I))
+
+    if not any(relevant(obj) for obj in _chapter_field(chapter, "learning_objectives", []) or []):
+        return False
+    taxonomy = _chapter_field(chapter, "taxonomy")
+    if taxonomy is None:
+        return not require_skill
+    return any(_chapter_field(skill, "name") and _chapter_field(skill, "objectives")
+               and relevant(" ".join([_chapter_field(skill, "name"), *_chapter_field(skill, "objectives")]))
+               for skill in _chapter_field(taxonomy, "skills", []) or [])
+
+
+def required_topics(manifests: Iterable[dict[str, Any]]) -> set[str]:
+    topics = set()
+    for manifest in manifests:
+        for item in required_items(manifest):
+            topic = instructional_topic(item)
+            if topic:
+                topics.add(topic)
+                if re.search(r"vi[\s–-]?ét", item.get("quote", ""), re.I):
+                    topics.add("Vi-ét")
+    return topics
+
+
 def assign_canonical_owners(
     chapters: Iterable[Any],
     manifests: Iterable[dict[str, Any]],
@@ -762,7 +834,10 @@ def assign_canonical_owners(
             item_words = _content_words(item_text)
             item_tokens = [norm_match(t) for t in (item.get("required_tokens") or []) if len(str(t)) >= 3]
             scored: list[tuple[int, str, str]] = []
+            topic = instructional_topic(item)
             for ch in eligible:
+                if topic and not teaches_topic(ch, topic, require_skill=False):
+                    continue
                 cid = str(_chapter_field(ch, "id", ""))
                 title = str(_chapter_field(ch, "title", ""))
                 objs = " ".join(str(o) for o in (_chapter_field(ch, "learning_objectives", []) or []))
@@ -775,7 +850,7 @@ def assign_canonical_owners(
                 for tok in item_tokens:
                     if tok in ch_norm:
                         score += 3
-                scored.append((score, cid, title))
+                scored.append((score + int(bool(topic)), cid, title))
             scored.sort(key=lambda t: (-t[0], t[1]))
             if not scored or scored[0][0] <= 0:
                 conflicts.append({"item_id": item["id"], "kind": item["kind"], "label": item.get("label", ""), "reason": "NO_AFFINITY"})

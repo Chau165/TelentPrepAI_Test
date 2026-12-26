@@ -81,6 +81,19 @@ public static partial class BlueprintReviewPolicy
         "COVERAGE_ASSESSMENT"
     };
 
+    // A lesson note resolves quality warnings only. Claims, citations and source
+    // coverage still have their own gates at approval and publication.
+    internal static bool HasQualityBlocker(BlueprintLesson lesson, bool provenanceV2)
+    {
+        var report = LessonQuality.Review(lesson, provenanceV2);
+        if (lesson.SchemaVersion == 0) return report.State == "BLOCKED";
+        if (report.Issues.Any(i => i.Severity == "BLOCKER" && !SubsumedQualityCodes.Contains(i.Code)))
+            return true;
+        var claims = BlueprintBook.ClaimsForReview(lesson);
+        return claims.Length == 0 || claims.Any(c => ClassifyClaim(c).Category is
+            BlueprintReviewCategories.Blocking or BlueprintReviewCategories.NeedsReview);
+    }
+
     [GeneratedRegex(@"(?i)(điểm chuẩn|chỉ tiêu tuyển sinh|quy chế tuyển sinh|phương thức tuyển sinh|điểm xét tuyển|điều kiện xét tuyển|tuyển sinh lớp|kỳ thi tuyển sinh)")]
     private static partial Regex RegulationClaimRegex();
 

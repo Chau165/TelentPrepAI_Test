@@ -417,6 +417,29 @@ async def test_cyclic_concepts_reject_the_plan(monkeypatch) -> None:
         )
 
 
+@pytest.mark.asyncio
+async def test_last_cycle_repair_is_checked_and_names_the_chapters(monkeypatch):
+    bad = {"chapters": [{"title": "Alpha", "prerequisites": ["Beta"]},
+                        {"title": "Beta", "prerequisites": ["Alpha"]}]}
+    good = {"chapters": [{"title": "Alpha"}, {"title": "Beta", "prerequisites": ["Alpha"]}]}
+    agent = SpineSynthesizer(max_rounds=1)
+    attempts = []
+
+    async def draft(**kwargs):
+        return bad
+
+    async def revise(**kwargs):
+        attempts.append(kwargs["critique"]["issues"][0])
+        return good if len(attempts) == 3 else bad
+
+    monkeypatch.setattr(agent, "_draft", draft)
+    monkeypatch.setattr(agent, "_revise", revise)
+    spine = await agent.synthesize(book_id="bk_cycle", proposal=_proposal(), exploration=None)
+    assert len(attempts) == 3
+    assert all("Alpha" in msg and "Beta" in msg for msg in attempts)
+    assert spine.chapters[1].prerequisite_ids == [spine.chapters[0].id]
+
+
 def test_coerce_chapters_skips_unusable_entries() -> None:
     raw: list[Any] = [
         "just a string",

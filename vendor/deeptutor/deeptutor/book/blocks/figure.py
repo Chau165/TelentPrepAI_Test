@@ -14,6 +14,8 @@ the book engine can retry, instead of baking a broken figure into the book.
 from __future__ import annotations
 
 import logging
+import re
+from decimal import Decimal
 from typing import Any
 
 from deeptutor.services.keypool import primary_api_key
@@ -23,6 +25,49 @@ from ._prompts import get_book_prompt, load_book_prompts
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 logger = logging.getLogger(__name__)
+
+
+def _parabola_table(focus: str) -> str | None:
+    """Plot only an explicit y=ax² and a symmetric, consecutive integer table."""
+    text = focus.replace("−", "-")
+    if len(re.findall(r"\by\s*=", text, re.I)) != 1:
+        return None
+    match = re.search(
+        r"\by\s*=\s*(-?\d{1,3}(?:[.,]\d{1,3})?)\s*x(?:²|\^2)\s+với\s+x\s*=\s*"
+        r"(-?\d(?:,\s+-?\d){2,8})(?=\s*(?:;|$|\.$))", text, re.I)
+    if not match:
+        return None
+    a = Decimal(match[1].replace(",", "."))
+    xs = [int(x) for x in match[2].split(",")]
+    radius = len(xs) // 2
+    if not a or xs != list(range(-radius, radius + 1)):
+        return None
+    # One affine mapping for table, axes, curve and point markers. For a
+    # quadratic Bezier, midpoint = (start + 2*control + end)/4.
+    origin = 364 if a > 0 else 140
+    rise = 200 if a > 0 else -200
+    end = origin - rise
+    elements = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 420">',
+        '<g font-size="15" text-anchor="middle" fill="currentColor">',
+        f'<text x="350" y="24">y = {match[1]}x²</text>',
+        '<text x="36" y="56">x</text><text x="36" y="82">y</text>',
+        f'<path d="M52 {origin}H660 M350 110V390" stroke="currentColor" fill="none"/>',
+        f'<text x="674" y="{origin+5}">x</text><text x="350" y="104">y</text>',
+        f'<text x="334" y="{origin+17}">O</text>',
+        f'<path d="M90 {end} Q350 {origin+rise} 610 {end}" stroke="#2463bd" stroke-width="3" fill="none"/>',
+    ]
+    for x in xs:
+        px = 350 + 260*x/radius
+        py = origin - rise*(x/radius)**2
+        y = format(a*x*x, "f").replace(".", ",")
+        elements.extend([
+            f'<text x="{px:g}" y="56">{x}</text><text x="{px:g}" y="82">{y}</text>',
+            f'<circle cx="{px:g}" cy="{py:g}" r="4" fill="#b54708"/>',
+        ])
+        if x:
+            elements.append(f'<text x="{px:g}" y="{py-12}">({x}; {y})</text>')
+    return "".join(elements) + "</g></svg>"
 
 
 class FigureGenerator(BlockGenerator):
@@ -37,6 +82,18 @@ class FigureGenerator(BlockGenerator):
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
         variant = str(params.get("variant") or "diagram")
         focus = str(params.get("focus") or "")
+        plot = _parabola_table(focus)
+        if plot:
+            from deeptutor.agents.visualize.utils import validate_visualization
+            from ..integrity import interactive_safety
+
+            valid, error = validate_visualization(plot, "svg")
+            safe, reasons = interactive_safety(plot, "svg")
+            if not valid or not safe:
+                raise GenerationFailure(f"Invalid plotted SVG: {error or reasons}")
+            return ({"render_type": "svg", "code": {"language": "svg", "content": plot},
+                     "description": focus, "chart_type": "parabola"}, [],
+                    {"academic_status": "NEEDS_REVIEW", "plot_method": "quadratic_table"})
         prompts = load_book_prompts("figure", ctx.language)
 
         history_lines: list[str] = []

@@ -140,7 +140,7 @@ class SpineSynthesizer(BookAgent):
         if source_manifests is None and exploration is not None:
             source_manifests = list(getattr(exploration, "source_manifests", []) or [])
         if source_manifests:
-            from ..source_manifest import render_manifest_block
+            from ..source_manifest import render_manifest_block, required_topics
 
             chunks_block = (
                 chunks_block
@@ -148,6 +148,15 @@ class SpineSynthesizer(BookAgent):
                 "MUST be covered by a chapter; preserve all givens, requested outputs and units]\n"
                 + render_manifest_block(source_manifests)
             )
+            topics = sorted(required_topics(source_manifests))
+            if topics:
+                proposal_block += (
+                    "\nMandatory instructional topics from the PDF: " + "; ".join(topics)
+                    + ". For EACH topic explicitly name it in chapter learning_objectives AND "
+                    "taxonomy.skills with grounded objectives. Teach the methods and worked examples "
+                    "before the corresponding exercise. Keep all topics on revision. Group related topics "
+                    "where appropriate; estimated chapter count is flexible."
+                )
 
         # ── Round 1: Draft ─────────────────────────────────────────────
         draft = await self._draft(
@@ -186,8 +195,8 @@ class SpineSynthesizer(BookAgent):
                 if on_round:
                     await _maybe_await(on_round(f"revise_{round_idx}", current))
 
-        last_error: ValueError | None = None
-        for attempt in range(3):
+        # Validate the original draft and each of at most three revisions.
+        for attempt in range(4):
             try:
                 return self._materialise(
                     book_id=book_id,
@@ -200,7 +209,8 @@ class SpineSynthesizer(BookAgent):
                 # Bản nháp vẫn không hợp lệ (chu trình/tiên quyết ngữ nghĩa):
                 # cho LLM sửa tường minh với lỗi cụ thể, tối đa 3 lượt.
                 # Không lặng lẽ xóa cạnh hay giữ thứ tự sai như hành vi cũ.
-                last_error = exc
+                if attempt == 3:
+                    raise
                 revised = await self._revise(
                     proposal_block=proposal_block,
                     draft=current,
@@ -211,8 +221,7 @@ class SpineSynthesizer(BookAgent):
                 if on_round:
                     await _maybe_await(on_round(f"revise_materialise_{attempt}", revised))
                 current = revised
-        assert last_error is not None
-        raise last_error
+        raise AssertionError("unreachable")
 
     # ------------------------------------------------------------------ #
     # Round helpers
@@ -255,7 +264,7 @@ class SpineSynthesizer(BookAgent):
         user_prompt = user_template.format(
             proposal_block=proposal_block,
             exploration_summary=exploration_summary,
-            draft_block=_clip(_safe_json(draft), 4500),
+            draft_block=_clip(_safe_json(draft), 16000),
         )
         result = await self._call_json(
             system_prompt=system_prompt,
@@ -280,7 +289,7 @@ class SpineSynthesizer(BookAgent):
         user_prompt = user_template.format(
             proposal_block=proposal_block,
             critique_block=_clip(_safe_json(critique), 2400),
-            draft_block=_clip(_safe_json(draft), 4500),
+            draft_block=_clip(_safe_json(draft), 16000),
         )
         return await self._call_json(
             system_prompt=system_prompt,
@@ -392,8 +401,16 @@ class SpineSynthesizer(BookAgent):
 
         # ── Gán duy nhất một chương chủ sở hữu cho từng mục nguồn ──────
         if source_manifests:
-            from ..source_manifest import anchor_for_item, assign_canonical_owners
+            from ..source_manifest import anchor_for_item, assign_canonical_owners, required_topics, teaches_topic
 
+            missing = [topic for topic in sorted(required_topics(source_manifests))
+                       if not any(teaches_topic(ch, topic) for ch in chapters if ch.content_type != ContentType.OVERVIEW)]
+            if missing:
+                raise ValueError(
+                    "Missing PDF topics: " + "; ".join(missing) +
+                    ". Preserve existing topics and add explicit learning_objectives and taxonomy.skills "
+                    "with objectives for each missing topic, including its worked examples and exercises."
+                )
             ownership = assign_canonical_owners(chapters, source_manifests)
             owner_lookup = {
                 iid: meta["primary_owner_chapter_id"]
@@ -902,8 +919,9 @@ def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chap
             path.append(i)
             i = next(j for j in range(n) if indeg[j] and i in chapter_adj[j])
         raise ValueError("Chapter cycle: " + " -> ".join(
-            chapters[j].id for j in reversed(path[path.index(i):] + [i])
-        ))
+            f"{chapters[j].id} ({chapters[j].title})" for j in reversed(path[path.index(i):] + [i])
+        ) + ". Align chapter prerequisites and concept edges: depends_on goes from prerequisite src "
+            "to dependent dst. Use exact earlier chapter titles. Preserve all required topics and skills.")
     return [chapters[i] for i in ordered]
 
 

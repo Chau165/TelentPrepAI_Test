@@ -131,6 +131,11 @@ def validate_quiz_question_grounding(
         _add("EMPTY_QUESTION", "Câu hỏi rỗng.")
     if not ans:
         _add("EMPTY_ANSWER", "Thiếu đáp án chuẩn.")
+    if qtype == "fill_in_blank" and ans and re.search(
+        r"_{2,}\s*[;,.]\s*(?:kết quả(?: này)?|đáp án)\s+(?:là|bằng)\s*\$?"
+        + re.escape(ans.strip("$")) + r"\$?\s*[.!]?\s*$", stem, re.I
+    ):
+        _add("ANSWER_IN_STEM", "Đề điền khuyết đã ghi sẵn đáp án ngay sau chỗ trống.")
 
     if _UNSOLVABLE_RE.search(stem) or _UNSOLVABLE_RE.search(ans) or _UNSOLVABLE_RE.search(expl):
         _add("SELF_REPORTED_UNSOLVABLE", "Câu hỏi hoặc đáp án tự khai báo thiếu dữ kiện / chưa thể giải.")

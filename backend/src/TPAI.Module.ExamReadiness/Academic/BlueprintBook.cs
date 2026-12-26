@@ -505,7 +505,7 @@ public static class BlueprintBook
             if (reviewer.HasValue && !string.IsNullOrWhiteSpace(next.ReviewNote) && !coverageEdit &&
                 !taxonomyReviewRequested && !skillPrerequisiteReviewRequested)
             {
-                if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || LessonQuality.Review(updated, provenanceV2).State == "BLOCKED")
+                if (contentChanged || changed.Count > 0 || !NonEmpty(next.ReviewNote, 1500) || BlueprintReviewPolicy.HasQualityBlocker(updated, provenanceV2))
                     throw new AcademicValidationException("Lưu sửa đổi và xử lý lỗi chặn trước khi ghi nhận rà soát.");
                 updated = updated with { Resolution = new(reviewer.Value, DateTime.UtcNow, next.ReviewNote.Trim()) };
             }
@@ -649,8 +649,11 @@ public static class BlueprintBook
             !bookPayload.TryGetProperty("metadata", out var metadata) ||
             metadata.ValueKind != JsonValueKind.Object)
             return;
+        var blocker = metadata.TryGetProperty("academic_blockers", out var codes) &&
+            codes.ValueKind == JsonValueKind.Array && codes.GetArrayLength() > 0 &&
+            codes[0].ValueKind == JsonValueKind.String ? codes[0].GetString() : null;
         BlueprintPublicationPolicy.RequireBookGateNotBlocked(
-            Field(metadata, "academic_status"), Field(metadata, "academic_gate"));
+            Field(metadata, "academic_status"), Field(metadata, "academic_gate"), blocker);
     }
 
     private static bool IsSpineAlreadyConfirmedUpstream(DeepTutorSpineContract spine, JsonElement bookPayload)
