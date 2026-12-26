@@ -102,4 +102,111 @@ public sealed class BlueprintTaxonomyResolverTests
         Assert.Throws<AcademicValidationException>(() => TaxonomyResolver.ResolveDomain(subjectId, "Đại số", [domain, duplicate]));
         Assert.Throws<AcademicValidationException>(() => TaxonomyResolver.ResolveTopic(Guid.NewGuid(), "Phương trình", [topic]));
     }
+
+    [Fact]
+    public void Explicit_producer_taxonomy_on_chapter_is_read_and_keeps_legacy_spine_skill_fallback()
+    {
+        using var page = JsonDocument.Parse("""
+        {"id":"p1","book_id":"b1","chapter_id":"c1","title":"Mạch điện","learning_objectives":["Phân tích sơ đồ mạch điện"],"blocks":[]}
+        """);
+        using var chapter = JsonDocument.Parse("""
+        {"id":"c1","title":"Mạch điện","learning_objectives":["Phân tích sơ đồ mạch điện"],"taxonomy":{"domain":"Vật lý","topic":"Mạch điện","skills":[{"name":"Đọc sơ đồ mạch","objectives":["Nhận biết ký hiệu linh kiện"]}]}}
+        """);
+        using var spine = JsonDocument.Parse("{}");
+        var pageTaxonomy = typeof(BlueprintBook).GetMethod("PageTaxonomy", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var proposal = (BlueprintTaxonomyProposal)pageTaxonomy.Invoke(null,
+            [page.RootElement, chapter.RootElement, "Khoa học tự nhiên", "kb-physics", spine.RootElement])!;
+
+        Assert.Equal("Vật lý", proposal.Domain);
+        Assert.Equal("Mạch điện", proposal.Topic);
+        Assert.Equal("Đọc sơ đồ mạch", Assert.Single(proposal.Skills).Name);
+        Assert.Equal("Phân tích sơ đồ mạch điện", Assert.Single(proposal.Objectives));
+        Assert.Equal("PROPOSED", proposal.ResolutionStatus);
+    }
+
+    [Fact]
+    public void Explicit_taxonomy_from_updated_page_contract_is_valid_but_legacy_taxonomy_is_not_fabricated()
+    {
+        using var chapter = JsonDocument.Parse("""
+        {"id":"c1","title":"Mạch điện","learning_objectives":["Phân tích sơ đồ mạch điện"]}
+        """);
+        using var page = JsonDocument.Parse("""
+        {"id":"p1","book_id":"b1","chapter_id":"c1","title":"Mạch điện","learning_objectives":["Phân tích sơ đồ mạch điện"],"taxonomy":{"domain":"Vật lý","topic":"Mạch điện","skills":[{"name":"Đọc sơ đồ mạch","objectives":["Nhận biết ký hiệu linh kiện"]}]},"blocks":[]}
+        """);
+        using var legacy = JsonDocument.Parse("""
+        {"id":"p1","book_id":"b1","chapter_id":"c1","title":"Mạch điện","learning_objectives":["Phân tích sơ đồ mạch điện"],"blocks":[]}
+        """);
+        using var spine = JsonDocument.Parse("""
+        {"chapters":[{"id":"c1","title":"Mạch điện","page_ids":["p1"],"learning_objectives":["Phân tích sơ đồ mạch điện"]}]}
+        """);
+
+        var normalizedSpine = DeepTutorContractNormalizer.NormalizeSpine(spine.RootElement, "b1");
+        var taxonomy = typeof(BlueprintBook).GetMethod("PageTaxonomy", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var valid = (BlueprintTaxonomyProposal)taxonomy.Invoke(null,
+            [page.RootElement, chapter.RootElement, "Khoa học tự nhiên", "kb", spine.RootElement])!;
+        var old = (BlueprintTaxonomyProposal)taxonomy.Invoke(null,
+            [legacy.RootElement, chapter.RootElement, "Khoa học tự nhiên", "kb", spine.RootElement])!;
+
+        DeepTutorContractNormalizer.ValidateProposedSpine(normalizedSpine);
+        DeepTutorContractNormalizer.ValidateSpineForConfirmation(normalizedSpine);
+        Assert.Equal("Vật lý", valid.Domain);
+        Assert.Equal("PROPOSED", valid.ResolutionStatus);
+        Assert.Equal("UNRESOLVED", old.ResolutionStatus);
+        Assert.Equal("", old.Domain);
+        Assert.Equal("", old.Topic);
+    }
+
+    [Fact]
+    public void Explicit_taxonomy_deduplicates_spine_skill_fallback_and_invalid_taxonomy_stays_unresolved()
+    {
+        using var page = JsonDocument.Parse("""
+        {"id":"p1","book_id":"b1","chapter_id":"c1","title":"Hàm số","learning_objectives":["Tính giá trị hàm số"],"taxonomy":{"domain":"Đại số","topic":"Hàm số bậc hai","skills":[{"name":"Tính giá trị","objectives":["Thay số vào biểu thức"]}]},"blocks":[]}
+        """);
+        using var chapter = JsonDocument.Parse("""
+        {"id":"c1","title":"Hàm số","learning_objectives":["Tính giá trị hàm số"],"covers":["value"],"taxonomy":{"domain":"Đại số","topic":"Hàm số bậc hai","skills":[{"name":"Tính giá trị","objectives":["Thay số vào biểu thức"]}]}}
+        """);
+        using var spine = JsonDocument.Parse("""
+        {"dependency_evidence":{"nodes":[{"id":"value","label":"Tính giá trị","description":"Thay số vào biểu thức."}]}}
+        """);
+        var pageTaxonomy = typeof(BlueprintBook).GetMethod("PageTaxonomy", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var proposal = (BlueprintTaxonomyProposal)pageTaxonomy.Invoke(null,
+            [page.RootElement, chapter.RootElement, "Toán", "kb-math", spine.RootElement])!;
+
+        Assert.Equal("Tính giá trị", Assert.Single(proposal.Skills).Name);
+        Assert.Equal("Đại số", proposal.Domain);
+
+        using var invalid = JsonDocument.Parse("""
+        {"id":"p2","book_id":"b1","chapter_id":"c1","title":"Hàm số","learning_objectives":["Tính giá trị hàm số"],"taxonomy":{"domain":"","topic":"","skills":[]},"blocks":[]}
+        """);
+        using var emptySpine = JsonDocument.Parse("{}");
+        var unresolved = (BlueprintTaxonomyProposal)pageTaxonomy.Invoke(null,
+            [invalid.RootElement, chapter.RootElement, "Toán", "kb-math", emptySpine.RootElement])!;
+        Assert.Equal("UNRESOLVED", unresolved.ResolutionStatus);
+        Assert.Equal("", unresolved.Domain);
+        Assert.Equal("", unresolved.Topic);
+    }
+
+    [Fact]
+    public void Skills_with_same_name_merge_objectives_and_preserve_both_provenance_sources()
+    {
+        using var page = JsonDocument.Parse("""
+        {"id":"p1","book_id":"b1","chapter_id":"c1","title":"Hàm số","learning_objectives":["Tính giá trị hàm số"],"taxonomy":{"domain":"Đại số","topic":"Hàm số bậc hai","skills":[{"name":"Tính giá trị","objectives":["Thay số vào biểu thức"]}]},"blocks":[]}
+        """);
+        using var chapter = JsonDocument.Parse("""
+        {"id":"c1","title":"Hàm số","learning_objectives":["Tính giá trị hàm số"],"covers":["value"]}
+        """);
+        using var spine = JsonDocument.Parse("""
+        {"dependency_evidence":{"nodes":[{"id":"value","label":"Tính giá trị","description":"Thay số vào biểu thức.","chapter_id":"c1"}]}}
+        """);
+        var pageTaxonomy = typeof(BlueprintBook).GetMethod("PageTaxonomy", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var proposal = (BlueprintTaxonomyProposal)pageTaxonomy.Invoke(null,
+            [page.RootElement, chapter.RootElement, "Toán", "kb-math", spine.RootElement])!;
+        var skill = Assert.Single(proposal.Skills);
+
+        Assert.Equal("EXPLICIT+SPINE_COVERS", skill.Provenance);
+        Assert.Equal(2, skill.Objectives.Length);
+    }
 }

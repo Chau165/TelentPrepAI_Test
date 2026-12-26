@@ -63,6 +63,7 @@ from .models import (
     Block,
     BlockStatus,
     BlockType,
+    AcademicTaxonomyProposal,
     Book,
     BookDepth,
     BookInputs,
@@ -1051,6 +1052,7 @@ class BookEngine:
                     chapter_id=chapter.id,
                     title=chapter.title,
                     learning_objectives=list(chapter.learning_objectives),
+                    taxonomy=chapter.taxonomy,
                     content_type=chapter.content_type,
                     order=chapter.order,
                     status=PageStatus.PENDING,
@@ -1069,6 +1071,9 @@ class BookEngine:
                     page.title = chapter.title
                     page.content_type = chapter.content_type
                     page.learning_objectives = list(chapter.learning_objectives)
+                    changed = True
+                if not independent and page.taxonomy != chapter.taxonomy:
+                    page.taxonomy = chapter.taxonomy
                     changed = True
                 if changed:
                     page.updated_at = time.time()
@@ -2343,6 +2348,7 @@ class BookEngine:
             chapter_id=chapter.id,
             title=chapter.title,
             learning_objectives=list(chapter.learning_objectives),
+            taxonomy=chapter.taxonomy,
             content_type=chapter.content_type,
             order=chapter.order,
             status=PageStatus.PENDING,
@@ -2370,6 +2376,7 @@ class BookEngine:
         title: str | None = None,
         summary: str | None = None,
         learning_objectives: list[str] | None = None,
+        taxonomy: AcademicTaxonomyProposal | None = None,
     ) -> Chapter | None:
         """Edit a chapter's descriptive fields and carry them onto its pages."""
         spine = self.storage.load_spine(book_id)
@@ -2385,17 +2392,23 @@ class BookEngine:
             chapter.summary = summary
         if learning_objectives is not None:
             chapter.learning_objectives = list(learning_objectives)
+        if taxonomy is not None:
+            chapter.taxonomy = taxonomy
 
         for page_id in chapter.page_ids:
             page = self.storage.load_page(book_id, page_id)
             if page is None:
                 continue
+            independent = bool(getattr(page, "section", False))
             changed = False
-            if title is not None and not getattr(page, "section", False):
+            if title is not None and not independent:
                 page.title = chapter.title
                 changed = True
-            if learning_objectives is not None and not getattr(page, "section", False):
+            if learning_objectives is not None and not independent:
                 page.learning_objectives = list(chapter.learning_objectives)
+                changed = True
+            if not independent and page.taxonomy != chapter.taxonomy:
+                page.taxonomy = chapter.taxonomy
                 changed = True
             if changed:
                 page.updated_at = time.time()
@@ -2528,6 +2541,7 @@ class BookEngine:
             chapter_id=chapter.id,
             title=topic,
             learning_objectives=list(chapter.learning_objectives),
+            taxonomy=chapter.taxonomy,
             content_type=content_type,
             status=PageStatus.PENDING,
             order=len(self.storage.list_pages(book_id)),

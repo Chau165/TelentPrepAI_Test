@@ -450,7 +450,8 @@ public static class DeepTutorContractNormalizer
         DeepTutorChapterContract chapter,
         string expectedPageId,
         string expectedBookId,
-        string expectedKnowledgeBase)
+        string expectedKnowledgeBase,
+        JsonElement taxonomyOwner = default)
     {
         var payload = Unwrap(response, "page", "id");
         var id = Text(payload, "id");
@@ -472,6 +473,8 @@ public static class DeepTutorContractNormalizer
             issues.Add(new("TITLE_INVALID", "Tên trang hoặc chương bị thiếu hay vượt giới hạn. Cần kiểm tra đề cương DeepTutor."));
 
         var taxonomy = ReadTaxonomy(payload);
+        if (!taxonomy.Explicit && taxonomyOwner.ValueKind == JsonValueKind.Object)
+            taxonomy = ReadTaxonomy(taxonomyOwner);
         if (!taxonomy.Resolved)
             issues.Add(new("TAXONOMY_UNRESOLVED", "DeepTutor chưa cung cấp Domain, Topic và Skill tường minh, hợp lệ. Cần Quản lý học thuật đối chiếu danh mục chuẩn."));
 

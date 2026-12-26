@@ -45,6 +45,8 @@ from ..models import (
     ConceptGraph,
     ConceptNode,
     ContentType,
+    AcademicTaxonomyProposal,
+    TaxonomySkillProposal,
     ExplorationReport,
     SourceAnchor,
     Spine,
@@ -534,6 +536,29 @@ class SpineSynthesizer(BookAgent):
                 objectives_raw = []
             objectives = [_clip(str(o), 200) for o in objectives_raw if str(o or "").strip()][:6]
 
+            taxonomy_raw = item.get("taxonomy")
+            taxonomy = None
+            if isinstance(taxonomy_raw, dict):
+                skills_raw = taxonomy_raw.get("skills") or []
+                if not isinstance(skills_raw, list):
+                    skills_raw = []
+                skills = [
+                    TaxonomySkillProposal(
+                        name=_clip(str(skill.get("name") or ""), 200),
+                        objectives=[_clip(str(objective), 200)
+                                    for objective in (skill.get("objectives") or [])
+                                    if str(objective or "").strip()][:20]
+                            if isinstance(skill.get("objectives") or [], list) else [],
+                    )
+                    for skill in skills_raw[:20]
+                    if isinstance(skill, dict) and str(skill.get("name") or "").strip()
+                ]
+                taxonomy = AcademicTaxonomyProposal(
+                    domain=_clip(str(taxonomy_raw.get("domain") or ""), 150),
+                    topic=_clip(str(taxonomy_raw.get("topic") or ""), 150),
+                    skills=skills,
+                )
+
             anchors_raw = item.get("source_anchors") or []
             anchors: list[SourceAnchor] = []
             if isinstance(anchors_raw, list):
@@ -592,6 +617,7 @@ class SpineSynthesizer(BookAgent):
             chapter = Chapter(
                 title=title,
                 learning_objectives=objectives,
+                taxonomy=taxonomy,
                 content_type=content_type,
                 source_anchors=anchors,
                 prerequisites=prerequisites,

@@ -27,6 +27,13 @@ draft_system: |
       {
         "title": "简洁章节标题",
         "learning_objectives": ["bullet 1", "bullet 2"],
+        "taxonomy": {
+          "domain": "有依据的具体学科领域；证据不足时为空字符串",
+          "topic": "该领域内的具体主题；证据不足时为空字符串",
+          "skills": [
+            {"name": "可观察的技能", "objectives": ["由来源材料支持的学习目标"]}
+          ]
+        },
         "content_type": "theory | derivation | history | practice | concept",
         "covers": ["<concept node id>", ...],
         "source_anchors": [
@@ -41,6 +48,11 @@ draft_system: |
   原则：
   - 章节数应贴近 ``estimated_chapters``（±1）。
   - 每章必须 cover 至少一个节点；每个节点必须被至少一章覆盖。
+  - Domain、Topic、Skills 和技能目标必须依据来源证据、proposal 的
+    学科/年级、章节范围及其覆盖概念提出；Domain 与 Topic 必须构成有意义
+    的学科层级，技能必须可观察且属于本章。不得猜测缺乏依据的分类、编造
+    canonical ID 或复制无关章节的标签。证据不足时 Domain/Topic 用空字符串，
+    Skills 用空数组。保留现有 learning_objectives，并使技能目标与其一致。
   - 概念节点 id 使用 ``snake_case``，简短且可复用。
   - 概念图中不得出现循环依赖。
   - 与 proposal 标题保持同一语言。

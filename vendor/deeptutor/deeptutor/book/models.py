@@ -263,6 +263,25 @@ class SourceAnchor(BaseModel):
     alias_source: str = ""
 
 
+class TaxonomySkillProposal(BaseModel):
+    """Human-readable skill proposal; canonical IDs belong to the consumer."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(default="", max_length=200)
+    objectives: list[str] = Field(default_factory=list, max_length=20)
+
+
+class AcademicTaxonomyProposal(BaseModel):
+    """Source-grounded taxonomy labels proposed by the spine model."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str = Field(default="", max_length=150)
+    topic: str = Field(default="", max_length=150)
+    skills: list[TaxonomySkillProposal] = Field(default_factory=list, max_length=20)
+
+
 class Chapter(BaseModel):
     """A chapter in the spine. May be expanded into one or more pages."""
 
@@ -271,6 +290,7 @@ class Chapter(BaseModel):
     id: str = Field(default_factory=lambda: _new_id("ch"))
     title: str = ""
     learning_objectives: list[str] = Field(default_factory=list)
+    taxonomy: AcademicTaxonomyProposal | None = Field(default=None, exclude_if=lambda value: value is None)
     content_type: ContentType = ContentType.THEORY
     source_anchors: list[SourceAnchor] = Field(default_factory=list)
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
@@ -506,6 +526,7 @@ class Page(BaseModel):
     chapter_id: str = ""
     title: str = ""
     learning_objectives: list[str] = Field(default_factory=list)
+    taxonomy: AcademicTaxonomyProposal | None = Field(default=None, exclude_if=lambda value: value is None)
     content_type: ContentType = ContentType.THEORY
     status: PageStatus = PageStatus.PENDING
     order: int = 0

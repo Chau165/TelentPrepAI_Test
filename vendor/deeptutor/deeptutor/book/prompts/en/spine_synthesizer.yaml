@@ -13,6 +13,7 @@ draft_system: |
      follow a topological order of concept dependencies.
 
   Output ONLY this JSON shape (no prose, no markdown fences):
+  ``taxonomy`` may be omitted by older integrations; new proposals should provide it.
   {
     "concept_graph": {
       "nodes": [
@@ -29,6 +30,13 @@ draft_system: |
       {
         "title": "concise chapter title",
         "learning_objectives": ["bullet 1", "bullet 2", ...],
+        "taxonomy": {
+          "domain": "specific academic domain proposal or empty string when unsupported",
+          "topic": "specific topic within the domain or empty string when unsupported",
+          "skills": [
+            {"name": "observable skill", "objectives": ["source-grounded learning objective"]}
+          ]
+        },
         "content_type": "theory | derivation | history | practice | concept",
         "covers": ["<concept node id>", ...],
         "source_anchors": [
@@ -52,6 +60,13 @@ draft_system: |
   - Number of chapters should match the proposal's ``estimated_chapters`` (±1).
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
+  - Propose domain, topic, skills, and skill objectives using the source evidence,
+    proposal subject/level, chapter scope, and covered concepts. Domain and topic
+    must form a meaningful subject-specific hierarchy; skills must be observable
+    and specific to this chapter. Do not guess unsupported classifications, invent
+    canonical IDs, or copy labels from unrelated chapters. Use empty domain/topic
+    strings or an empty skills list when the evidence is insufficient. Keep the
+    existing chapter learning_objectives and align skill objectives with them.
   - Use ``snake_case`` ids for concept nodes; keep them short and reusable.
   - Avoid circular dependencies in the concept graph.
   - Use the same language as the proposal title.

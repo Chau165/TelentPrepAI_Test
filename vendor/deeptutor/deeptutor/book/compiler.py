@@ -162,6 +162,8 @@ class BookCompiler:
         exploration: ExplorationReport | None = None,
     ) -> Page:
         """Plan (if needed) and generate every block on *page*."""
+        if page.taxonomy is None:
+            page.taxonomy = chapter.taxonomy
         await stream.book_event(
             "page_compile_started",
             {

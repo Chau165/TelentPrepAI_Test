@@ -34,6 +34,8 @@ from deeptutor.book.models import (
     BookProposal,
     BookStatus,
     Chapter,
+    AcademicTaxonomyProposal,
+    TaxonomySkillProposal,
     ConceptEdge,
     ConceptGraph,
     ConceptNode,
@@ -317,6 +319,55 @@ async def test_stages_advance_in_order_and_persist_each_artefact(
     assert ordering == ["proposal_ready", "exploration_ready", "spine_ready", "overview_ready"]
 
     close_book_bus(book.id)
+
+
+@pytest.mark.asyncio
+async def test_chapter_taxonomy_survives_page_creation_storage_and_api_shape(wired_engine) -> None:
+    engine, storage, _compiler = wired_engine
+    taxonomy = AcademicTaxonomyProposal(
+        domain="Đại số",
+        topic="Phương trình bậc hai một ẩn",
+        skills=[TaxonomySkillProposal(name="Tính biệt thức", objectives=["Tính Δ = b² - 4ac"])],
+    )
+    book = Book(id="bk-taxonomy", title="Toán 9")
+    spine = Spine(book_id=book.id, chapters=[Chapter(
+        id="ch-taxonomy", title="Phương trình bậc hai",
+        learning_objectives=["Giải phương trình bậc hai một ẩn"], taxonomy=taxonomy,
+    )])
+    storage.save_book(book)
+    storage.save_spine(spine)
+
+    pages = await engine.confirm_spine(book_id=book.id, auto_compile=False)
+
+    page = next(item for item in pages if item.chapter_id == "ch-taxonomy")
+    saved = storage.load_page(book.id, page.id)
+    assert saved is not None
+    assert saved.taxonomy == taxonomy
+    api_payload = saved.model_dump(mode="json")
+    assert api_payload["taxonomy"]["domain"] == "Đại số"
+    assert api_payload["taxonomy"]["topic"] == "Phương trình bậc hai một ẩn"
+    assert api_payload["taxonomy"]["skills"][0]["name"] == "Tính biệt thức"
+
+
+@pytest.mark.asyncio
+async def test_chapter_taxonomy_update_refreshes_existing_draft_page_without_replacing_blocks(wired_engine) -> None:
+    engine, storage, _compiler = wired_engine
+    old_block = Block(type=BlockType.TEXT, status=BlockStatus.READY, payload={"body": "Existing lesson body"})
+    page = Page(id="pg-existing", book_id="bk-existing", chapter_id="ch-existing", blocks=[old_block])
+    chapter = Chapter(id="ch-existing", title="Mạch điện", page_ids=[page.id])
+    storage.save_book(Book(id="bk-existing", title="Khoa học tự nhiên"))
+    storage.save_page(page)
+    storage.save_spine(Spine(book_id="bk-existing", chapters=[chapter]))
+    taxonomy = AcademicTaxonomyProposal(domain="Vật lý", topic="Mạch điện", skills=[
+        TaxonomySkillProposal(name="Đọc sơ đồ mạch", objectives=["Nhận biết ký hiệu linh kiện"])
+    ])
+
+    await engine.rename_chapter(book_id="bk-existing", chapter_id=chapter.id, taxonomy=taxonomy)
+
+    refreshed = storage.load_page("bk-existing", page.id)
+    assert refreshed is not None
+    assert refreshed.taxonomy == taxonomy
+    assert refreshed.blocks[0].payload["body"] == "Existing lesson body"
 
 
 def _status_of(storage: FakeStorage, book_id: str, chapter_id: str) -> PageStatus:

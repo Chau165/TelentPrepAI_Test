@@ -24,6 +24,7 @@ from deeptutor.book.errors import BookPausedError
 from deeptutor.book.export import export_filename, render_book_markdown
 from deeptutor.book.models import (
     BlockType,
+    AcademicTaxonomyProposal,
     BookProposal,
     ContentType,
     LearningCapture,
@@ -167,6 +168,7 @@ class UpdateChapterRequest(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     summary: str | None = None
     learning_objectives: list[str] | None = None
+    taxonomy: AcademicTaxonomyProposal | None = None
     expected_revision: int | None = Field(default=None, ge=1)
 
 
@@ -1193,6 +1195,7 @@ async def update_chapter(
             title=req.title.strip() if req.title is not None else None,
             summary=req.summary,
             learning_objectives=req.learning_objectives,
+            taxonomy=req.taxonomy,
         )
     except Exception as exc:  # noqa: BLE001
         logger.error(f"rename_chapter failed: {exc}", exc_info=True)

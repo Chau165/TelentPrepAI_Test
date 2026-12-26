@@ -37,7 +37,7 @@ public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill
     public SourceCoverageManifest? SourceManifest { get; init; }
     public DuplicateCandidate[] DuplicateCandidates { get; init; } = [];
 }
-public sealed record BlueprintSkillProposal(string Name, string[] Objectives);
+public sealed record BlueprintSkillProposal(string Name, string[] Objectives, string Provenance = "EXPLICIT");
 public sealed record BlueprintSkillPrerequisiteProposal(string SkillName, Guid PrerequisiteLessonId,
     string PrerequisiteSkillName, string Evidence)
 {
@@ -726,15 +726,27 @@ public static class BlueprintBook
         _ = subject; // Không dùng môn học để tự gán Domain.
         var chapterContract = DeepTutorContractNormalizer.NormalizeChapter(chapter);
         var contract = DeepTutorContractNormalizer.NormalizePage(page, chapterContract,
-            Field(page, "id"), Field(page, "book_id"), kb);
-        var issues = contract.Issues;
-        // DeepTutor 1.7.7 pages carry no taxonomy; fall back to the deterministic
-        // spine linkage (chapter covers -> dependency nodes) for skill proposals.
-        var skills = contract.Taxonomy.Skills.Length > 0
-            ? contract.Taxonomy.Skills
-            : DeepTutorContractNormalizer.SkillsFromSpineCovers(chapter, spineStructure);
+            Field(page, "id"), Field(page, "book_id"), kb, chapter);
+        var issues = contract.Taxonomy.Resolved
+            ? contract.Issues.Where(issue => issue.Code != "TAXONOMY_UNRESOLVED").ToArray()
+            : contract.Issues;
+        // Taxonomy may be chapter-scoped; user-authored sections inherit it. Keep
+        // covers-derived skills as a compatibility fallback and merge duplicates.
+        var explicitSkills = contract.Taxonomy.Skills.Select(skill =>
+            new BlueprintSkillProposal(skill.Name, skill.Objectives)).ToArray();
+        var spineSkills = DeepTutorContractNormalizer.SkillsFromSpineCovers(chapter, spineStructure)
+            .Select(skill => new BlueprintSkillProposal(skill.Name, skill.Objectives, "SPINE_COVERS")).ToArray();
+        var mergedSkills = explicitSkills.Concat(spineSkills)
+            .GroupBy(skill => skill.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => new BlueprintSkillProposal(group.First().Name,
+                group.SelectMany(skill => skill.Objectives).Where(text => !string.IsNullOrWhiteSpace(text))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                string.Join("+", group.SelectMany(skill => skill.Provenance.Split('+', StringSplitOptions.RemoveEmptyEntries))
+                    .Distinct(StringComparer.Ordinal))))
+            .ToArray();
+        var skills = mergedSkills;
         return new BlueprintTaxonomyProposal(contract.Taxonomy.Domain, contract.Taxonomy.Topic,
-            skills.Select(skill => new BlueprintSkillProposal(skill.Name, skill.Objectives)).ToArray(),
+            skills,
             contract.LearningObjectives.Values.Select(objective => objective.Text).ToArray())
         {
             ResolutionStatus = contract.Taxonomy.Resolved ? "PROPOSED" : "UNRESOLVED",

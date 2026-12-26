@@ -469,6 +469,29 @@ def test_coerce_chapters_clamps_and_normalizes_llm_noise() -> None:
     assert second.content_type is ContentType.THEORY
 
 
+def test_chapter_taxonomy_proposal_is_preserved_by_the_structured_contract() -> None:
+    raw = [{
+        "title": "Phương trình bậc hai",
+        "learning_objectives": ["Giải phương trình bậc hai một ẩn"],
+        "taxonomy": {
+            "domain": "Đại số",
+            "topic": "Phương trình bậc hai một ẩn",
+            "skills": [{"name": "Tính biệt thức", "objectives": ["Tính Δ = b² - 4ac"]}],
+        },
+    }]
+    chapter = SpineSynthesizer._coerce_chapters(raw, ConceptGraph())[0]
+    assert chapter.model_dump(mode="json")["taxonomy"] == raw[0]["taxonomy"]
+
+
+def test_legacy_chapter_without_taxonomy_remains_readable_and_unresolved() -> None:
+    legacy = Chapter(title="Hàm số", learning_objectives=["Tính giá trị"])
+    payload = legacy.model_dump(mode="json")
+    restored = Chapter.model_validate(payload)
+    assert "taxonomy" not in payload
+    assert restored.title == "Hàm số"
+    assert restored.learning_objectives == ["Tính giá trị"]
+
+
 def test_coerce_graph_drops_unusable_nodes_and_edges() -> None:
     raw: Any = {
         "nodes": [
