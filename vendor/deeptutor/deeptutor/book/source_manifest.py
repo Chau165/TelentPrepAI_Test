@@ -699,6 +699,46 @@ def anchor_from_chunk(chunk: Any) -> dict[str, Any] | None:
     }
 
 
+def resolve_anchor_identity(anchor: dict[str, Any], manifests: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Recover a unique exact source location; ambiguous or fabricated quotes stay unknown.
+
+    This verifies evidence origin only. It says nothing about the generated claim's origin
+    or entailment. No normalized/token similarity is accepted as an exact offset.
+    """
+    quote = str(anchor.get("quote") or anchor.get("snippet") or "").strip()
+    if len(quote) < 8:
+        return dict(anchor)
+    matches: dict[tuple[str, int, int], dict[str, Any]] = {}
+    for manifest in manifests:
+        claimed_sha = anchor.get("source_document_sha256") or anchor.get("document_sha256")
+        sha = str(manifest.get("document_sha256") or "")
+        if not sha or (claimed_sha and claimed_sha != sha):
+            continue
+        if anchor.get("kb_name") and manifest.get("kb_name") and anchor["kb_name"] != manifest["kb_name"]:
+            continue
+        for item in manifest.get("items", []):
+            raw = str(item.get("quote") or "")
+            span = item.get("span") or {}
+            start = span.get("start")
+            page = item.get("pdf_page")
+            if not isinstance(start, int) or not isinstance(page, int) or page < 1:
+                continue
+            if anchor.get("pdf_page") and anchor["pdf_page"] != page:
+                continue
+            offset = raw.find(quote)
+            while offset >= 0:
+                absolute = start + offset
+                if span.get("end", 0) >= absolute + len(quote):
+                    resolved = anchor_for_item(item, kb_name=str(manifest.get("kb_name") or anchor.get("kb_name") or ""))
+                    resolved.update(quote=quote, snippet=quote[:300], span={"start": absolute, "end": absolute + len(quote)},
+                                    normalized_quote=norm_match(quote))
+                    matches[(sha, page, absolute)] = resolved
+                offset = raw.find(quote, offset + 1)
+    if len(matches) != 1:
+        return dict(anchor)
+    return {**anchor, **next(iter(matches.values()))}
+
+
 def _chapter_field(chapter: Any, key: str, default: Any = None) -> Any:
     if isinstance(chapter, dict):
         return chapter.get(key, default)

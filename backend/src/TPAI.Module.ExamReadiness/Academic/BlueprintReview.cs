@@ -42,7 +42,10 @@ public sealed record ReviewExceptionItem(
     int? PdfPage = null,
     string? Excerpt = null,
     string? ClaimText = null,
-    string? SourceReference = null);
+    string? SourceReference = null)
+{
+    public string[] RelatedChecks { get; init; } = [];
+}
 
 public sealed record BlueprintReviewSummary(
     int LessonCount,
@@ -68,7 +71,14 @@ public sealed record BlueprintReviewSummary(
     bool CanPublish,
     int RequiredHumanDecisionCount,
     int AdvisoryCount,
-    IReadOnlyList<ReviewExceptionItem> Exceptions);
+    IReadOnlyList<ReviewExceptionItem> Exceptions)
+{
+    public ReviewExceptionItem[] ExceptionGroups { get; init; } = [];
+    public string[] TechnicalFailures { get; init; } = [];
+    public int RawFindingCount { get; init; }
+    public int AutomaticallyResolvedClaimCount { get; init; }
+    public int RequiredHumanDecisionGroupCount { get; init; }
+}
 
 public static partial class BlueprintReviewPolicy
 {
@@ -136,6 +146,10 @@ public static partial class BlueprintReviewPolicy
     {
         var text = Compact(citation.Text);
         if (text.Length < 8) return false;
+        if (lesson.SourceManifest is { } manifest)
+            return manifest.SourceHash == lesson.Hash && manifest.SourceId == lesson.SourceId.ToString("D") &&
+                manifest.ManifestHash == SourceCoverageManifest.ComputeManifestHash(manifest.ManifestVersion, manifest.SourceHash, manifest.Items) &&
+                (citation.Text.Trim() == lesson.File || manifest.Items.Any(i => Compact(i.RawText).Contains(text, StringComparison.Ordinal)));
         var snippets = lesson.Matches.Select(m => m.Snippet)
             .Concat(lesson.Coverage.Select(c => c.Excerpt))
             .Concat(lesson.SourceAnchors.Select(a => LessonBlock.Field(a, "snippet")))
@@ -312,6 +326,8 @@ public static partial class BlueprintReviewPolicy
             foreach (var claim in BlueprintBook.ClaimsForReview(lesson))
             {
                 claimTotal++;
+                if (claim.MachineResult != "INCORRECT" && lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(claim.BlockId + ":", StringComparison.Ordinal)))
+                    continue; // A provider/transport failure is a system diagnostic, not a human academic decision.
                 var blockIssues = issuesByBlock.TryGetValue(claim.BlockId, out var found) ? found : null;
                 var (category, reason) = ClassifyClaim(claim, blockIssues);
                 switch (category)
@@ -355,6 +371,7 @@ public static partial class BlueprintReviewPolicy
             foreach (var issue in report.Issues)
             {
                 if (SubsumedQualityCodes.Contains(issue.Code)) continue;
+                if (issue.Severity != "BLOCKER" && lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(issue.BlockId + ":", StringComparison.Ordinal))) continue;
                 if (issue.Severity == "BLOCKER")
                     exceptions.Add(new("QUALITY", lesson.Id, lesson.Title, $"{issue.BlockId}/{issue.Code}",
                         BlueprintReviewCategories.Blocking, issue.Evidence, BlockId: issue.BlockId, SourceFile: lesson.File));
@@ -365,6 +382,16 @@ public static partial class BlueprintReviewPolicy
         }
 
         exceptions.AddRange(coverageByKey.Values);
+        foreach (var source in rows.Where(r => r.SourceManifest is not null).GroupBy(r => r.SourceId))
+        {
+            var first = source.First();
+            var manifest = first.SourceManifest!.Evaluate(source.ToArray());
+            foreach (var item in manifest.Items.Where(i => i.ContentType is "EXERCISE" or "ANSWER" or "OBJECTIVE" or "EXAMPLE" &&
+                         i.State != SourceCoverageManifest.Covered && i.State != SourceCoverageManifest.IntentionallyExcluded))
+                exceptions.Add(new("SOURCE_COVERAGE", first.Id, first.Title, item.ItemId,
+                    BlueprintReviewCategories.NeedsReview, $"Nghĩa vụ {item.ContentType}: {item.State}. Chưa xác lập đầy đủ độ phủ giảng dạy và tính đúng.",
+                    SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText));
+        }
 
         var applicable = RegulationApplicable(ruleSource?.Reference, rows);
         var satisfied = !applicable || (ruleSource is not null
@@ -383,6 +410,16 @@ public static partial class BlueprintReviewPolicy
         var approvalBlockingExceptions = unresolved.Where(e =>
             e.Category == BlueprintReviewCategories.Blocking
             || (e.Category == BlueprintReviewCategories.NeedsReview && !approvalAdvisory.Contains(e.Kind))).ToList();
+        var technical = rows.SelectMany(r => r.AutomaticValidationDiagnostics).Distinct().ToArray();
+        var groups = unresolved.GroupBy(e => e.BlockId is { Length: > 0 }
+            ? $"block:{e.LessonId}/{e.BlockId}" : $"{e.Kind}:{e.SourceFile}:{e.PdfPage}:{e.Reference}")
+            .Select(g =>
+            {
+                var primary = g.OrderBy(e => e.Kind == "CLAIM" ? 0 : 1).First();
+                return primary with { Category = g.Any(e => e.Category == BlueprintReviewCategories.Blocking)
+                    ? BlueprintReviewCategories.Blocking : primary.Category,
+                    RelatedChecks = g.Select(e => e.Kind + ":" + e.Reference + " — " + e.Reason).ToArray() };
+            }).ToArray();
 
         return new BlueprintReviewSummary(
             LessonCount: rows.Length,
@@ -404,13 +441,16 @@ public static partial class BlueprintReviewPolicy
             BlockingCount: blocking.Count,
             RegulationApplicable: applicable,
             RegulationSatisfied: satisfied,
-            CanApprove: rows.Length > 0 && approvalBlockingExceptions.Count == 0,
-            CanPublish: rows.Length > 0 && approvalBlockingExceptions.Count == 0 && citationAccepted == 0,
+            CanApprove: rows.Length > 0 && approvalBlockingExceptions.Count == 0 && technical.Length == 0,
+            CanPublish: rows.Length > 0 && approvalBlockingExceptions.Count == 0 && citationAccepted == 0 && technical.Length == 0,
             RequiredHumanDecisionCount: unresolved.Count - unresolved.Count(e =>
                 e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
             AdvisoryCount: unresolved.Count(e =>
                 e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
-            Exceptions: unresolved);
+            Exceptions: unresolved)
+        { ExceptionGroups = groups, TechnicalFailures = technical, RawFindingCount = unresolved.Count,
+            AutomaticallyResolvedClaimCount = claimAuto, RequiredHumanDecisionGroupCount = groups.Count(e =>
+                e.Category == BlueprintReviewCategories.Blocking || !approvalAdvisory.Contains(e.Kind)) };
     }
 
     /// <summary>Authoritative server gate for program approval / publication.</summary>
@@ -426,6 +466,8 @@ public static partial class BlueprintReviewPolicy
         if (rows.Length == 0)
             throw new AcademicValidationException("Bản thiết kế chưa có bài học.");
         var summary = Build(rows, ruleSource, schoolName, provinceCode, year, provenanceV2);
+        if (summary.TechnicalFailures.Length > 0)
+            throw new AcademicValidationException("Kiểm định tự động còn lỗi kỹ thuật. Cần hệ thống xử lý trước khi phê duyệt.");
         var blocking = summary.Exceptions.Where(e => e.Category == BlueprintReviewCategories.Blocking).ToList();
         if (blocking.Count > 0)
             throw new AcademicValidationException(

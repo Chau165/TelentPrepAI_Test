@@ -36,6 +36,8 @@ public record BlueprintLesson(Guid Id, string Domain, string Topic, string Skill
     public string SourceCoverageManifestHash { get; init; } = "";
     public SourceCoverageManifest? SourceManifest { get; init; }
     public DuplicateCandidate[] DuplicateCandidates { get; init; } = [];
+    public string[] AutomaticValidationDiagnostics { get; init; } = [];
+    public string[] AutomaticValidationActions { get; init; } = [];
 }
 public sealed record BlueprintSkillProposal(string Name, string[] Objectives, string Provenance = "EXPLICIT");
 public sealed record BlueprintSkillPrerequisiteProposal(string SkillName, Guid PrerequisiteLessonId,
@@ -63,14 +65,22 @@ public sealed record BlueprintClaimEvidence(string BlockId, string ClaimText, st
     public string SourceEvidenceStatus { get; init; } = "UNVERIFIED";
     public string MachineVerifierVersion { get; init; } = "";
     public string MachineContentHash { get; init; } = "";
+    public string MachineSourceHash { get; init; } = "";
+    public string MachineManifestHash { get; init; } = "";
+    public string MachinePayloadHash { get; init; } = "";
+    public string MachineRationale { get; init; } = "";
+    public DateTime? MachineVerifiedAt { get; init; }
+    public string MachineOutcome { get; init; } = "";
+    public string HumanEvidenceHash { get; init; } = "";
+    public string HumanSourceHash { get; init; } = "";
+    public string HumanPayloadHash { get; init; } = "";
     public string HumanReviewStatus => ReviewerDecision;
     public string MachineVerificationStatus => MachineResult;
     public string AcademicGateStatus =>
-        MachineResult == "VERIFIED" && !string.IsNullOrWhiteSpace(MachineVerifierVersion) &&
-        MachineContentHash.Length == 64 && Origin != "UNVERIFIED"
+        AcademicAutoValidator.ValidRecord(this)
             ? "VERIFIED"
             : ReviewerDecision == "SUPPORTED" && Origin != "UNVERIFIED" &&
-              MachineResult == "NOT_RUN" && VerificationStatus == "HUMAN_EXCEPTION" &&
+              MachineResult is "NOT_RUN" or "INCONCLUSIVE" && VerificationStatus == "HUMAN_EXCEPTION" &&
               ReviewHistory.Any(h => h.VerificationStatus == "HUMAN_EXCEPTION" && h.Reviewer == ReviewedBy &&
                   h.ReviewedAt == ReviewedAt && h.Decision == ReviewerDecision && h.Note == Note && h.Origin == Origin)
                 ? "EXCEPTION" : "BLOCKED";
@@ -155,9 +165,15 @@ public static class BlueprintBook
             var origin = ClassifyProvenanceOrigin(lesson, text, block, edited, matches);
             var prior = existing.TryGetValue(blockId, out var saved) &&
                 saved.ClaimText == text.Trim() && saved.SourceId == lesson.SourceId ? saved : null;
+            if (prior?.MachineSourceHash is { Length: > 0 } && !AcademicAutoValidator.BoundTo(lesson, block, prior))
+                prior = null;
+            if (prior?.HumanSourceHash is { Length: > 0 } && !AcademicAutoValidator.ValidHumanEvidence(lesson, block, prior))
+                prior = null;
             var pointers = BuildEvidencePointers(lesson, block, matches, text);
             var provenance = lesson.DeepTutorProvenance;
-            var priorOrigin = lesson.SourceManifest is not null ? origin : prior?.Origin ?? origin;
+            var priorOrigin = prior is not null && (AcademicAutoValidator.BoundTo(lesson, block, prior) ||
+                AcademicAutoValidator.ValidHumanEvidence(lesson, block, prior))
+                ? prior.Origin : lesson.SourceManifest is not null ? origin : prior?.Origin ?? origin;
             var priorVerification = prior?.VerificationStatus is { Length: > 0 } status && status != "VERIFIED"
                 ? status : VerificationStatusForDecision(prior?.ReviewerDecision);
             var history = prior?.ReviewHistory is { Length: > 0 } savedHistory
@@ -172,13 +188,27 @@ public static class BlueprintBook
                 prior?.ReviewedBy, prior?.ReviewedAt, prior?.Note)
             {
                 Origin = priorOrigin,
+                SourceEvidenceStatus = prior?.SourceEvidenceStatus ?? "UNVERIFIED",
+                MachineVerifierVersion = prior?.MachineVerifierVersion ?? "",
+                MachineContentHash = prior?.MachineContentHash ?? "",
+                MachineSourceHash = prior?.MachineSourceHash ?? "",
+                MachineManifestHash = prior?.MachineManifestHash ?? "",
+                MachinePayloadHash = prior?.MachinePayloadHash ?? "",
+                MachineRationale = prior?.MachineRationale ?? "",
+                MachineVerifiedAt = prior?.MachineVerifiedAt,
+                MachineOutcome = prior?.MachineOutcome ?? "",
+                HumanEvidenceHash = prior?.HumanEvidenceHash ?? "",
+                HumanSourceHash = prior?.HumanSourceHash ?? "",
+                HumanPayloadHash = prior?.HumanPayloadHash ?? "",
                 VerificationStatus = priorVerification,
                 ProviderName = prior?.ProviderName is { Length: > 0 } provider ? provider : provenance?.ProviderName ?? "DeepTutor",
                 ModelName = prior?.ModelName ?? "",
                 ProviderVersion = prior?.ProviderVersion is { Length: > 0 } version ? version
                     : provenance?.ProviderVersion is { Length: > 0 } pv ? pv : provenance?.ContractVersion ?? "",
                 Confidence = prior?.Confidence ?? ConfidenceForOrigin(priorOrigin),
-                EvidencePointers = pointers,
+                EvidencePointers = prior is not null && (AcademicAutoValidator.BoundTo(lesson, block, prior) ||
+                    AcademicAutoValidator.ValidHumanEvidence(lesson, block, prior))
+                    ? prior.EvidencePointers : pointers,
                 ReviewHistory = history
             };
         }
@@ -950,7 +980,8 @@ public static class BlueprintBook
     }
 
     public static async Task<BlueprintLesson[]> Generate(FlowRow flow, BlueprintLesson[] previous, BlueprintEdit change,
-        SourceStagingService staging, IAcademicSourceIngestionPort ingestion, IAcademicContentGenerationPort ai, CancellationToken ct)
+        SourceStagingService staging, IAcademicSourceIngestionPort ingestion, IAcademicContentGenerationPort ai, CancellationToken ct,
+        AcademicAutoValidator? validator = null)
     {
         var target = previous.FirstOrDefault(x => x.Id == change.Target);
         if (change.Target != null && (target == null || target.Locked || !NonEmpty(change.Feedback, 2000)))
@@ -1232,6 +1263,12 @@ public static class BlueprintBook
                         SourceManifest = evaluated
                     }
                     : row).ToArray();
+            }
+            if (validator is not null)
+            {
+                job.Stage = "VALIDATING_ACADEMIC";
+                await staging.SaveJobAsync(job, ct);
+                result = await validator.ValidateAsync(result, ct, ai);
             }
             result = ReviewRows(result, staging.ProvenanceV2, staging.DeterministicDeduplication);
             if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))

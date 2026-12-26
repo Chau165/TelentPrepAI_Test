@@ -123,6 +123,7 @@ public static class BlueprintPublicationPolicy
 
     public static void ValidateClaimForPublication(BlueprintClaimEvidence claim)
     {
+        if (AcademicAutoValidator.ValidRecord(claim)) return;
         ValidateClaimReview(claim);
         if (claim.MachineResult == "INCORRECT")
             throw new AcademicValidationException("Không thể xuất bản claim đã bị xác minh máy đánh dấu INCORRECT.");

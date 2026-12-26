@@ -28,6 +28,7 @@ public sealed record SourceManifestItem(
     public Guid? ReviewedBy { get; init; }
     public DateTime? ReviewedAt { get; init; }
     public string? ReviewNote { get; init; }
+    public MachineCoverageVerification? MachineVerification { get; init; }
 }
 
 public sealed record SourceExtractedLine(int PdfPage, string Text, SourceSpan[]? Spans = null);
@@ -180,7 +181,9 @@ public sealed class SourceCoverageManifest
                 var text = line.Text.Trim();
                 if (text.Length == 0) continue;
                 var type = ClassifyLine(text);
-                var isHeading = IsHeadingLine(text, type);
+                var isHeading = IsHeadingLine(text, type) && !(type == "EQUATION" && current.Count == 1 &&
+                    !current[0].Text.Contains('=') &&
+                    currentType is "EXAMPLE" or "EXERCISE" or "ANSWER");
                 if (isHeading)
                 {
                     Flush();
@@ -193,7 +196,7 @@ public sealed class SourceCoverageManifest
                     currentType = type;
                     current.Add(line);
                 }
-                else if (current.Count < 8 && (currentType is "OBJECTIVE" or "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION"))
+                else if (currentType is "OBJECTIVE" or "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION")
                 {
                     current.Add(line);
                 }
@@ -242,6 +245,10 @@ public sealed class SourceCoverageManifest
     public static string ClassifyLine(string text)
     {
         var trimmed = text.Trim();
+        // Labels introduce a collection; they do not themselves teach or ask anything.
+        // Keep their text in the manifest as CONCEPT instead of deleting source content.
+        if (Regex.IsMatch(trimmed, @"^(?:Bài tập(?:\s*\([^)]*\))?|Đáp án(?:\s+kèm\s+lập\s+luận)?|Lời giải|Exercises?|Answers?)\s*:?$", RegexOptions.IgnoreCase)) return "CONCEPT";
+        if (Regex.IsMatch(trimmed, @"^Bài\s+(?:[A-Z]|\d+)\s*:", RegexOptions.IgnoreCase)) return "ANSWER";
         if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective|Skill\s+\d+)\b", RegexOptions.IgnoreCase)) return "OBJECTIVE";
         if (Regex.IsMatch(trimmed, @"^(?:Định nghĩa|Khái niệm|Definition|Concept)\b", RegexOptions.IgnoreCase)) return "DEFINITION";
         if (Regex.IsMatch(trimmed, @"^(?:Định lý|Tính chất|Hệ quả|Theorem|Property|Corollary)\b", RegexOptions.IgnoreCase)) return "THEOREM";
@@ -353,6 +360,9 @@ public sealed class SourceCoverageManifest
         var evaluated = Items.Select(item =>
         {
             if (item.State == IntentionallyExcluded) return item;
+            if (item.MachineVerification is { } machine && machine.SourceHash == SourceHash &&
+                machine.SourceId.ToString("D") == SourceId && machine.Valid(item.RawText, lessons))
+                return item with { State = Covered, CoveredByBlockIds = machine.BlockIds, MissingProtectedTokens = [] };
             if (string.IsNullOrWhiteSpace(item.RawText))
                 return item with { State = NotVerifiable, CoveredByBlockIds = [], MissingProtectedTokens = [] };
             var excerpt = Compact(item.RawText);

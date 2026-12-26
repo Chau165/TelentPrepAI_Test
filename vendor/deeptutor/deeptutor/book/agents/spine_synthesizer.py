@@ -435,6 +435,9 @@ class SpineSynthesizer(BookAgent):
                 ]
                 if extra_anchors:
                     chapter.source_anchors = (extra_anchors + list(chapter.source_anchors))[:8]
+                from ..source_manifest import resolve_anchor_identity
+                chapter.source_anchors = [SourceAnchor(**resolve_anchor_identity(a.model_dump(), source_manifests))
+                                          for a in chapter.source_anchors]
 
         # ── Build a chapter-level mind map for the Overview page ──────
         # The raw concept graph served its purpose (topological ordering).

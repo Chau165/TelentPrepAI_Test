@@ -212,7 +212,8 @@ public static class BlueprintFlow
         var previous = history.LastOrDefault()?.Lessons ?? [];
         if (body.Lessons != null) BlueprintBook.Validate(body.Lessons);
         if (body.Feedback?.Length > 2000) return Validation("Yêu cầu chỉnh sửa tối đa 2.000 ký tự.");
-        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h), staging.ProvenanceV2, staging.DeterministicDeduplication);
+        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct,
+            h.RequestServices.GetRequiredService<AcademicAutoValidator>()) : BlueprintBook.Merge(previous, body.Lessons, Actor(h), staging.ProvenanceV2, staging.DeterministicDeduplication);
         if (lessons.Sum(x => BlueprintBook.CitationsForReview(x).Length) > 500)
             return Validation("Vượt giới hạn 500 trích dẫn. Hãy chia nhỏ tài liệu.");
         history.Add(new BlueprintRevision(body.Lessons != null ? "Chỉnh sửa thủ công" : body.Target == null ? "Sinh từ tài liệu" : body.Feedback!, lessons));
@@ -406,8 +407,6 @@ public static class BlueprintFlow
             else
             {
                 if (decision != "ACCEPT") return Validation("Claim chỉ chấp nhận ngoại lệ có căn cứ hoặc trả lại để sửa.");
-                if (claim.Origin == "UNVERIFIED")
-                    return Validation("Không thể chấp nhận nội dung chưa xác định được nguồn gốc. Hãy đính kèm bằng chứng nguồn hợp lệ trong quyết định hoặc để ngoại lệ chưa xử lý.");
                 var sourceReference = !string.IsNullOrWhiteSpace(body.SourceReference) ? body.SourceReference.Trim()
                     : !string.IsNullOrWhiteSpace(claim.SourceReference) ? claim.SourceReference.Trim() : null;
                 var sourcePage = !string.IsNullOrWhiteSpace(body.SourcePage) ? body.SourcePage.Trim()
@@ -417,6 +416,7 @@ public static class BlueprintFlow
                 if (sourceReference is null || sourcePage is null || sourceExcerpt is null)
                     return Validation("Chấp nhận ngoại lệ cần nguồn, trang hoặc đoạn và đoạn trích bằng chứng.");
                 if (note.Length == 0) return Validation("Chấp nhận ngoại lệ chưa xác minh cần ghi rõ lý do.");
+                claim = AcademicAutoValidator.AttachHumanEvidence(lesson, claim, sourceReference, sourcePage, sourceExcerpt);
                 var pointer = claim.EvidencePointers.FirstOrDefault(p => p.PdfPage is not null);
                 if (sourcePage is not null && pointer?.PdfPage is { } pdfPage
                     && !sourcePage.Contains(pdfPage.ToString(System.Globalization.CultureInfo.InvariantCulture)))

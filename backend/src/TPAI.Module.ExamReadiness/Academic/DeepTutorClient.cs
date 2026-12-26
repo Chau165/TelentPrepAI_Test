@@ -40,6 +40,8 @@ public interface IAcademicContentGenerationPort
     Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct);
     Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct);
     Task<JsonElement> CompilePageAsync(string bookId, string pageId, CancellationToken ct);
+    Task<JsonElement> RegenerateBlockAsync(string bookId, string pageId, string blockId, string reason, int revision, CancellationToken ct) =>
+        throw new AcademicValidationException("Adapter không hỗ trợ sửa cục bộ.");
 }
 
 /// <summary>
@@ -236,6 +238,14 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
         var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, page_id = pageId });
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/compile-page", ct, generation: true);
         return await ReadJsonOrThrowAsync(response, "POST /api/books/compile-page", ct);
+    }
+
+    public async Task<JsonElement> RegenerateBlockAsync(string bookId, string pageId, string blockId, string reason, int revision, CancellationToken ct)
+    {
+        var payload = new { book_id = bookId, page_id = pageId, block_id = blockId, expected_revision = revision,
+            params_override = new { _recovery_hint = "Automatic academic verification found: " + reason } };
+        using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/regenerate-block", ct, generation: true);
+        return await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block", ct);
     }
 
     public async Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct)

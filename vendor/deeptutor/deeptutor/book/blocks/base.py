@@ -205,6 +205,11 @@ class BlockGenerator(ABC):
                 block.source_anchors = self._evidence_anchors(ctx, block) or block.source_anchors
             except Exception:  # noqa: BLE001
                 pass
+        if ctx.exploration:
+            from ..source_manifest import resolve_anchor_identity
+            manifests = list(getattr(ctx.exploration, "source_manifests", []) or [])
+            block.source_anchors = [SourceAnchor(**resolve_anchor_identity(a.model_dump(), manifests))
+                                    for a in block.source_anchors]
         if metadata:
             block.metadata = {**block.metadata, **metadata}
         block.metadata.pop("failure", None)

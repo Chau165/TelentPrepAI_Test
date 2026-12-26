@@ -14,6 +14,7 @@ public record CoverageItem(int? PdfPage, string Label, string Excerpt, string St
     public Guid? ReviewedBy { get; init; }
     public DateTime? ReviewedAt { get; init; }
     public string? ReviewNote { get; init; }
+    public MachineCoverageVerification? MachineVerification { get; init; }
 }
 public record SourceMatch(string BlockId, int PdfPage, string Snippet);
 
@@ -87,13 +88,17 @@ public sealed class SourceCoverage(string[] pages)
 
     public static CoverageItem[] Evaluate(CoverageItem[] targets, IEnumerable<BlueprintLesson> lessons)
     {
-        var blocks = lessons.SelectMany(l => l.Blocks.Select(b =>
+        var allLessons = lessons.ToArray();
+        var blocks = allLessons.SelectMany(l => l.Blocks.Select(b =>
         {
             var text = (b.EditedText ?? b.Text).Normalize().ToLowerInvariant();
             return (Id: $"{l.Page}/{b.Id}", RawText: text, Text: Compact(text));
         })).ToArray();
         return targets.Select(t =>
         {
+            if (t.MachineVerification is { } machine && machine.Valid(t.Excerpt, allLessons))
+                return t with { State = "COVERED", SourceAlignment = "SUPPORTED", InstructionalCoverage = "COVERED",
+                    AcademicCorrectness = "CORRECT", Blocks = machine.BlockIds };
             if (t.Excerpt == "") return t with { State = "NOT_VERIFIABLE", TextMatch = "NONE", Blocks = [] };
             var excerpt = Compact(t.Excerpt);
             var exact = blocks.Where(b => ContainsUnnegated(b.RawText, b.Text, excerpt)).Select(b => b.Id).ToArray();

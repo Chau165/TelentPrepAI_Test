@@ -108,6 +108,7 @@ type ReviewExceptionItem = {
   excerpt?: string | null;
   claimText?: string | null;
   sourceReference?: string | null;
+  relatedChecks?: string[];
 };
 type ReviewSummaryData = {
   lessonCount: number;
@@ -132,8 +133,11 @@ type ReviewSummaryData = {
   canApprove: boolean;
   canPublish: boolean;
   requiredHumanDecisionCount?: number;
+  requiredHumanDecisionGroupCount?: number;
   advisoryCount?: number;
   exceptions: ReviewExceptionItem[];
+  exceptionGroups?: ReviewExceptionItem[];
+  technicalFailures?: string[];
 };
 type Summary = {
   id: string;
@@ -385,6 +389,8 @@ const generationProgressFor = (job?: GenerationJobSummary) => {
         : 'Bước 5/5: Đang soạn chi tiết từng trang bài học…';
       return { stepIndex: 4, percent, detail };
     }
+    case 'VALIDATING_ACADEMIC':
+      return { stepIndex: 4, percent: 96, detail: 'Đang tự động đối chiếu nguồn, kiểm định nội dung và rà soát độ phủ…' };
     case 'CONTENT_RETRIEVED':
     case 'PERSISTED':
     case 'COMPLETED':
@@ -419,7 +425,8 @@ function ReviewWorkspace(props: {
   const { flow, rows, review, tab } = props;
   if (!review) return null;
   const keyOf = (item: ReviewExceptionItem) => `${item.kind}::${item.lessonId}::${item.blockId ?? ''}::${item.reference}`;
-  const sorted = [...review.exceptions].sort((a, b) => {
+  const sorted = [...(review.exceptionGroups ?? review.exceptions)].filter(e => props.showResolved ||
+    e.category === 'BLOCKING' || !['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind)).sort((a, b) => {
     const rank = (e: ReviewExceptionItem) => e.category === 'BLOCKING' ? 0 : ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind) ? 2 : 1;
     return rank(a) - rank(b) || a.kind.localeCompare(b.kind) || a.lessonTitle.localeCompare(b.lessonTitle);
   });
@@ -439,7 +446,7 @@ function ReviewWorkspace(props: {
   const percent = totalItems > 0 ? Math.round((checkedItems / totalItems) * 100) : 100;
   const advisoryKinds = ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'];
   const advisoryCount = review.advisoryCount ?? review.exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && advisoryKinds.includes(e.kind)).length;
-  const requiredDecisions = review.requiredHumanDecisionCount ?? (review.exceptions.length - advisoryCount);
+  const requiredDecisions = review.requiredHumanDecisionGroupCount ?? review.requiredHumanDecisionCount ?? (review.exceptions.length - advisoryCount);
   const manualResolved: string[] = [];
   for (const lesson of rows) {
     for (const claim of claimsFor(lesson)) {
@@ -463,6 +470,9 @@ function ReviewWorkspace(props: {
 
   return (
     <section aria-label="Rà soát học thuật thông minh">
+      {!!review.technicalFailures?.length && <div role="alert">Kiểm định tự động gặp {review.technicalFailures.length} lỗi kỹ thuật. Hệ thống cần xử lý trước khi phê duyệt.
+        <details><summary>Xem chẩn đoán hệ thống</summary>{review.technicalFailures.map((failure, i) => <p key={i}>{failure}</p>)}</details>
+      </div>}
       <div className="bp-bar">
         <div>
           <h2>{flow.exam} · {flow.subject} lớp {flow.grade} · {flow.academicYear}</h2>
@@ -616,6 +626,9 @@ function ReviewWorkspace(props: {
                     <p>{selected.reference}</p>
                   )}
                   <p><small>Lý do xếp ngoại lệ: {selected.reason}</small></p>
+                  {(selected.relatedChecks?.length ?? 0) > 1 && <details><summary>Các kiểm tra trong nhóm ({selected.relatedChecks!.length})</summary>
+                    {selected.relatedChecks!.map((check, i) => <p key={i}>{check}</p>)}
+                  </details>}
                   {selectedClaim && (
                     <p><small>
                       Kiểm tra máy: {selectedClaim.machineResult} · Nguồn gốc: {selectedClaim.origin} · Xác minh: {selectedClaim.verificationStatus || 'UNREVIEWED'}
@@ -720,7 +733,7 @@ export function BlueprintPage() {
   const [score, setScore] = useState(10);
   const [ruleSourceDraft, setRuleSourceDraft] = useState<RuleSourceDraft>({ sourceType: 'UNSPECIFIED', decision: '', evidence: '', note: '' });
   const [ruleSourceDirty, setRuleSourceDirty] = useState(false);
-  const [reviewTab, setReviewTab] = useState<'overview' | 'exceptions' | 'materials'>('overview');
+  const [reviewTab, setReviewTab] = useState<'overview' | 'exceptions' | 'materials'>('exceptions');
   const [exceptionKey, setExceptionKey] = useState('');
   const [exceptionDraft, setExceptionDraft] = useState({ note: '', evidence: '', sourceReference: '', sourcePage: '', sourceExcerpt: '' });
   const [sourcePreview, setSourcePreview] = useState<{ url: string; page: number | null; file: string } | null>(null);
@@ -870,7 +883,7 @@ export function BlueprintPage() {
     edit(undefined);
     setRuleSourceDirty(false);
     setExceptionKey('');
-    setReviewTab('overview');
+    setReviewTab('exceptions');
     setSourcePreview(null);
     pick(0);
     say('');

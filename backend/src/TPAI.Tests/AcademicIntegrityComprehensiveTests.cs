@@ -194,14 +194,14 @@ public sealed class AcademicIntegrityComprehensiveTests
         };
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(spoofed));
 
-        // Publication policy accepts genuine machine VERIFIED with verifier version and SHA-256 hash
+        // A hash-shaped string plus a version is not a bound machine verification record.
         var machineVerified = spoofed with
         {
             MachineVerifierVersion = "domain-oracle-v1",
             MachineContentHash = new string('c', 64)
         };
-        Assert.Equal("VERIFIED", machineVerified.AcademicGateStatus);
-        BlueprintPublicationPolicy.ValidateClaimForPublication(machineVerified);
+        Assert.Equal("BLOCKED", machineVerified.AcademicGateStatus);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.ValidateClaimForPublication(machineVerified));
 
         // Publication policy rejects deterministic INCORRECT even when reviewer marks SUPPORTED
         var detIncorrect = spoofed with { MachineResult = "INCORRECT", VerificationStatus = "HUMAN_EXCEPTION" };

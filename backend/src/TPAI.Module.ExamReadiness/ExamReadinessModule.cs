@@ -33,6 +33,7 @@ public static class ExamReadinessModule
         services.AddTransient<IAcademicSourceIngestionPort>(sp => sp.GetRequiredService<DeepTutorClient>());
         services.AddTransient<IAcademicContentGenerationPort>(sp => sp.GetRequiredService<DeepTutorClient>());
         services.AddSingleton<NineRouterReadinessChecker>();
+        services.AddSingleton<AcademicAutoValidator>();
 
         // Separate Interactive Builder service/worker boundary (does not couple to DeepTutor book executor)
         services.AddScoped<IInteractiveActivityRepository, SqlInteractiveActivityRepository>();
