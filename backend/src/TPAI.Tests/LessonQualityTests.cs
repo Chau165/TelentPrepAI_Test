@@ -14,6 +14,9 @@ public class LessonQualityTests
     [InlineData("2×60+3×30=210, 3×60+2×30=240.")]
     [InlineData("−1,5×2=-3=-6/2")]
     [InlineData(@"0,5\times2^2=2")]
+    [InlineData("2(-2)² = 2 × 4 = 8")]
+    [InlineData("(5 - 1) / 2 = 2")]
+    [InlineData("(5 + 1) / 2 = 3")]
     public void Complete_numeric_equalities_are_preserved(string input) =>
         Assert.DoesNotContain(LessonQuality.Check(input, [], true).Issues, i => i.Code.StartsWith("ARITHMETIC"));
 
@@ -23,6 +26,7 @@ public class LessonQualityTests
     [InlineData("2×60+3×30=210, 3×60+2×30=241")]
     [InlineData(@"\frac{5-1}{2}=3")]
     [InlineData("−1,5×2=-3=3")]
+    [InlineData("2(-2)² = 6")]
     public void Wrong_numeric_equalities_block_quiz(string input)
     {
         var quiz = Row().Blocks[0] with { Type = "quiz", Text = input };

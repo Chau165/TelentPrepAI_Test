@@ -83,7 +83,13 @@ internal static class GradeNineMath
         decimal Product()
         {
             var n = Factor();
-            while (Peek() is '*' or '/') n = side[pos++] == '*' ? n*Factor() : n/Factor();
+            while (true)
+            {
+                var op = Peek();
+                if (op == '(') n *= Factor();
+                else if (op is '*' or '/') n = side[pos++] == '*' ? n*Factor() : n/Factor();
+                else break;
+            }
             return n;
         }
         decimal Sum()

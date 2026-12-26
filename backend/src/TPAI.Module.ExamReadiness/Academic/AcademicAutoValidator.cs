@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace TPAI.Module.ExamReadiness.Academic;
@@ -14,7 +15,10 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     public static string PayloadHash(LessonBlock? b) => Hash(b is null ? "" :
+        string.Join('\n', b.Type, b.Title, JsonSerializer.Serialize(b.Payload, Json), b.EditedText, b.EditedFigureContent));
+    internal static string LegacyPayloadHash(LessonBlock? b) => Hash(b is null ? "" :
         string.Join('\n', b.Type, b.Title, b.Payload.GetRawText(), b.EditedText, b.EditedFigureContent));
+    private static bool MatchesPayload(string hash, LessonBlock? b) => hash == PayloadHash(b) || hash == LegacyPayloadHash(b);
     public static string RecordHash(BlueprintClaimEvidence c) => Hash(JsonSerializer.Serialize(new
     {
         c.SourceId, c.BlockId, c.ClaimText, c.Origin, c.MachineSourceHash, c.MachineManifestHash,
@@ -30,7 +34,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             p.SourceDocumentSha256 == c.MachineSourceHash && p.DocumentId == c.SourceId.ToString("D") &&
             !string.IsNullOrWhiteSpace(p.Quote)) && c.MachineContentHash == RecordHash(c);
     public static bool BoundTo(BlueprintLesson l, LessonBlock? b, BlueprintClaimEvidence c) =>
-        c.MachineSourceHash == l.Hash && c.MachinePayloadHash == PayloadHash(b) &&
+        c.MachineSourceHash == l.Hash && MatchesPayload(c.MachinePayloadHash, b) &&
         l.SourceManifest is { } m && m.SourceId == l.SourceId.ToString("D") && m.SourceHash == l.Hash &&
         m.ManifestHash == c.MachineManifestHash && m.ManifestHash == SourceCoverageManifest.ComputeManifestHash(m.ManifestVersion, m.SourceHash, m.Items) &&
         c.EvidencePointers.All(p => p.PdfPage > 0 && p.Quote is { Length: > 0 } quote &&
@@ -73,7 +77,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         for (var n = 0; n < result.Length; n++)
         {
             ct.ThrowIfCancellationRequested();
-            var l = result[n];
+            var l = RepairUnambiguousMathDelimiter(result[n]);
             var claims = BlueprintBook.ClaimsForReview(l);
             var diagnostics = new List<string>();
             for (var i = 0; i < claims.Length; i++)
@@ -81,7 +85,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                 var c = claims[i];
                 var b = l.Blocks.FirstOrDefault(b => b.Id == c.BlockId);
                 if (ValidRecord(c) && BoundTo(l, b, c)) continue;
-                var items = Retrieve(l.SourceManifest, c.ClaimText);
+                var items = Retrieve(l.SourceManifest, c.ClaimText, b);
                 if (items.Length == 0) continue;
                 // Semantic opinions cannot erase confirmed deterministic defects.
                 if (LessonQuality.Review(l).Issues.Any(q => q.BlockId == c.BlockId &&
@@ -93,7 +97,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                         ? new Verdict("supported", "SOURCE_EXACT", "Whole claim equals original source text.",
                             [new(items.First(x => x.RawText.Trim() == c.ClaimText).ItemId, items.First(x => x.RawText.Trim() == c.ClaimText).PdfPage, c.ClaimText)])
                         : await CheckAsync(new { task = "claim", claim = c.ClaimText, blockType = b?.Type,
-                            payload = b?.Payload, source = items.Select(x => new { x.ItemId, x.PdfPage, x.RawText }) }, ct);
+                            payload = EffectivePayload(b), source = items.Select(x => new { x.ItemId, x.PdfPage, x.RawText }) }, ct);
                     if (v.Evidence is null || v.Evidence.Any(e => e is null || !items.Any(x => x.ItemId == e.ItemId)))
                         throw new AcademicValidationException("Verifier tham chiếu ngoài ngữ cảnh đã cấp.");
                     claims[i] = Apply(l, c, b, v, exact ? "exact-text" : options.ComboModel);
@@ -101,7 +105,15 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                 catch (Exception ex) when (ex is HttpRequestException or JsonException or AcademicValidationException or KeyNotFoundException or InvalidOperationException ||
                     ex is OperationCanceledException && !ct.IsCancellationRequested)
                 {
-                diagnostics.Add($"{c.BlockId}: verifier unavailable or invalid result ({ex.GetType().Name})");
+                    var reason = ex switch
+                    {
+                        AcademicValidationException validation => validation.Message,
+                        JsonException => "invalid or incomplete verifier JSON",
+                        HttpRequestException => "verifier transport or HTTP failure",
+                        OperationCanceledException => "verifier timed out",
+                        _ => "invalid verifier response structure"
+                    };
+                    diagnostics.Add($"{c.BlockId}: verifier unavailable or invalid result ({reason})");
                 }
             }
             result[n] = l with { ClaimEvidence = claims, AutomaticValidationDiagnostics = diagnostics.ToArray() };
@@ -206,14 +218,69 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
 
     private static HashSet<string> Tokens(string text) => Regex.Matches(text.ToLowerInvariant(), @"[\p{L}\p{N}]{3,}").Select(m => m.Value).ToHashSet();
 
-    internal static SourceManifestItem[] Retrieve(SourceCoverageManifest? m, string text)
+    private static object? EffectivePayload(LessonBlock? block)
+    {
+        if (block is null) return null;
+        if (block.EditedText is null || block.Type is not ("text" or "callout" or "markdown" or "user_note")) return block.Payload;
+        if (JsonNode.Parse(block.Payload.GetRawText()) is not JsonObject payload) return block.Payload;
+        var key = new[] { "body", "content", "markdown", "text" }.FirstOrDefault(k => LessonBlock.Field(block.Payload, k).Length > 0, "body");
+        payload[key] = block.EditedText;
+        return payload;
+    }
+
+    private static BlueprintLesson RepairUnambiguousMathDelimiter(BlueprintLesson lesson)
+    {
+        var actions = new List<string>();
+        var blocks = lesson.Blocks.Select(block =>
+        {
+            var text = block.Text;
+            if (block.EditedText is not null || block.Type is not ("text" or "callout" or "markdown") ||
+                text.Count(c => c == '`') != 1 || text.Count(c => c == '$') % 2 != 1) return block;
+            var match = Regex.Match(text, @"(?<!\\)\$[a-zA-Z]`(?=\s|[.,;:!?]|$)");
+            if (!match.Success || text[..match.Index].Count(c => c == '$') % 2 != 0) return block;
+            var repaired = text.Remove(match.Index + 2, 1).Insert(match.Index + 2, "$");
+            if (LessonQuality.Check("", [block with { EditedText = repaired }], lesson.GradeNineMath)
+                .Issues.Any(i => i.Code == "LATEX")) return block;
+            actions.Add($"{block.Id}: repaired a mismatched inline math delimiter; independent validation required");
+            return block with { EditedText = repaired };
+        }).ToArray();
+        return actions.Count == 0 ? lesson : lesson with { Blocks = blocks, Body = LessonBlock.Body(blocks),
+            AutomaticValidationActions = [.. lesson.AutomaticValidationActions, .. actions] };
+    }
+
+    internal static SourceManifestItem[] Retrieve(SourceCoverageManifest? m, string text, LessonBlock? block = null)
     {
         if (m is null || m.Truncated) return [];
         var words = Tokens(text);
+        static string Compact(string value) => Regex.Replace(value, @"\s+", " ").Trim();
+        var anchors = (block?.SourceAnchors ?? []).Select(a =>
+        {
+            var page = a.ValueKind == JsonValueKind.Object && a.TryGetProperty("pdf_page", out var p) &&
+                p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var number) ? number : 0;
+            return (Page: page, Quote: Compact(LessonBlock.Field(a, "snippet")));
+        }).Where(a => a.Page > 0 && a.Quote.Length >= 20).ToArray();
+        var ranked = m.Items.Where(i => i.RawText.Length >= 8).Select(i => new
+        {
+            Item = i,
+            Score = Tokens(i.RawText).Count(words.Contains),
+            Anchored = anchors.Any(a => a.Page == i.PdfPage &&
+                ((Compact(i.RawText).Length >= 20 && a.Quote.Contains(Compact(i.RawText), StringComparison.Ordinal)) ||
+                 Compact(i.RawText).Contains(a.Quote, StringComparison.Ordinal)))
+        }).ToArray();
+        // Anchor IDs belong to the producer's manifest, not necessarily this manifest.
+        // Match only actual text on the same PDF page, and use that match for retrieval, never as a verdict.
+        var candidates = ranked.Where(x => x.Anchored).OrderByDescending(x => x.Score).Take(4)
+            .Concat(ranked.OrderByDescending(x => x.Score)).DistinctBy(x => x.Item.ItemId);
         var budget = 14000;
-        return m.Items.Where(i => i.RawText.Length >= 8).OrderByDescending(i =>
-            Regex.Matches(i.RawText.ToLowerInvariant(), @"[\p{L}\p{N}]{3,}").Select(x => x.Value).Distinct().Count(words.Contains))
-            .Take(8).Where(i => (budget -= i.RawText.Length) >= 0).ToArray();
+        var selected = new List<SourceManifestItem>();
+        foreach (var candidate in candidates)
+        {
+            if (candidate.Item.RawText.Length > budget) continue;
+            selected.Add(candidate.Item);
+            budget -= candidate.Item.RawText.Length;
+            if (selected.Count == 8) break;
+        }
+        return selected.ToArray();
     }
 
     private async Task<Verdict> CheckAsync(object input, CancellationToken ct)
@@ -265,7 +332,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
     private static string HumanHash(BlueprintClaimEvidence c) => Hash(JsonSerializer.Serialize(new
         { c.SourceId, c.BlockId, c.ClaimText, c.SourceReference, c.SourcePage, c.SourceExcerpt, c.Origin, c.HumanSourceHash, c.HumanPayloadHash }, Json));
     public static bool ValidHumanEvidence(BlueprintLesson l, LessonBlock? b, BlueprintClaimEvidence c) =>
-        c.HumanSourceHash == l.Hash && c.HumanPayloadHash == PayloadHash(b) && c.HumanEvidenceHash == HumanHash(c) &&
+        c.HumanSourceHash == l.Hash && MatchesPayload(c.HumanPayloadHash, b) && c.HumanEvidenceHash == HumanHash(c) &&
         int.TryParse(c.SourcePage, out var page) && c.SourceExcerpt is { Length: >= 8 } &&
         l.SourceManifest is { } m && m.SourceId == l.SourceId.ToString("D") && m.SourceHash == l.Hash &&
         m.Items.Any(i => i.PdfPage == page && i.RawText.Contains(c.SourceExcerpt, StringComparison.Ordinal));
