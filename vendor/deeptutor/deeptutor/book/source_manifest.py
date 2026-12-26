@@ -61,12 +61,22 @@ def norm_match(value: Any) -> str:
     # NFKC làm mất số mũ (2² → 22). Giữ phép lũy thừa trước khi chuẩn hóa.
     text = unicodedata.normalize("NFKC", str(value or "").replace("²", "^2").replace("³", "^3"))
     # Payload có thể là chuỗi LaTeX gốc hoặc JSON đã escape dấu gạch chéo.
-    text = re.sub(r"\\{1,2}times(?![a-zA-Z])", "×", text)
+    text = re.sub(r"\\{1,2}(?:times|cdot)(?![a-zA-Z])", "×", text)
     text = re.sub(r"\\{1,2}neq?(?![a-zA-Z])", "!=", text)
+    # Strip only safe TeX presentation spacing and math delimiters before whitespace collapse.
+    text = re.sub(
+        r"\\{1,2}(?:qquad|quad|enspace|thinspace|medspace|thickspace|negthinspace)(?![a-zA-Z])",
+        " ",
+        text,
+    )
+    text = re.sub(r"\\{1,2}(?:[,;:! ]|[\[\]()])", " ", text)
     # Only a signed atom can lose numerator braces without changing precedence.
     text = re.sub(r"\\{1,2}[dt]?frac\s*\{\s*([+−-]?\s*[a-zA-Z0-9]+)\s*\}\s*\{([a-zA-Z0-9 ]+)\}",
                   r"\1/(\2)", text)
-    text = text.replace("\\Omega", "Ω").replace("\\text", "")
+    # Only normalize TeX subscripts (x_1, x_{12}, R_1, x_i); leave snake_case identifiers intact.
+    text = re.sub(r"(?<=[a-zA-Z])_(?:\{([a-zA-Z0-9]+)\}|([0-9]+|[a-zA-Z](?![a-zA-Z0-9_])))", r"\1\2", text)
+    text = re.sub(r"\\{1,2}Omega(?![a-zA-Z])", "Ω", text)
+    text = re.sub(r"\\{1,2}text(?![a-zA-Z])", "", text)
     text = text.replace("−", "-").replace("–", "-")
     text = text.replace("≠", "!=")
     text = re.sub(r"\s+", "", text)
