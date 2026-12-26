@@ -31,7 +31,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+import hashlib
 import logging
+import re
 from typing import Any
 
 from deeptutor.book.generation_context import BookAgent
@@ -67,6 +70,242 @@ def _slug(text: str) -> str:
     while "__" in cleaned:
         cleaned = cleaned.replace("__", "_")
     return cleaned.strip("_")[:48] or "concept"
+
+
+_CHAPTER_ID_RE = re.compile(r"^ch_[0-9a-f]{10}$")
+_SAFE_INPUT_CHAPTER_ID_RE = re.compile(r"^ch_[A-Za-z0-9_-]{4,40}$")
+
+
+def _stable_chapter_id(book_id: str, title: str, used: set[str]) -> str:
+    """Derive a deterministic application-owned chapter id stable across revisions."""
+    seed = f"{book_id}|{' '.join(str(title or '').split()).casefold()}"
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:10]
+    candidate = f"ch_{digest}"
+    counter = 2
+    while candidate in used:
+        extra = hashlib.sha256(f"{seed}|{counter}".encode("utf-8")).hexdigest()[:10]
+        candidate = f"ch_{extra}"
+        counter += 1
+    used.add(candidate)
+    return candidate
+
+
+def _classify_spine_error(message: str) -> str:
+    msg = message or ""
+    if "stale or unknown chapter id" in msg:
+        return "STALE_CHAPTER_ID"
+    if "Unresolved prerequisite" in msg:
+        return "UNRESOLVED_PREREQUISITE"
+    if "Ambiguous prerequisite" in msg:
+        return "AMBIGUOUS_PREREQUISITE"
+    if "Self-prerequisite" in msg:
+        return "SELF_PREREQUISITE"
+    if "Chapter cycle" in msg:
+        return "CHAPTER_CYCLE"
+    if "Hard prerequisite cycle" in msg:
+        return "CONCEPT_CYCLE"
+    if "Semantic prerequisite violation" in msg:
+        return "SEMANTIC_PREREQUISITE_VIOLATION"
+    if "Missing PDF topics" in msg:
+        return "MISSING_PDF_TOPICS"
+    if "Duplicate chapter alias" in msg or "Duplicate concept alias" in msg:
+        return "DUPLICATE_ALIAS"
+    return "INVALID_SPINE"
+
+
+def _build_rejected_spine_diagnostic(
+    *,
+    book_id: str,
+    attempt: int,
+    exc: Exception,
+    payload: dict[str, Any],
+    round_summaries: list[dict[str, Any]],
+    attempt_errors: list[dict[str, Any]],
+    chapters: list[Chapter] | None = None,
+    input_ids: dict[int, str] | None = None,
+    raw_graph: ConceptGraph | None = None,
+    unresolved_refs: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Build a bounded, secret-free diagnostic record for a rejected spine attempt."""
+    msg = str(exc)
+    chapter_rows: list[dict[str, Any]] = []
+    if chapters is not None:
+        id_map = input_ids or {}
+        for idx, ch in enumerate(chapters[:20]):
+            chapter_rows.append(
+                {
+                    "index": idx,
+                    "materialized_id": ch.id,
+                    "input_id": id_map.get(idx, ""),
+                    "title": _clip(ch.title, 160),
+                    "content_type": ch.content_type.value,
+                    "prerequisites": [_clip(str(p), 160) for p in ch.prerequisites[:20]],
+                    "covers": list(((ch.__pydantic_extra__ or {}).get("covers") or [])[:20]),
+                }
+            )
+    else:
+        raw_ch = payload.get("chapters") if isinstance(payload, dict) else None
+        for idx, item in enumerate((raw_ch if isinstance(raw_ch, list) else [])[:20]):
+            if not isinstance(item, dict):
+                continue
+            raw_prereqs = item.get("prerequisites")
+            raw_covers = item.get("covers")
+            chapter_rows.append(
+                {
+                    "index": idx,
+                    "materialized_id": "",
+                    "input_id": _clip(str(item.get("id") or ""), 64),
+                    "title": _clip(str(item.get("title") or ""), 160),
+                    "content_type": _clip(str(item.get("content_type") or ""), 32),
+                    "prerequisites": (
+                        [_clip(str(p), 160) for p in raw_prereqs[:20] if str(p or "").strip()]
+                        if isinstance(raw_prereqs, list)
+                        else []
+                    ),
+                    "covers": (
+                        [_clip(str(c), 80) for c in raw_covers[:20] if str(c or "").strip()]
+                        if isinstance(raw_covers, list)
+                        else []
+                    ),
+                }
+            )
+
+    if raw_graph is not None:
+        graph_summary = {
+            "node_count": len(raw_graph.nodes),
+            "edge_count": len(raw_graph.edges),
+            "node_ids": [n.id for n in raw_graph.nodes[:40]],
+            "depends_on_edges": [
+                [e.src, e.dst] for e in raw_graph.edges if e.relation == "depends_on"
+            ][:40],
+        }
+    else:
+        rg = payload.get("concept_graph") if isinstance(payload, dict) else None
+        nodes = rg.get("nodes") if isinstance(rg, dict) and isinstance(rg.get("nodes"), list) else []
+        edges = rg.get("edges") if isinstance(rg, dict) and isinstance(rg.get("edges"), list) else []
+        graph_summary = {
+            "node_count": len(nodes),
+            "edge_count": len(edges),
+            "node_ids": [
+                _clip(str(n.get("id") or n.get("label") or ""), 64)
+                for n in nodes[:40]
+                if isinstance(n, dict)
+            ],
+            "depends_on_edges": [
+                [_clip(str(e.get("src") or ""), 64), _clip(str(e.get("dst") or ""), 64)]
+                for e in edges[:40]
+                if isinstance(e, dict)
+                and str(e.get("relation") or "depends_on").strip().lower() in ("depends_on", "requires_before")
+            ],
+        }
+
+    return {
+        "schema_version": "rejected-spine-diagnostic-v1",
+        "book_id": book_id,
+        "stage": "spine_materialise",
+        "attempt": attempt,
+        "error_code": _classify_spine_error(msg),
+        "reason": _clip(msg, 1000),
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "rounds": list(round_summaries[-12:]),
+        "attempt_errors": list(attempt_errors[-4:]),
+        "chapters": chapter_rows,
+        "unresolved_references": list((unresolved_refs or [])[:40]),
+        "concept_graph_summary": graph_summary,
+    }
+
+
+def _build_prerequisite_aliases(
+    chapters: list[Chapter],
+    graph: ConceptGraph,
+    input_ids: dict[int, str] | None = None,
+) -> tuple[dict[str, set[int]], dict[str, set[int]]]:
+    """Return separate (chapter_identity_aliases, concept_aliases) lookup maps.
+
+    Keeping exact chapter identity (id, title, in-spine input id) separate from
+    covered concept ids/labels prevents a review chapter covering a concept whose
+    label matches an earlier chapter's title from turning that unique title into
+    a false ambiguity.
+    """
+    primary_aliases: dict[str, set[int]] = defaultdict(set)
+    concept_aliases: dict[str, set[int]] = defaultdict(set)
+    id_map = input_ids or {}
+    node_by_id = {n.id: n for n in graph.nodes}
+    for i, chapter in enumerate(chapters):
+        for alias in (chapter.id, chapter.title, id_map.get(i, "")):
+            cleaned = str(alias or "").strip().casefold()
+            if cleaned:
+                primary_aliases[cleaned].add(i)
+        for nid in (chapter.__pydantic_extra__ or {}).get("covers") or []:
+            cleaned_nid = str(nid or "").strip().casefold()
+            if cleaned_nid:
+                concept_aliases[cleaned_nid].add(i)
+            node = node_by_id.get(nid)
+            if node is not None and node.label.strip():
+                concept_aliases[node.label.strip().casefold()].add(i)
+    return primary_aliases, concept_aliases
+
+
+def _resolve_prerequisite_matches(
+    raw_name: str,
+    primary_aliases: dict[str, set[int]],
+    concept_aliases: dict[str, set[int]],
+) -> set[int]:
+    """Prefer exact chapter identity over covered concept aliases; never guess."""
+    key = str(raw_name or "").strip().casefold()
+    if not key:
+        return set()
+    primary = primary_aliases.get(key)
+    if primary:
+        return primary
+    return concept_aliases.get(key, set())
+
+
+def _collect_reference_issues(
+    chapters: list[Chapter],
+    graph: ConceptGraph,
+    input_ids: dict[int, str] | None = None,
+) -> list[dict[str, str]]:
+    """Collect unresolved, ambiguous, or self-referencing chapter prerequisites for diagnostics."""
+    primary_aliases, concept_aliases = _build_prerequisite_aliases(chapters, graph, input_ids)
+    issues: list[dict[str, str]] = []
+    for i, chapter in enumerate(chapters):
+        for name in chapter.prerequisites:
+            raw_name = str(name or "").strip()
+            matches = _resolve_prerequisite_matches(raw_name, primary_aliases, concept_aliases)
+            if not matches:
+                cls = (
+                    "stale_or_unknown_chapter_id"
+                    if _CHAPTER_ID_RE.match(raw_name) or raw_name.casefold().startswith("ch_")
+                    else "unknown_reference"
+                )
+                issues.append(
+                    {
+                        "chapter_id": chapter.id,
+                        "chapter_title": _clip(chapter.title, 160),
+                        "reference": _clip(raw_name, 160),
+                        "classification": cls,
+                    }
+                )
+            elif len(matches) > 1:
+                issues.append(
+                    {
+                        "chapter_id": chapter.id,
+                        "chapter_title": _clip(chapter.title, 160),
+                        "reference": _clip(raw_name, 160),
+                        "classification": "ambiguous",
+                    }
+                )
+            elif i in matches:
+                issues.append(
+                    {
+                        "chapter_id": chapter.id,
+                        "chapter_title": _clip(chapter.title, 160),
+                        "reference": _clip(raw_name, 160),
+                        "classification": "self_reference",
+                    }
+                )
+    return issues
 
 
 _FALLBACK_SYSTEM = (
@@ -125,6 +364,7 @@ class SpineSynthesizer(BookAgent):
         proposal: BookProposal,
         exploration: ExplorationReport | None,
         on_round: Callable[[str, dict[str, Any]], Awaitable[None] | None] | None = None,
+        on_rejected: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None,
         source_manifests: list[dict[str, Any]] | None = None,
     ) -> Spine:
         proposal_block = self._render_proposal(proposal)
@@ -158,6 +398,17 @@ class SpineSynthesizer(BookAgent):
                     "where appropriate; estimated chapter count is flexible."
                 )
 
+        round_summaries: list[dict[str, Any]] = []
+
+        def _record_round(label: str, payload: dict[str, Any]) -> None:
+            raw_ch = payload.get("chapters") if isinstance(payload, dict) else None
+            round_summaries.append(
+                {
+                    "round": label,
+                    "chapter_count": len(raw_ch) if isinstance(raw_ch, list) else 0,
+                }
+            )
+
         # ── Round 1: Draft ─────────────────────────────────────────────
         draft = await self._draft(
             proposal_block=proposal_block,
@@ -165,6 +416,7 @@ class SpineSynthesizer(BookAgent):
             candidate_concepts_text=candidate_concepts_text,
             chunks_block=chunks_block,
         )
+        _record_round("draft", draft)
         if on_round:
             await _maybe_await(on_round("draft", draft))
 
@@ -177,6 +429,7 @@ class SpineSynthesizer(BookAgent):
                 exploration_summary=exploration_summary,
                 draft=current,
             )
+            _record_round(f"critique_{round_idx}", critique)
             if on_round:
                 await _maybe_await(on_round(f"critique_{round_idx}", critique))
 
@@ -192,11 +445,14 @@ class SpineSynthesizer(BookAgent):
             )
             if revised:
                 current = revised
+                _record_round(f"revise_{round_idx}", current)
                 if on_round:
                     await _maybe_await(on_round(f"revise_{round_idx}", current))
 
         # Validate the original draft and each of at most three revisions.
+        attempt_errors: list[dict[str, Any]] = []
         for attempt in range(4):
+            diag_ctx: dict[str, Any] = {}
             try:
                 return self._materialise(
                     book_id=book_id,
@@ -204,20 +460,51 @@ class SpineSynthesizer(BookAgent):
                     payload=current,
                     exploration=exploration,
                     source_manifests=source_manifests or [],
+                    _diag_out=diag_ctx,
                 )
             except ValueError as exc:
                 # Bản nháp vẫn không hợp lệ (chu trình/tiên quyết ngữ nghĩa):
                 # cho LLM sửa tường minh với lỗi cụ thể, tối đa 3 lượt.
                 # Không lặng lẽ xóa cạnh hay giữ thứ tự sai như hành vi cũ.
-                if attempt == 3:
-                    raise
-                revised = await self._revise(
-                    proposal_block=proposal_block,
-                    draft=current,
-                    critique={"issues": [str(exc)], "verdict": "revise"},
+                attempt_errors.append(
+                    {
+                        "attempt": attempt,
+                        "error_code": _classify_spine_error(str(exc)),
+                        "reason": _clip(str(exc), 400),
+                    }
                 )
-                if not revised:
+                revised = None
+                if attempt < 3:
+                    revised = await self._revise(
+                        proposal_block=proposal_block,
+                        draft=current,
+                        critique={"issues": [str(exc)], "verdict": "revise"},
+                    )
+                if attempt == 3 or not revised:
+                    if on_rejected:
+                        diag_chapters = diag_ctx.get("chapters")
+                        diag_graph = diag_ctx.get("raw_graph")
+                        diag_input_ids = diag_ctx.get("input_ids")
+                        unresolved = (
+                            _collect_reference_issues(diag_chapters, diag_graph, diag_input_ids)
+                            if diag_chapters is not None and diag_graph is not None
+                            else []
+                        )
+                        diagnostic = _build_rejected_spine_diagnostic(
+                            book_id=book_id,
+                            attempt=attempt,
+                            exc=exc,
+                            payload=current,
+                            round_summaries=round_summaries,
+                            attempt_errors=attempt_errors,
+                            chapters=diag_chapters,
+                            input_ids=diag_input_ids,
+                            raw_graph=diag_graph,
+                            unresolved_refs=unresolved,
+                        )
+                        await _maybe_await(on_rejected(diagnostic))
                     raise
+                _record_round(f"revise_materialise_{attempt}", revised)
                 if on_round:
                     await _maybe_await(on_round(f"revise_materialise_{attempt}", revised))
                 current = revised
@@ -355,15 +642,23 @@ class SpineSynthesizer(BookAgent):
         payload: dict[str, Any],
         exploration: ExplorationReport | None,
         source_manifests: list[dict[str, Any]] | None = None,
+        _diag_out: dict[str, Any] | None = None,
     ) -> Spine:
         raw_graph = self._coerce_graph(payload.get("concept_graph"))
+        if _diag_out is not None:
+            _diag_out["raw_graph"] = raw_graph
         chapters_raw = payload.get("chapters")
-        chapters = self._coerce_chapters(chapters_raw, raw_graph)
+        chapters, input_ids = self._coerce_chapters_with_ids(
+            chapters_raw, raw_graph, book_id=book_id
+        )
 
         if not chapters:
+            used_ids: set[str] = set()
+            fallback_title = f"{proposal.title} – Overview"
             chapters = [
                 Chapter(
-                    title=f"{proposal.title} – Overview",
+                    id=_stable_chapter_id(book_id, fallback_title, used_ids) if book_id else _new_chapter_id(),
+                    title=fallback_title,
                     learning_objectives=[
                         "Understand the scope of this book",
                         "Identify the key topics it will cover",
@@ -373,6 +668,9 @@ class SpineSynthesizer(BookAgent):
                     order=0,
                 )
             ]
+        if _diag_out is not None:
+            _diag_out["chapters"] = chapters
+            _diag_out["input_ids"] = input_ids
 
         # ── Validation passes (uses the raw LLM concept graph) ────────
         raw_graph = _remove_cycles(raw_graph)
@@ -380,7 +678,7 @@ class SpineSynthesizer(BookAgent):
         # Never silently clear chapter prerequisites to hide a cycle.
         # _topological_sort raises ValueError with a diagnostic cycle path so
         # the caller triggers explicit regeneration or human review.
-        chapters = _topological_sort(chapters, raw_graph)
+        chapters = _topological_sort(chapters, raw_graph, input_ids=input_ids)
 
         for idx, chapter in enumerate(chapters):
             chapter.order = idx
@@ -535,11 +833,30 @@ class SpineSynthesizer(BookAgent):
         return ConceptGraph(nodes=nodes, edges=edges)
 
     @staticmethod
-    def _coerce_chapters(raw: Any, graph: ConceptGraph) -> list[Chapter]:
+    def _coerce_chapters(
+        raw: Any,
+        graph: ConceptGraph,
+        *,
+        book_id: str = "",
+    ) -> list[Chapter]:
+        chapters, _input_ids = SpineSynthesizer._coerce_chapters_with_ids(
+            raw, graph, book_id=book_id
+        )
+        return chapters
+
+    @staticmethod
+    def _coerce_chapters_with_ids(
+        raw: Any,
+        graph: ConceptGraph,
+        *,
+        book_id: str = "",
+    ) -> tuple[list[Chapter], dict[int, str]]:
         if not isinstance(raw, list):
-            return []
+            return [], {}
         node_ids = {n.id for n in graph.nodes}
         chapters: list[Chapter] = []
+        input_ids: dict[int, str] = {}
+        used_ids: set[str] = set()
         seen_titles: set[str] = set()
         for item in raw:
             if not isinstance(item, dict):
@@ -634,20 +951,30 @@ class SpineSynthesizer(BookAgent):
                     if cid and cid in node_ids and cid not in covers:
                         covers.append(cid)
 
-            chapter = Chapter(
-                title=title,
-                learning_objectives=objectives,
-                taxonomy=taxonomy,
-                content_type=content_type,
-                source_anchors=anchors,
-                prerequisites=prerequisites,
-                summary=_clip(str(item.get("summary") or ""), 400),
-            )
+            raw_id = str(item.get("id") or "").strip()
+            valid_input_id = raw_id if _SAFE_INPUT_CHAPTER_ID_RE.match(raw_id) else ""
+            chapter_kwargs: dict[str, Any] = {
+                "title": title,
+                "learning_objectives": objectives,
+                "taxonomy": taxonomy,
+                "content_type": content_type,
+                "source_anchors": anchors,
+                "prerequisites": prerequisites,
+                "summary": _clip(str(item.get("summary") or ""), 400),
+            }
+            if book_id:
+                chapter_kwargs["id"] = _stable_chapter_id(book_id, title, used_ids)
+            elif valid_input_id and valid_input_id not in used_ids:
+                chapter_kwargs["id"] = valid_input_id
+                used_ids.add(valid_input_id)
+            chapter = Chapter(**chapter_kwargs)
+            if valid_input_id:
+                input_ids[len(chapters)] = valid_input_id
             # Stash covered concept ids on the chapter (extra="allow" enabled).
             chapter.__pydantic_extra__ = chapter.__pydantic_extra__ or {}
             chapter.__pydantic_extra__["covers"] = covers
             chapters.append(chapter)
-        return chapters
+        return chapters, input_ids
 
     # ------------------------------------------------------------------ #
     # Renderers
@@ -750,13 +1077,16 @@ def _build_chapter_map(
             ConceptEdge(src=src_slug, dst=dst_slug, relation="depends_on", rationale=edge.rationale)
         )
 
-    # ── Edges: explicit prerequisite titles ───────────────────────────
+    # ── Edges: resolved prerequisite IDs (fallback to titles for direct callers) ──
     for ch in chapters:
         dst_slug = slug_of.get(ch.id)
         if not dst_slug:
             continue
-        for prereq_title in ch.prerequisites:
-            src_slug = title_to_slug.get(prereq_title.strip().lower())
+        if ch.prerequisite_ids:
+            src_slugs = [slug_of.get(src_id) for src_id in ch.prerequisite_ids]
+        else:
+            src_slugs = [title_to_slug.get(prereq_title.strip().lower()) for prereq_title in ch.prerequisites]
+        for src_slug in src_slugs:
             if not src_slug or src_slug == dst_slug:
                 continue
             pair = (src_slug, dst_slug)
@@ -831,10 +1161,16 @@ def _remove_cycles(graph: ConceptGraph) -> ConceptGraph:
     return graph
 
 
-def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chapter]:
+def _topological_sort(
+    chapters: list[Chapter],
+    graph: ConceptGraph,
+    *,
+    input_ids: dict[int, str] | None = None,
+) -> list[Chapter]:
     """Re-order chapters so that ``covers`` follow concept-graph dependencies.
 
-    Resolve exact IDs or unique titles. Preserve soft relations separately.
+    Resolve exact application-owned IDs, unique chapter titles, unique in-spine
+    input IDs, or unique covered concept aliases. Preserve soft relations separately.
     """
     if not chapters:
         return chapters
@@ -862,34 +1198,24 @@ def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chap
         chapter_adj[src_idx].add(dst_idx)
         indeg[dst_idx] += 1
 
-    aliases = defaultdict(set)
-    for i, chapter in enumerate(chapters):
-        for alias in (chapter.id, chapter.title):
-            aliases[alias.strip().casefold()].add(i)
-        # LLM thường đặt slug khái niệm (thay vì tên chương) vào prerequisites:
-        # phân giải qua covers/nhãn khái niệm khi khớp duy nhất một chương.
-        for nid in (chapter.__pydantic_extra__ or {}).get("covers") or []:
-            aliases[str(nid).strip().casefold()].add(i)
-    node_by_id = {n.id: n for n in graph.nodes}
-    for i, chapter in enumerate(chapters):
-        for nid in (chapter.__pydantic_extra__ or {}).get("covers") or []:
-            node = node_by_id.get(nid)
-            if node is not None and node.label.strip():
-                aliases[node.label.strip().casefold()].add(i)
-    valid_refs = ", ".join(f"{c.id} ({c.title!r})" for c in chapters)
+    primary_aliases, concept_aliases = _build_prerequisite_aliases(chapters, graph, input_ids)
+    valid_refs = ", ".join(f"{c.title!r} ({c.id})" for c in chapters)
     for i, chapter in enumerate(chapters):
         for name in chapter.prerequisites:
-            matches = aliases[name.strip().casefold()]
+            raw_name = str(name or "").strip()
+            matches = _resolve_prerequisite_matches(raw_name, primary_aliases, concept_aliases)
             if not matches:
+                is_chap_id = bool(_CHAPTER_ID_RE.match(raw_name)) or raw_name.casefold().startswith("ch_")
+                label_kind = "stale or unknown chapter id" if is_chap_id else "unknown reference"
                 raise ValueError(
-                    f"Unresolved prerequisite: {name!r} -> {chapter.id} ({chapter.title!r}). "
-                    f"Valid chapter titles/ids: {valid_refs}"
+                    f"Unresolved prerequisite ({label_kind}): {name!r} -> {chapter.id} ({chapter.title!r}). "
+                    f"Use an exact earlier chapter title in prerequisites. Valid chapter titles/ids: {valid_refs}"
                 )
             if len(matches) > 1:
                 colliding = ", ".join(f"{chapters[j].id} ({chapters[j].title!r})" for j in sorted(matches))
                 raise ValueError(
                     f"Ambiguous prerequisite: {name!r} -> {chapter.id} ({chapter.title!r}) "
-                    f"matches multiple chapters: {colliding}. Use exact chapter id."
+                    f"matches multiple chapters: {colliding}. Use an unambiguous exact chapter title."
                 )
             if i in matches:
                 raise ValueError(
@@ -988,6 +1314,12 @@ def _ensure_full_coverage(chapters: list[Chapter], graph: ConceptGraph) -> Conce
 # ─────────────────────────────────────────────────────────────────────────────
 # Misc helpers
 # ─────────────────────────────────────────────────────────────────────────────
+
+
+def _new_chapter_id() -> str:
+    from ..models import _new_id
+
+    return _new_id("ch")
 
 
 def _safe_json(payload: Any) -> str:

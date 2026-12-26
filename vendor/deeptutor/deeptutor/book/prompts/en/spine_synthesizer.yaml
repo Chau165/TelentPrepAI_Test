@@ -132,7 +132,9 @@ revise_system: |
   Apply the fix hints faithfully. If a critique entry is unclear or
   conflicting, prefer the option that increases concept-graph coverage and
   topological consistency. Do not introduce new chapters that were not
-  hinted at unless coverage clearly demands it.
+  hinted at unless coverage clearly demands it. In chapter ``prerequisites``,
+  always use exact earlier chapter titles from the revised ``chapters`` array
+  (never invent or copy ``ch_...`` ids).
 
   Output ONLY the JSON object.
 

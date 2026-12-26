@@ -767,6 +767,20 @@ class BookEngine:
                     "spine_round", {"book_id": book.id, **summary}, stage=stage
                 )
 
+            async def _on_rejected(diagnostic: dict[str, Any]) -> None:
+                if hasattr(self.storage, "save_rejected_spine"):
+                    try:
+                        self.storage.save_rejected_spine(book.id, diagnostic)
+                    except Exception as diag_exc:  # noqa: BLE001
+                        logger.warning(f"Failed to persist rejected spine diagnostic for {book.id}: {diag_exc}")
+                reason = str(diagnostic.get("reason") or "")[:240]
+                code = str(diagnostic.get("error_code") or "INVALID_SPINE")
+                self.storage.append_log(
+                    book.id,
+                    f"spine rejected at attempt {diagnostic.get('attempt')} ({code}): {reason}",
+                    op="spine_rejected",
+                )
+
             async with bstream.stage(STAGE_SYNTHESIS):
                 await bstream.progress("Synthesising spine + concept graph…", stage=STAGE_SYNTHESIS)
                 try:
@@ -778,6 +792,7 @@ class BookEngine:
                         proposal=proposal,
                         exploration=exploration,
                         on_round=_on_round,
+                        on_rejected=_on_rejected,
                         **_synthesize_kwargs,
                     )
                 except Exception:

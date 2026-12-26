@@ -211,6 +211,20 @@ class BookStorage:
             logger.warning(f"Failed to validate Spine {book_id}: {exc}")
             return None
 
+    def _rejected_spine_path(self, book_id: str) -> Path:
+        return self.book_root(book_id) / "spine-rejected.json"
+
+    def save_rejected_spine(self, book_id: str, diagnostic: dict[str, Any]) -> None:
+        """Persist bounded failure diagnostics without writing an accepted spine.json."""
+        book_id = _safe_book_id(book_id)
+        self.ensure_book_root(book_id)
+        _atomic_write_json(self._rejected_spine_path(book_id), diagnostic)
+
+    def load_rejected_spine(self, book_id: str) -> dict[str, Any] | None:
+        book_id = _safe_book_id(book_id)
+        data = _read_json(self._rejected_spine_path(book_id))
+        return data if isinstance(data, dict) else None
+
     # ── Exploration report (Stage 2 — Source sweep) ────────────────────
 
     def _exploration_path(self, book_id: str) -> Path:
