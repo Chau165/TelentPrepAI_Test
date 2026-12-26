@@ -255,6 +255,11 @@ def _filter_need_tokens(tokens: Iterable[str]) -> list[str]:
     cleaned: list[str] = []
     for raw in tokens or []:
         t = str(raw or "").strip()
+        if t.count("=") > 1 and re.search(r",[a-z][a-z0-9_]*=", t):
+            for assignment in re.split(r",(?=[a-z][a-z0-9_]*=)", t):
+                if 2 <= len(assignment) <= 44 and assignment.count("=") == 1:
+                    cleaned.append(assignment)
+            continue
         if 2 <= len(t) <= 44 and t.count("=") <= 1 and ":" not in t:
             cleaned.append(t)
     return list(dict.fromkeys(cleaned))
@@ -263,6 +268,24 @@ def _filter_need_tokens(tokens: Iterable[str]) -> list[str]:
 def _check_subpart_tokens(subpart: str, haystack_norm: str) -> tuple[bool, list[str]]:
     tokens = _filter_need_tokens(distinctive_tokens(subpart))
     if not tokens:
+        # A worked variable declaration is a dimensional obligation, not a
+        # requirement to repeat the question's introductory prose verbatim.
+        declarations = re.findall(r"(?:Đặt\s+|,\s*)([a-z])\s+là\s+([^,;()]+)", subpart)
+        unit = re.search(r"đơn vị\s*:\s*([^()]+)\)", subpart, re.I)
+        if len(declarations) >= 2 and unit:
+            plain = re.sub(r"[\\${}_*]", "", haystack_norm)
+            required = [norm_match(var + " là " + meaning.strip()) for var, meaning in declarations]
+            required.append(norm_match(unit[1]))
+            missing = [s for s in required if s not in plain]
+            return not missing, missing
+        # Long equality chains were filtered by the single-equality token limit.
+        # Compare every complete chain with presentation-only TeX removed.
+        if subpart.count("=") > 1:
+            chains = [t for t in distinctive_tokens(subpart) if t.count("=") > 1]
+            if chains:
+                canonical = lambda s: re.sub(r"[\\${}_]", "", norm_match(s)).replace("×", "*").replace("·", "*")
+                missing = [t for t in chains if canonical(t) not in canonical(haystack_norm)]
+                return not missing, missing
         s_norm = norm_match(subpart)
         return (len(s_norm) >= 12 and s_norm[:40] in haystack_norm), []
     missing = [t for t in tokens if not _token_present(t, haystack_norm)]

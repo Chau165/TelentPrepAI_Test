@@ -753,6 +753,7 @@ export function BlueprintPage() {
   });
   const generationJobs = useQuery({
     queryKey: ['flow-generation-jobs', id],
+    refetchIntervalInBackground: true,
     enabled: !!id && (step === 1 || !!generationRun),
     queryFn: () => academicApi.listJobs(),
     refetchInterval: (q) => {

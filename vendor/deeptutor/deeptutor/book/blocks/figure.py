@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 def _parabola_table(focus: str) -> str | None:
     """Plot only an explicit y=ax² and a symmetric, consecutive integer table."""
     text = focus.replace("−", "-")
+    # A plot brief can describe the vertex instead of spelling out a table.
+    # Use a bounded symmetric table for an unambiguous pure y=ax² formula.
+    formulas = re.findall(r"\by\s*=\s*(-?\d{1,3}(?:[.,]\d{1,3})?)\s*x(?:²|\^2)(?!\s*[+\-\d])", text, re.I)
+    if len(set(formulas)) == 1 and not re.search(r"\bavec\b|\bvới\s+x\s*=", text, re.I):
+        text = f"y = {formulas[0]}x² với x = -2, -1, 0, 1, 2"
     if len(re.findall(r"\by\s*=", text, re.I)) != 1:
         return None
     match = re.search(
@@ -48,14 +53,14 @@ def _parabola_table(focus: str) -> str | None:
     rise = 200 if a > 0 else -200
     end = origin - rise
     elements = [
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 420">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 420" data-quadratic="{a},350,{origin},{260/radius},{rise/(float(a)*radius*radius)}">',
         '<g font-size="15" text-anchor="middle" fill="currentColor">',
         f'<text x="350" y="24">y = {match[1]}x²</text>',
         '<text x="36" y="56">x</text><text x="36" y="82">y</text>',
-        f'<path d="M52 {origin}H660 M350 110V390" stroke="currentColor" fill="none"/>',
+        f'<path data-role="axes" d="M52 {origin}H660 M350 110V390" stroke="currentColor" fill="none"/>',
         f'<text x="674" y="{origin+5}">x</text><text x="350" y="104">y</text>',
         f'<text x="334" y="{origin+17}">O</text>',
-        f'<path d="M90 {end} Q350 {origin+rise} 610 {end}" stroke="#2463bd" stroke-width="3" fill="none"/>',
+        f'<path data-role="quadratic-curve" d="M90 {end} Q350 {origin+rise} 610 {end}" stroke="#2463bd" stroke-width="3" fill="none"/>',
     ]
     for x in xs:
         px = 350 + 260*x/radius
@@ -84,6 +89,9 @@ class FigureGenerator(BlockGenerator):
         focus = str(params.get("focus") or "")
         plot = _parabola_table(focus)
         if plot:
+            from ..parabola_integrity import check_parabola_svg
+            if not check_parabola_svg(plot):
+                raise GenerationFailure("Invalid quadratic coordinates")
             from deeptutor.agents.visualize.utils import validate_visualization
             from ..integrity import interactive_safety
 
