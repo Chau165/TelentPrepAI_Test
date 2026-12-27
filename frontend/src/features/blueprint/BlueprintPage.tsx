@@ -109,6 +109,8 @@ type ReviewExceptionItem = {
   claimText?: string | null;
   sourceReference?: string | null;
   relatedChecks?: string[];
+  sourceId?: string | null;
+  candidateBlockIds?: string[];
 };
 type ReviewSummaryData = {
   lessonCount: number;
@@ -442,14 +444,18 @@ function ReviewWorkspace(props: {
   }[kind] ?? kind);
   const selected = sorted.find((item) => keyOf(item) === props.exceptionKey);
   const selectedLesson = selected ? rows.find((r) => r.id === selected.lessonId) : undefined;
+  const documentSource = selected?.sourceId ? rows.find((r) => r.sourceId === selected.sourceId) : undefined;
+  const documentCandidates = selected && !selectedLesson
+    ? rows.filter((r) => r.sourceId === selected.sourceId).flatMap((lesson) =>
+      (lesson.blocks ?? []).filter((block) => selected.candidateBlockIds?.includes(`${lesson.page}/${block.id}`))
+        .map((block) => ({ lesson, block }))).slice(0, 12)
+    : [];
   const selectedClaim = selected?.kind === 'CLAIM' && selectedLesson
     ? claimsFor(selectedLesson).find((c) => c.blockId === selected.blockId) : undefined;
   const selectedBlock = selectedClaim
     ? selectedLesson?.blocks?.find((b) => b.id === selectedClaim.blockId) : undefined;
-  const checkedItems = review.claimAutoChecked + review.claimResolved + review.citationAutoChecked
-    + review.citationResolved + review.citationAccepted;
-  const totalItems = review.claimTotal + review.citationTotal;
-  const percent = totalItems > 0 ? Math.round((checkedItems / totalItems) * 100) : 100;
+  const checkedClaims = review.claimAutoChecked + review.claimResolved;
+  const percent = review.claimTotal > 0 ? Math.round((checkedClaims / review.claimTotal) * 100) : 0;
   const advisoryKinds = ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'];
   const advisoryCount = review.advisoryCount ?? review.exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && advisoryKinds.includes(e.kind)).length;
   const requiredDecisions = review.requiredHumanDecisionGroupCount ?? review.requiredHumanDecisionCount ?? (review.exceptions.length - advisoryCount);
@@ -491,15 +497,15 @@ function ReviewWorkspace(props: {
       </div>
       <p>
         {review.lessonCount} bài học · {review.skillCount} kỹ năng · {review.uniqueReferenceCount} tham chiếu duy nhất ·{' '}
-        Đã kiểm tra tự động {review.claimAutoChecked + review.citationAutoChecked} · Cần rà soát {review.claimNeedsReview + review.citationNeedsReview} ·{' '}
+        Nội dung tự kiểm định {review.claimAutoChecked} · Trích dẫn khớp nguồn {review.citationAutoChecked} · Cần rà soát {review.claimNeedsReview + review.citationNeedsReview} ·{' '}
         Lỗi chặn {review.exceptions.filter((e) => e.category === 'BLOCKING').length} ·{' '}
         Đã xử lý thủ công {review.claimResolved + review.citationResolved + review.citationAccepted} ·{' '}
         Quyết định bắt buộc của bạn: {requiredDecisions} · Lưu ý bao hàm khi phê duyệt: {advisoryCount}
       </p>
-      <div className="bp-progress-track" role="progressbar" aria-label="Tiến độ rà soát" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+      <div className="bp-progress-track" role="progressbar" aria-label="Tiến độ kiểm định nội dung" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="bp-progress-fill" style={{ width: `${percent}%` }} />
       </div>
-      <small>{checkedItems}/{totalItems} mục đã được kiểm tra tự động hoặc xử lý ({percent}%){review.nonSourceCount > 0 ? ` · ${review.nonSourceCount} chuỗi không phải tham chiếu nguồn (mã trang AI/công thức) được xếp riêng` : ''}</small>
+      <small>{checkedClaims}/{review.claimTotal} nội dung đã kiểm định hoặc có quyết định ({percent}%) · {review.citationAutoChecked + review.citationResolved}/{review.citationTotal} trích dẫn đã đối chiếu nguồn (không chứng minh nội dung){review.nonSourceCount > 0 ? ` · ${review.nonSourceCount} chuỗi không phải tham chiếu nguồn (mã trang AI/công thức) được xếp riêng` : ''}</small>
       <nav aria-label="Mục rà soát" className="bp-tabs">
         <button aria-current={tab === 'overview' ? 'page' : undefined} onClick={() => props.setTab('overview')}>Tổng quan</button>
         <button aria-current={tab === 'exceptions' ? 'page' : undefined} onClick={() => props.setTab('exceptions')}>
@@ -516,8 +522,9 @@ function ReviewWorkspace(props: {
               ? 'Mọi bài học có đủ mạch kiến thức, chủ đề, kỹ năng và mục tiêu.'
               : `${review.exceptions.filter((e) => e.kind === 'STRUCTURE').length} bài còn thiếu cấu trúc bắt buộc.`}</p>
             <p>{review.exceptions.filter((e) => e.kind === 'COVERAGE').length === 0
-              ? 'Không phát hiện mục độ phủ bị chặn trong dữ liệu đã lưu.'
-              : `Còn ${review.exceptions.filter((e) => e.kind === 'COVERAGE').length} mục độ phủ cần xem lại.`}</p>
+              ? 'Không có lưu ý độ phủ bổ sung trong dữ liệu đã lưu.'
+              : `Có ${review.exceptions.filter((e) => e.kind === 'COVERAGE').length} lưu ý độ phủ bổ sung.`}</p>
+            <p>Còn {review.exceptions.filter((e) => e.kind === 'SOURCE_COVERAGE').length} nghĩa vụ nguồn bắt buộc chưa được xác minh đầy đủ.</p>
             <div className="bp-actions">
               <Button variant="secondary" onClick={() => props.setTab('exceptions')}>Xem các ngoại lệ</Button>
               <Button variant="secondary" onClick={() => props.setTab('materials')}>Xem học liệu</Button>
@@ -545,7 +552,7 @@ function ReviewWorkspace(props: {
               const count = review.exceptions.filter((e) => e.lessonId === lesson.id).length;
               return (
                 <button key={lesson.id} className="bp-result" onClick={() => props.pickLesson(lesson.id)}>
-                  {chapterLessonLabel(lesson.title, lesson.chapter, ' · ')}{count > 0 ? ` · còn ${count} ngoại lệ` : ' · không còn ngoại lệ'}
+                  {chapterLessonLabel(lesson.title, lesson.chapter, ' · ')}{count > 0 ? ` · còn ${count} ngoại lệ` : ' · không có ngoại lệ gắn trực tiếp'}
                 </button>
               );
             })}
@@ -558,7 +565,9 @@ function ReviewWorkspace(props: {
           {sorted.length === 0 ? (
             <section>
               <h3>Không còn ngoại lệ cần xử lý</h3>
-              <p>Mọi nội dung đều đã được kiểm tra tự động hoặc có quyết định rà soát. Bạn có thể xem lại học liệu hoặc chuyển sang phê duyệt chương trình.</p>
+              <p>{review.technicalFailures?.length
+                ? 'Không có quyết định học thuật trong hàng đợi; hệ thống vẫn phải xử lý các lỗi kỹ thuật trước khi phê duyệt.'
+                : 'Không có ngoại lệ học thuật trong hàng đợi. Bạn có thể xem lại học liệu hoặc chuyển sang phê duyệt chương trình.'}</p>
             </section>
           ) : (
             <section>
@@ -584,6 +593,23 @@ function ReviewWorkspace(props: {
                   </div>
                 );
               })}
+            </section>
+          )}
+          {selected && !selectedLesson && (selected.kind === 'SOURCE_COVERAGE' || selected.kind === 'COVERAGE') && (
+            <section aria-label="Chi tiết ngoại lệ cấp tài liệu">
+              <h3>Đối chiếu nghĩa vụ tài liệu</h3>
+              <p><strong>{selected.sourceFile}</strong>{selected.pdfPage != null ? ` · PDF trang ${selected.pdfPage}` : ''}</p>
+              {selected.excerpt && <blockquote>{selected.excerpt}</blockquote>}
+              {documentSource && <Button variant="secondary" onClick={() => props.openSource(documentSource, selected.pdfPage ?? null)}>
+                Mở tài liệu gốc{selected.pdfPage != null ? ` tại trang ${selected.pdfPage}` : ''}
+              </Button>}
+              <p>{selected.reason}</p>
+              <p>Khối ứng viên dưới đây chỉ gợi ý vị trí đối chiếu, chưa chứng minh độ phủ hoặc tính đúng.</p>
+              {documentCandidates.map(({ lesson, block }) => <section key={`${lesson.id}/${block.id}`}>
+                <h4>{lesson.title} · {block.id}</h4>
+                <LessonPreview blocks={[block]} />
+              </section>)}
+              {documentCandidates.length === 0 && <p>Chưa xác định được khối ứng viên.</p>}
             </section>
           )}
           {selected && selectedLesson && (
@@ -1717,7 +1743,7 @@ export function BlueprintPage() {
               <section aria-label="Sẵn sàng phê duyệt">
                 <h3>Sẵn sàng phê duyệt</h3>
                 <p>
-                  Tự động đạt {effectiveReview.claimAutoChecked + effectiveReview.citationAutoChecked} · Đã xử lý {effectiveReview.claimResolved + effectiveReview.citationResolved} ·{' '}
+                  Nội dung tự kiểm định {effectiveReview.claimAutoChecked} · Trích dẫn khớp nguồn {effectiveReview.citationAutoChecked} · Đã xử lý {effectiveReview.claimResolved + effectiveReview.citationResolved} ·{' '}
                   Cần rà soát {effectiveReview.claimNeedsReview + effectiveReview.citationNeedsReview} · Chưa xác minh trích dẫn {effectiveReview.citationNeedsReview} ·{' '}
                   Lỗi chặn {effectiveReview.exceptions.filter((e) => e.category === 'BLOCKING').length}
                 </p>

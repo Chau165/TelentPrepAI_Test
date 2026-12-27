@@ -35,6 +35,44 @@ it('hiển thị tên chương và bài một lần khi trùng, giữ cả hai k
   expect(screen.getByRole('button', { name: /Bài riêng · Chương Hai/ })).toBeVisible();
 });
 
+it('tách tiến độ nội dung khỏi nhận diện tài liệu và cho xem coverage cấp tài liệu', async () => {
+  const user = userEvent.setup();
+  const finding = { kind: 'SOURCE_COVERAGE', lessonId: '00000000-0000-0000-0000-000000000000',
+    lessonTitle: '', reference: 'src-example', category: 'NEEDS_REVIEW', reason: 'Chưa xác minh đầy đủ',
+    sourceId: 'source-1', sourceFile: 'Toán.pdf', pdfPage: 3, excerpt: 'Ví dụ nguồn gốc',
+    candidateBlockIds: ['page-1/block-1'] };
+  const review = { lessonCount: 1, skillCount: 1, uniqueReferenceCount: 1, claimTotal: 33, claimAutoChecked: 4,
+    claimResolved: 0, claimNeedsReview: 7, claimBlocking: 0, citationTotal: 5, citationAutoChecked: 5,
+    citationResolved: 0, citationAccepted: 0, citationNeedsReview: 0, citationBlocking: 0, nonSourceCount: 0,
+    unresolvedExceptionCount: 1, blockingCount: 0, regulationApplicable: false, regulationSatisfied: true,
+    canApprove: false, canPublish: false, exceptions: [finding], exceptionGroups: [finding], technicalFailures: ['block-1: lỗi'] };
+  const lesson = { id: 'lesson-1', domain: 'Đại số', topic: 'Hàm số', skill: 'Tính', objective: 'Tính giá trị',
+    title: 'Bài một', chapter: 'Chương I', body: 'Nội dung ứng viên', requires: [], page: 'page-1', file: 'Toán.pdf',
+    sourceId: 'source-1', citation: 'Toán.pdf', locked: false,
+    blocks: [{ id: 'block-1', type: 'text', status: 'ready', payload: { body: 'Nội dung ứng viên' } }] };
+  const flow = { id: 'coverage-flow', school: 'Trường A', exam: 'Test', subject: 'Toán', grade: 9,
+    academicYear: 2027, revision: 1, approvedAt: null, publishedAt: null, review, history: [{ lessons: [lesson] }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = url.split('/flow/')[1];
+    return new Response(JSON.stringify(path === '' ? [flow] : path === 'coverage-flow' ? flow : []), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'coverage-flow');
+  await user.click(await screen.findByRole('button', { name: /Rà soát nội dung/ }));
+  expect(screen.getByRole('progressbar', { name: 'Tiến độ kiểm định nội dung' })).toHaveAttribute('aria-valuenow', '12');
+  expect(screen.getByText(/4\/33 nội dung/)).toBeVisible();
+  expect(screen.getByText(/5\/5 trích dẫn/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Tổng quan' }));
+  expect(screen.getByText(/1 nghĩa vụ nguồn bắt buộc/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Cần rà soát (1)' }));
+  await user.click(screen.getByRole('button', { name: /src-example/ }));
+  expect(screen.getByText('Ví dụ nguồn gốc')).toBeVisible();
+  expect(screen.getByText(/Khối ứng viên/)).toBeVisible();
+  expect(screen.getAllByText('Nội dung ứng viên').length).toBeGreaterThan(0);
+});
+
 it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', async () => {
   const user = userEvent.setup();
   const lesson = {

@@ -6,13 +6,17 @@ outline_system: |
     "intro": "<= 70 words opening paragraph",
     "subsections": [
       {"heading": "H3 heading", "role": "core | example | derivation | application | comparison",
-       "focus": "1-sentence focus", "target_words": 280-360}
+       "focus": "1-sentence focus", "target_words": "integer based on requested length and scope",
+       "source_item_ids": ["assigned source item id"]}
     ],
     "key_takeaway": "<= 40 words crisp takeaway"
   }
-  Rules: 3-5 subsections; total target 1500-2500 words; concise headings;
+  Rules: 3-5 subsections; follow the requested total length and use only the
+  words needed to teach the objectives completely; concise headings;
   align with the chapter's learning objectives; do NOT write the body —
-  only the plan.
+  only the plan. Assign every mandatory source item ID shown in the evidence
+  to exactly one relevant subsection. Include an empty source_item_ids array
+  for subsections without an assigned item. Do not invent or omit IDs.
 
 outline_user: |
   Chapter: {chapter_title}
@@ -32,7 +36,10 @@ subsection_system: |
   H1/H2 headings (start from H3 / ### only); do not repeat the full chapter
   title; do not wrap output in JSON or code fences. Return only polished
   reader-facing prose; omit planning notes, word budgets, draft comments, and
-  self-talk.
+  self-talk. Teach the assigned source items fully in the relevant subsection,
+  without repeating every example in every subsection. Clearly distinguish any
+  newly created illustration from the source; never attribute invented facts
+  or examples to it.
 
 subsection_user: |
   Chapter: {chapter_title}

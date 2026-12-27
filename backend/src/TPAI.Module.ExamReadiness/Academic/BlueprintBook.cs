@@ -1269,8 +1269,11 @@ public static class BlueprintBook
             if (validator is not null)
             {
                 job.Stage = "VALIDATING_ACADEMIC";
+                job.AcademicValidationStatus = "RUNNING";
                 await staging.SaveJobAsync(job, ct);
                 result = await validator.ValidateAsync(result, ct, ai);
+                job.AcademicValidationStatus = result.Any(row => row.AutomaticValidationDiagnostics.Length > 0)
+                    ? "TECHNICAL_PENDING" : "ATTEMPTED";
             }
             result = ReviewRows(result, staging.ProvenanceV2, staging.DeterministicDeduplication);
             if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))
@@ -1282,6 +1285,7 @@ public static class BlueprintBook
         }
         catch (Exception ex)
         {
+            if (job.AcademicValidationStatus == "RUNNING") job.AcademicValidationStatus = "INTERRUPTED";
             job.Status = ex is DeepTutorConfigurationException ? "BLOCKED" : "FAILED";
             job.LastError = ex switch
             {

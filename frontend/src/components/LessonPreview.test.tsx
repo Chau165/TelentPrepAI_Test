@@ -113,6 +113,8 @@ it('hiển thị bằng chứng, giải trình và mục chưa kiểm chứng', 
   expect(view.container).toHaveTextContent('PDF trang 3');
   expect(view.container).toHaveTextContent('NOT_VERIFIABLE');
   expect(view.container).toHaveTextContent('quản lý');
+  expect(view.container).toHaveTextContent('Chẩn đoán chất lượng thô');
+  expect(view.container).toHaveTextContent('không phải trạng thái sẵn sàng phê duyệt');
 });
 
 it('hiển thị trạng thái trường, manifest, đề xuất tạo lại, trùng lặp và provenance claim', () => {

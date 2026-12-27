@@ -12,6 +12,25 @@ public sealed class BlueprintPublicationPolicyTests
         "OFFICIAL_DOCUMENT", "SCHOOL", 2027, "Trường A", "01", "Quyết định 123/QĐ-SGDĐT",
         "https://example.gov.vn/quyet-dinh-123", "VERIFIED", Manager, ReviewedAt, "Đã đối chiếu văn bản của Sở.");
 
+    [Theory]
+    [InlineData("Bài tập A: Giải phương trình x + 2 = 5.", "Lời giải: x = 9.")]
+    [InlineData("Bài tập E: Tính điện năng 100 W trong 3 giờ.", "Đáp án: 3 kWh.")]
+    public void Verbatim_source_plus_unchecked_solution_is_not_verified_teaching_coverage(string source, string addition)
+    {
+        var lesson = Lesson();
+        var manifest = SourceCoverageManifest.BuildFromPages([source], lesson.Hash,
+            sourceId: lesson.SourceId.ToString("D"), bookId: lesson.Book);
+        var text = source + " " + addition;
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(new { body = text });
+        var block = new LessonBlock("b", "text", "ready", "", payload, [], text, null);
+        var row = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] };
+
+        Assert.NotEqual(SourceCoverageManifest.Covered, Assert.Single(manifest.Evaluate([row]).Items).State);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage([row]));
+        Assert.Contains(BlueprintReviewPolicy.Build([row], null, "", null, 2027).Exceptions,
+            e => e.Kind == "SOURCE_COVERAGE");
+    }
+
     [Fact]
     public void Quiz_without_prose_cannot_bypass_review()
     {
@@ -28,8 +47,8 @@ public sealed class BlueprintPublicationPolicyTests
         const string text = "Bài tập E: Tính điện năng 100 W trong 3 giờ theo kWh và J.";
         var manifest = SourceCoverageManifest.BuildFromPages([text], lesson.Hash,
             sourceId: lesson.SourceId.ToString(), bookId: lesson.Book);
-        var block = new LessonBlock("b", "text", "ready", "", default, [], text, null);
-        var row = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] };
+        var row = WithVerifiedCoverage(lesson, manifest, text);
+        var block = row.Blocks[0];
         BlueprintPublicationPolicy.RequireCoverage([row]);
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
             [row with { Blocks = [block with { EditedText = text.Replace("100 W","10 W") }] }]));
@@ -44,7 +63,8 @@ public sealed class BlueprintPublicationPolicyTests
         const string text = "Bài tập E: Tính điện năng 100 W trong 3 giờ theo kWh và J.";
         var manifest = SourceCoverageManifest.BuildFromPages([text], lesson.Hash,
             sourceId: lesson.SourceId.ToString(), bookId: lesson.Book);
-        var block = new LessonBlock("b", "text", "ready", "", default, [], text, null);
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(new { body = text });
+        var block = new LessonBlock("b", "text", "ready", "", payload, [], text, null);
         var originalItems = manifest.Items;
         manifest.Items = originalItems.Select((item, index) => index == 0
             ? item with { ProtectedTokens = [.. item.ProtectedTokens, "EQ:x=999"] } : item).ToArray();
@@ -53,7 +73,7 @@ public sealed class BlueprintPublicationPolicyTests
         manifest.Items = originalItems;
         manifest.ManifestVersion = SourceCoverageManifest.LegacyVersion;
         manifest.Seal();
-        var row = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] };
+        var row = WithVerifiedCoverage(lesson, manifest, text);
         BlueprintPublicationPolicy.RequireCoverage([row]);
         Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
             [row with { Blocks = [block with { EditedText = text.Replace("100 W", "10 W") }] }]));
@@ -87,6 +107,24 @@ public sealed class BlueprintPublicationPolicyTests
         Guid.NewGuid(), "Đại số", "Phương trình", "Giải phương trình", "Giải phương trình bậc nhất", [],
         "Chương 1", "Bài 1", new string('a', 200), false, Guid.NewGuid(), "toan.pdf", new string('a', 64),
         "book-1", "page-1", "trang 12 • trang 13");
+
+    private static BlueprintLesson WithVerifiedCoverage(BlueprintLesson lesson, SourceCoverageManifest manifest, string text)
+    {
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(new { body = text });
+        var block = new LessonBlock("b", "text", "ready", "", payload, [], text, null);
+        var row = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] };
+        var item = Assert.Single(manifest.Items);
+        var verdict = new AcademicAutoValidator.Verdict("supported", "SOURCE_EXACT",
+            "The whole claim was independently checked.", [new(item.ItemId, item.PdfPage, text)]);
+        var claim = AcademicAutoValidator.Apply(row, Assert.Single(BlueprintBook.ClaimsForReview(row)), block, verdict, "fixture");
+        row = row with { ClaimEvidence = [claim] };
+        string[] blockIds = [row.Page + "/" + block.Id];
+        var coverage = new MachineCoverageVerification(row.SourceId, row.Hash,
+            MachineCoverageVerification.Bind(item.RawText, [row], blockIds), blockIds,
+            AcademicAutoValidator.Version + "/fixture", "The complete obligation is taught correctly.", DateTime.UtcNow);
+        manifest.Items = [item with { MachineVerification = coverage }];
+        return row;
+    }
 
     [Fact]
     public void Legacy_citations_start_unverified_until_a_manager_reviews_them()

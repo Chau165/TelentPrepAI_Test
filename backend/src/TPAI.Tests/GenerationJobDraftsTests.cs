@@ -6,6 +6,13 @@ namespace TPAI.Tests;
 
 public sealed class GenerationJobDraftsTests
 {
+    [Fact]
+    public void Legacy_job_without_validation_status_is_unknown_not_assumed_not_run()
+    {
+        var job = System.Text.Json.JsonSerializer.Deserialize<GenerationJobManifest>("{}")!;
+        Assert.Equal("UNKNOWN", job.AcademicValidationStatus);
+    }
+
     private static BlueprintLesson MakeLesson(string page, string title, string book = "bk_1", string citationStatus = "UNVERIFIED") =>
         new(
             Guid.NewGuid(),

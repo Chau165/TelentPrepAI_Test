@@ -12,6 +12,42 @@ public sealed class NativeDeepTutorTests
     private const string Objective = "Mô tả đỉnh, trục đối xứng và chiều mở của parabol.";
     private const string Evidence = "Đồ thị là một parabol có đỉnh tại gốc tọa độ và trục đối xứng là trục Oy.";
 
+    private sealed class NoVerifierCalls : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw new InvalidOperationException("Unexpected verifier call");
+    }
+
+    [Fact]
+    public async Task Generation_completion_reports_validation_technical_pending_separately()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            using var http = new HttpClient(new Books(source.KnowledgeBaseName));
+            var client = new DeepTutorClient(http, new DeepTutorOptions
+                { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+            var validator = new AcademicAutoValidator(new NoVerifierCalls(), new());
+
+            var row = Assert.Single(await BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null),
+                staging, client, client, default, validator));
+            Assert.NotEmpty(row.AutomaticValidationDiagnostics);
+            var job = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal("COMPLETED", job.Status); // Content generation finished; this is not academic approval.
+            Assert.Equal("TECHNICAL_PENDING", job.AcademicValidationStatus);
+            Assert.False(BlueprintReviewPolicy.Build([row], null, "", null, 2026).CanApprove);
+        }
+        finally { root.Delete(true); }
+    }
+
     internal sealed class Books(string kb) : HttpMessageHandler
     {
         public int Created, Compiled, Confirmed, Uploads;

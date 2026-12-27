@@ -133,6 +133,21 @@ public class AutomaticAcademicValidationTests
     }
 
     [Theory]
+    [InlineData("partial")]
+    [InlineData("insufficient")]
+    public void Inconclusive_exact_quote_cannot_override_the_independent_verdict(string outcome)
+    {
+        var lesson = Lesson();
+        var claim = AcademicAutoValidator.Apply(lesson, BlueprintBook.ClaimsForReview(lesson)[0], lesson.Blocks[0],
+            Verdict(lesson, outcome), "fixture-verifier");
+        lesson = lesson with { ClaimEvidence = [claim] };
+        var summary = BlueprintReviewPolicy.Build([lesson], null, "", null, 2027);
+        Assert.Equal(0, summary.ClaimAutoChecked);
+        Assert.Contains(summary.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == claim.BlockId);
+        Assert.False(summary.CanApprove);
+    }
+
+    [Theory]
     [InlineData("The treaty was not signed in 1919.")]
     [InlineData("The treaty was signed in 1920.")]
     [InlineData("The treaty was signed in 1919. It immediately ended all conflicts.")]
@@ -299,6 +314,165 @@ public class AutomaticAcademicValidationTests
         }
     }
 
+    private sealed class SequenceProvider(params string[] responses) : HttpMessageHandler, IHttpClientFactory
+    {
+        public List<string> Requests { get; } = [];
+        public HttpClient CreateClient(string name) => new(this);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(await request.Content!.ReadAsStringAsync(ct));
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responses[Math.Min(Requests.Count - 1, responses.Length - 1)],
+                    Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    private sealed class PermanentFailureProvider : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Calls { get; private set; }
+        public HttpClient CreateClient(string name) => new(this);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            throw new InvalidOperationException("Permanent local client configuration error.");
+        }
+    }
+
+    [Fact]
+    public async Task Permanent_local_client_error_is_not_retried_as_malformed_json()
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The treaty dates from 1919." }] };
+        var provider = new PermanentFailureProvider();
+        const string keyName = "TPAI_UNIT_FIXTURE_PERMANENT_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(1, provider.Calls);
+            Assert.Contains("client configuration or execution failure", Assert.Single(result.AutomaticValidationDiagnostics));
+            Assert.Equal("NOT_RUN", Assert.Single(result.ClaimEvidence).MachineResult);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    private static string ProviderReply(AcademicAutoValidator.Verdict verdict) =>
+        JsonSerializer.Serialize(new { choices = new[] { new { message = new
+        {
+            content = JsonSerializer.Serialize(verdict, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        } } } });
+
+    private sealed class LocalRepairProvider : IAcademicContentGenerationPort
+    {
+        public int Repairs { get; private set; }
+        public Task<JsonElement?> GetBookAsync(string bookId, CancellationToken ct) =>
+            Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { revision = 4 }));
+        public Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct) =>
+            Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+            {
+                id = pageId, status = "ready",
+                blocks = new[] { new { id = "b1", type = "text", status = "ready",
+                    payload = new { body = "The treaty was signed during 1919." } } }
+            }));
+        public Task<JsonElement> RegenerateBlockAsync(string bookId, string pageId, string blockId, string reason,
+            int revision, CancellationToken ct)
+        {
+            Assert.Equal("b1", blockId);
+            Assert.Equal(4, revision);
+            Assert.False(string.IsNullOrWhiteSpace(reason));
+            Repairs++;
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { }));
+        }
+        public Task<DeepTutorHealth> GetBooksHealthAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> CreateBookAsync(IReadOnlyList<string> knowledgeBases, string userIntent, string language, CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> ConfirmProposalAsync(string bookId, JsonElement proposal, CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false) => throw new NotSupportedException();
+        public Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> CompilePageAsync(string bookId, string pageId, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Localized_repair_rechecks_only_changed_block_and_preserves_other_failure_and_original()
+    {
+        var lesson = Lesson();
+        var original = lesson.Blocks[0] with { Text = "The treaty was signed during 1920.",
+            Payload = JsonSerializer.SerializeToElement(new { body = "The treaty was signed during 1920." }) };
+        var other = lesson.Blocks[0] with { Id = "b2", Text = "Another statement requiring verification." };
+        lesson = lesson with { Blocks = [original, other] };
+        var provider = new SequenceProvider(ProviderReply(Verdict(lesson, "contradicted", "SOURCE_PARAPHRASED")),
+            "not json", "not json", ProviderReply(Verdict(lesson, "supported", "SOURCE_PARAPHRASED")));
+        var generator = new LocalRepairProvider();
+        const string keyName = "TPAI_UNIT_FIXTURE_LOCAL_REPAIR_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, generator, verifyCoverage: false))[0];
+            Assert.Equal(1, generator.Repairs);
+            Assert.Equal(4, provider.Requests.Count);
+            Assert.Contains(result.AutomaticValidationDiagnostics, d => d.StartsWith("b2:", StringComparison.Ordinal));
+            Assert.Equal("NOT_RUN", result.ClaimEvidence.Single(c => c.BlockId == "b2").MachineResult);
+            Assert.Equal("VERIFIED", result.ClaimEvidence.Single(c => c.BlockId == "b1").MachineResult);
+            Assert.Equal(original.Payload.GetRawText(), result.Blocks[0].OriginalPayload!.Value.GetRawText());
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Invalid_json_or_quote_gets_one_bounded_corrective_recheck(bool invalidJson)
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The treaty dates from 1919." }] };
+        var good = Verdict(lesson, origin: "SOURCE_PARAPHRASED");
+        var wrong = good with { Evidence = [good.Evidence[0] with { Quote = "The treaty was signed in 1920." }] };
+        var provider = new SequenceProvider(invalidJson ? "not json" : ProviderReply(wrong), ProviderReply(good));
+        const string keyName = "TPAI_UNIT_FIXTURE_RECOVERY_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(2, provider.Requests.Count);
+            Assert.NotEqual(provider.Requests[0], provider.Requests[1]);
+            Assert.Empty(result.AutomaticValidationDiagnostics);
+            var claim = Assert.Single(result.ClaimEvidence);
+            Assert.True(AcademicAutoValidator.ValidRecord(claim));
+            Assert.True(AcademicAutoValidator.BoundTo(result, result.Blocks[0], claim));
+            Assert.Equal("The treaty was signed in 1919.", Assert.Single(claim.EvidencePointers).Quote);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Corrective_rechecks_have_a_global_budget_and_leave_exhausted_items_pending()
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = Enumerable.Range(1, 4).Select(i => lesson.Blocks[0] with
+            { Id = "b" + i, Text = "The paraphrased treaty claim " + i }).ToArray() };
+        var provider = new SequenceProvider("not json");
+        const string keyName = "TPAI_UNIT_FIXTURE_RECOVERY_BUDGET_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(7, provider.Requests.Count); // four initial checks + at most three corrective checks
+            Assert.Equal(4, result.AutomaticValidationDiagnostics.Length);
+            Assert.All(result.ClaimEvidence, c => Assert.Equal("NOT_RUN", c.MachineResult));
+            Assert.False(BlueprintReviewPolicy.Build([result], null, "", null, 2027).CanApprove);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
     private sealed class CancelProvider(CancellationTokenSource caller, bool cancelCaller) : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls { get; private set; }
@@ -309,6 +483,24 @@ public class AutomaticAcademicValidationTests
             if (cancelCaller) caller.Cancel();
             throw new OperationCanceledException(ct);
         }
+    }
+
+    [Fact]
+    public async Task Missing_source_retrieval_is_system_pending_not_a_human_academic_decision()
+    {
+        var lesson = Lesson() with { SourceManifest = null };
+        var provider = new Provider("{}");
+        var validated = (await new AcademicAutoValidator(provider, new())
+            .ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal("NOT_RUN", Assert.Single(validated.ClaimEvidence).MachineResult);
+        Assert.Contains(validated.AutomaticValidationDiagnostics,
+            d => d.StartsWith("b1:", StringComparison.Ordinal) && d.Contains("retrieval"));
+        var summary = BlueprintReviewPolicy.Build([validated], null, "", null, 2027);
+        Assert.NotEmpty(summary.TechnicalFailures);
+        Assert.DoesNotContain(summary.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b1");
+        Assert.False(summary.CanApprove);
     }
 
     [Theory]
@@ -480,7 +672,7 @@ public class AutomaticAcademicValidationTests
             var result = (await validator.ValidateAsync([l],CancellationToken.None,verifyCoverage:false))[0];
             Assert.NotEqual("VERIFIED", result.ClaimEvidence[0].MachineResult);
             Assert.Single(result.AutomaticValidationDiagnostics);
-            Assert.Equal(1, provider.Calls);
+            Assert.Equal(status == HttpStatusCode.ServiceUnavailable ? 1 : 2, provider.Calls);
         }
         finally { Environment.SetEnvironmentVariable(keyName,null); }
     }

@@ -184,6 +184,21 @@ class SectionGenerator(BlockGenerator):
             relevant_chunks = []
 
         subs = outline["subsections"]
+        assigned = [sub.get("source_item_ids") for sub in subs]
+        included_ids = ob_meta["included_ids"]
+        requested_ids = [str(sid) for sid in (params.get("source_item_ids") or []) if sid]
+        flat_ids = [sid for ids in assigned if isinstance(ids, list) for sid in ids]
+        scoped = bool(ob_text) and not ob_meta["truncated"] and (
+            all(isinstance(ids, list) and all(isinstance(sid, str) for sid in ids) for ids in assigned)
+            and len(included_ids) == len(set(included_ids))
+            and set(included_ids) == set(requested_ids)
+            and len(flat_ids) == len(included_ids)
+            and set(flat_ids) == set(included_ids)
+        )
+        contexts = (
+            [build_obligation_context(ids, manifests, max_chars=3600)[0] for ids in assigned]
+            if scoped else [ob_text for _ in subs]
+        )
         coros = [
             self._fill_subsection(
                 ctx=ctx,
@@ -192,9 +207,9 @@ class SectionGenerator(BlockGenerator):
                 outline_intro=outline.get("intro", ""),
                 sub=sub,
                 chunks=relevant_chunks,
-                obligation_context=ob_text,
+                obligation_context=obligation_context,
             )
-            for sub in subs
+            for sub, obligation_context in zip(subs, contexts)
         ]
         bodies = await asyncio.gather(*coros, return_exceptions=False)
 
@@ -248,6 +263,8 @@ class SectionGenerator(BlockGenerator):
             "used_rag": rag.used,
             "kb": ctx.primary_kb,
             "obligation_context": ob_meta,
+            "obligation_scope": "assigned" if scoped else "unscoped",
+            "subsection_source_item_ids": assigned if scoped else [],
         }
         return payload, anchors[:8], metadata
 
@@ -311,6 +328,7 @@ class SectionGenerator(BlockGenerator):
             if not heading:
                 continue
             role = str(item.get("role") or "core").strip().lower()
+            source_ids = item.get("source_item_ids")
             try:
                 tw = int(item.get("target_words") or _DEFAULT_SUBSECTION_WORDS)
             except (TypeError, ValueError):
@@ -322,6 +340,7 @@ class SectionGenerator(BlockGenerator):
                     "role": role,
                     "focus": _clip(str(item.get("focus") or ""), 240),
                     "target_words": tw,
+                    "source_item_ids": source_ids if isinstance(source_ids, list) else None,
                 }
             )
         if not subs:
@@ -379,7 +398,7 @@ class SectionGenerator(BlockGenerator):
         evidence_section = f"\nReference evidence:\n{evidence_block}\n" if evidence_block else ""
         if obligation_context:
             evidence_section = (
-                f"\nMandatory assigned source items (include EVERY subpart, number, and verification step verbatim):\n"
+                f"\nMandatory source items assigned to this subsection (preserve EVERY subpart, number, condition, unit, answer, and verification step of each assigned item):\n"
                 f"{obligation_context}\n"
                 + evidence_section
             )

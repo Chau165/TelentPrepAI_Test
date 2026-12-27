@@ -281,6 +281,33 @@ public sealed class BlueprintReviewPolicyTests
     }
 
     [Fact]
+    public void Source_coverage_is_document_level_until_bound_evidence_identifies_a_related_lesson()
+    {
+        const string source = "Bài tập A: Giải phương trình x + 2 = 5.";
+        var first = Lesson([TextBlock("first", "Nội dung khác không đề cập bài tập này.")], page: "p1");
+        var manifest = SourceCoverageManifest.BuildFromPages([source], first.Hash,
+            sourceId: first.SourceId.ToString("D"), bookId: first.Book);
+        var second = first with { Id = Guid.NewGuid(), Page = "p2", Title = "Bài liên quan",
+            Blocks = [TextBlock("second", source)], SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash };
+        first = first with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash };
+
+        var withoutEvidence = BlueprintReviewPolicy.Build([first, second], NoRegulation(), "Trường A", "01", 2027);
+        var documentFinding = Assert.Single(withoutEvidence.Exceptions, e => e.Kind == "SOURCE_COVERAGE");
+        Assert.Equal(Guid.Empty, documentFinding.LessonId);
+        Assert.Equal(source, documentFinding.Excerpt);
+
+        var item = Assert.Single(manifest.Items);
+        var claim = AcademicAutoValidator.Apply(second, Assert.Single(BlueprintBook.ClaimsForReview(second)), second.Blocks[0],
+            new("supported", "SOURCE_EXACT", "The complete claim is source-bound.", [new(item.ItemId, item.PdfPage, source)]),
+            "fixture");
+        second = second with { ClaimEvidence = [claim] };
+        var withEvidence = BlueprintReviewPolicy.Build([first, second], NoRegulation(), "Trường A", "01", 2027);
+        var related = Assert.Single(withEvidence.Exceptions, e => e.Kind == "SOURCE_COVERAGE");
+        Assert.Equal(second.Id, related.LessonId);
+        Assert.Equal("Bài liên quan", related.LessonTitle);
+    }
+
+    [Fact]
     public void AcceptedCitationBlocksPublishButNotApproval()
     {
         var text = "Nội dung học tập thông thường về parabol và đồ thị hàm số.";

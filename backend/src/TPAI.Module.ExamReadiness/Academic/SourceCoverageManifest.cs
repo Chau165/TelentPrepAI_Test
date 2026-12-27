@@ -426,7 +426,10 @@ public sealed class SourceCoverageManifest
                 };
             return item with
             {
-                State = exact.Length > 0 ? Covered : Partial,
+                // A verbatim excerpt is a retrieval candidate, not proof that
+                // the complete obligation is taught correctly in context.
+                // Only the bound independent coverage verdict above can pass.
+                State = Partial,
                 CoveredByBlockIds = candidates.Select(block => block.Key).ToArray(),
                 MissingProtectedTokens = []
             };
@@ -473,7 +476,7 @@ public sealed class SourceCoverageManifest
                 item.State switch
                 {
                     Missing => "Mục nguồn chưa được dạy trong bài hiện tại.",
-                    Partial => "Nội dung mới bao phủ một phần mục nguồn.",
+                    Partial => "Có nội dung ứng viên nhưng chưa xác minh đầy đủ độ phủ giảng dạy và tính đúng.",
                     _ => "Số, đơn vị, phương trình hoặc đáp án đã bị thay đổi so với nguồn."
                 },
                 "Đề xuất tạo bản nháp bổ sung/sửa từ đúng mục nguồn; cần Quản lý học thuật duyệt trước khi thay thế. Không tự động ghi đè.",

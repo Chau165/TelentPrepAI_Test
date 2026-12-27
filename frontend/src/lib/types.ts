@@ -273,6 +273,7 @@ export interface GenerationJob {
   idempotencyKey: string | null;
   status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'BLOCKED' | 'PARTIAL' | string;
   stage: string;
+  academicValidationStatus?: 'UNKNOWN' | 'NOT_RUN' | 'RUNNING' | 'ATTEMPTED' | 'TECHNICAL_PENDING' | 'INTERRUPTED' | string;
   knowledgeBaseName: string | null;
   externalBookId: string | null;
   pageCount: number;

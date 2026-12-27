@@ -45,6 +45,8 @@ public sealed record ReviewExceptionItem(
     string? SourceReference = null)
 {
     public string[] RelatedChecks { get; init; } = [];
+    public Guid? SourceId { get; init; }
+    public string[] CandidateBlockIds { get; init; } = [];
 }
 
 public sealed record BlueprintReviewSummary(
@@ -190,7 +192,7 @@ public static partial class BlueprintReviewPolicy
     public static bool IsAutoCheckedClaim(BlueprintClaimEvidence claim)
     {
         if (claim.AcademicGateStatus == "VERIFIED") return true;
-        if (claim.MachineResult == "INCORRECT") return false;
+        if (claim.MachineResult is "INCORRECT" or "INCONCLUSIVE") return false;
         // Only whole-claim exact source text (SOURCE_EXACT is assigned solely
         // when the entire claim text equals a manifest-verified source
         // snippet) may pass automatically. A matching excerpt inside a
@@ -314,12 +316,13 @@ public static partial class BlueprintReviewPolicy
                 if (item.State == "COVERED") continue;
                 var category = item.State == "BLOCKED"
                     ? BlueprintReviewCategories.Blocking : BlueprintReviewCategories.NeedsReview;
-                var candidate = new ReviewExceptionItem("COVERAGE", lesson.Id, lesson.Title, item.Label,
+                var candidate = new ReviewExceptionItem("COVERAGE", Guid.Empty, "", item.Label,
                     category,
                     category == BlueprintReviewCategories.Blocking
                         ? "Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn."
                         : "Mục độ phủ chưa được đánh giá đầy đủ ba chiều đối chiếu nguồn, giảng dạy và tính đúng học thuật.",
-                    PdfPage: item.PdfPage, Excerpt: item.Excerpt, SourceFile: lesson.File);
+                    PdfPage: item.PdfPage, Excerpt: item.Excerpt, SourceFile: lesson.File)
+                    { SourceId = lesson.SourceId, CandidateBlockIds = item.Blocks };
                 var key = $"{lesson.SourceId}|{item.PdfPage}|{item.Label}|{item.Excerpt}";
                 if (!coverageByKey.TryGetValue(key, out var existing)
                     || existing.Category != BlueprintReviewCategories.Blocking && category == BlueprintReviewCategories.Blocking)
@@ -401,9 +404,20 @@ public static partial class BlueprintReviewPolicy
             var manifest = first.SourceManifest!.Evaluate(source.ToArray());
             foreach (var item in manifest.Items.Where(i => i.ContentType is "EXERCISE" or "ANSWER" or "OBJECTIVE" or "EXAMPLE" &&
                          i.State != SourceCoverageManifest.Covered && i.State != SourceCoverageManifest.IntentionallyExcluded))
-                exceptions.Add(new("SOURCE_COVERAGE", first.Id, first.Title, item.ItemId,
+            {
+                // Candidate text matches do not establish which lesson owns an obligation.
+                // A unique, independently bound claim pointer can establish a relation;
+                // otherwise keep the finding at document level.
+                var related = source.Where(lesson => BlueprintBook.ClaimsForReview(lesson).Any(claim =>
+                    AcademicAutoValidator.ValidRecord(claim) &&
+                    AcademicAutoValidator.BoundTo(lesson, lesson.Blocks.FirstOrDefault(b => b.Id == claim.BlockId), claim) &&
+                    claim.EvidencePointers.Any(p => p.Reference == item.ItemId && p.PdfPage == item.PdfPage))).ToArray();
+                var owner = related.Length == 1 ? related[0] : null;
+                exceptions.Add(new("SOURCE_COVERAGE", owner?.Id ?? Guid.Empty, owner?.Title ?? "", item.ItemId,
                     BlueprintReviewCategories.NeedsReview, $"Nghĩa vụ {item.ContentType}: {item.State}. Chưa xác lập đầy đủ độ phủ giảng dạy và tính đúng.",
-                    SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText));
+                    SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText)
+                    { SourceId = source.Key, CandidateBlockIds = item.CoveredByBlockIds });
+            }
         }
 
         var applicable = RegulationApplicable(ruleSource?.Reference, rows);

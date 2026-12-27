@@ -82,6 +82,13 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
 
     public async Task<BlueprintLesson[]> ValidateAsync(BlueprintLesson[] lessons, CancellationToken ct,
         IAcademicContentGenerationPort? generator = null, bool verifyCoverage = true)
+        => await ValidateCoreAsync(lessons, ct, generator, verifyCoverage, new RecoveryBudget(), null);
+
+    // Shared by localized revalidation as well as the initial pass.
+    private sealed class RecoveryBudget { public int Remaining = 3; }
+
+    private async Task<BlueprintLesson[]> ValidateCoreAsync(BlueprintLesson[] lessons, CancellationToken ct,
+        IAcademicContentGenerationPort? generator, bool verifyCoverage, RecoveryBudget budget, string? onlyBlockId)
     {
         var result = lessons.ToArray();
         for (var n = 0; n < result.Length; n++)
@@ -89,28 +96,58 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             ct.ThrowIfCancellationRequested();
             var l = RepairUnambiguousMathDelimiter(result[n]);
             var claims = BlueprintBook.ClaimsForReview(l);
-            var diagnostics = new List<string>();
+            var diagnostics = onlyBlockId is null ? new List<string>() :
+                l.AutomaticValidationDiagnostics.Where(d => !d.StartsWith(onlyBlockId + ":", StringComparison.Ordinal)).ToList();
+            var actions = l.AutomaticValidationActions.ToList();
             for (var i = 0; i < claims.Length; i++)
             {
                 var c = claims[i];
+                if (onlyBlockId is not null && c.BlockId != onlyBlockId) continue;
                 var b = l.Blocks.FirstOrDefault(b => b.Id == c.BlockId);
                 if (ValidRecord(c) && BoundTo(l, b, c)) continue;
                 var items = Retrieve(l.SourceManifest, c.ClaimText, b);
-                if (items.Length == 0) continue;
+                if (items.Length == 0)
+                {
+                    diagnostics.Add($"{c.BlockId}: source retrieval unavailable (missing, truncated or unusable manifest)");
+                    continue;
+                }
                 // Semantic opinions cannot erase confirmed deterministic defects.
                 if (LessonQuality.Review(l).Issues.Any(q => q.BlockId == c.BlockId &&
                     q.Severity == "BLOCKER" && q.Code != "QUIZ_UNVERIFIED")) continue;
+                string? correctiveReason = null;
                 try
                 {
                     var exact = b?.Type is "text" or "callout" or "markdown" && items.Any(x => x.RawText.Trim() == c.ClaimText);
-                    var v = exact
-                        ? new Verdict("supported", "SOURCE_EXACT", "Whole claim equals original source text.",
-                            [new(items.First(x => x.RawText.Trim() == c.ClaimText).ItemId, items.First(x => x.RawText.Trim() == c.ClaimText).PdfPage, c.ClaimText)])
-                        : await CheckAsync(new { task = "claim", claim = c.ClaimText, blockType = b?.Type,
-                            payload = EffectivePayload(b), source = items.Select(x => new { x.ItemId, x.PdfPage, x.RawText }) }, ct);
-                    if (v.Evidence is { Length: > 0 } && v.Evidence.Any(e => e is not null && !items.Any(x => x.ItemId == e.ItemId)))
-                        throw new AcademicValidationException("Verifier tham chiếu ngoài ngữ cảnh đã cấp.");
-                    claims[i] = Apply(l, c, b, v, exact ? "exact-text" : options.ComboModel);
+                    if (exact)
+                    {
+                        var item = items.First(x => x.RawText.Trim() == c.ClaimText);
+                        claims[i] = Apply(l, c, b, new Verdict("supported", "SOURCE_EXACT",
+                            "Whole claim equals original source text.", [new(item.ItemId, item.PdfPage, c.ClaimText)]), "exact-text");
+                        continue;
+                    }
+                    async Task<BlueprintClaimEvidence> Verify(string? correction)
+                    {
+                        var v = await CheckAsync(new { task = "claim", claim = c.ClaimText, blockType = b?.Type,
+                            payload = EffectivePayload(b), source = items.Select(x => new { x.ItemId, x.PdfPage, x.RawText }),
+                            correction }, ct);
+                        if (v.Evidence is { Length: > 0 } && v.Evidence.Any(e => e is not null && !items.Any(x => x.ItemId == e.ItemId)))
+                            throw new AcademicValidationException("Verifier tham chiếu ngoài ngữ cảnh đã cấp.");
+                        return Apply(l, c, b, v, options.ComboModel);
+                    }
+                    try { claims[i] = await Verify(null); }
+                    catch (Exception ex) when (!ct.IsCancellationRequested && budget.Remaining > 0 &&
+                        (ex is JsonException or KeyNotFoundException ||
+                         ex is AcademicValidationException { Message: "verifier response schema invalid" or "verifier evidence quote mismatch" }))
+                    {
+                        budget.Remaining--;
+                        var quoteMismatch = ex is AcademicValidationException { Message: "verifier evidence quote mismatch" };
+                        correctiveReason = quoteMismatch ? "evidence quote mismatch" : "invalid or incomplete verifier JSON/schema";
+                        var correction = quoteMismatch
+                            ? "The previous quote did not match the specified source item and page. Reassess the entire block and copy each evidence quote exactly from that item; do not invent evidence."
+                            : "The previous response was invalid or incomplete. Reassess the entire block and return only the required complete JSON schema with exact source evidence.";
+                        claims[i] = await Verify(correction);
+                        actions.Add($"{c.BlockId}: corrective verifier recheck completed");
+                    }
                 }
                 catch (Exception ex) when (ex is HttpRequestException or JsonException or AcademicValidationException or KeyNotFoundException or InvalidOperationException ||
                     ex is OperationCanceledException && !ct.IsCancellationRequested)
@@ -123,10 +160,12 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                         OperationCanceledException => "verifier timed out",
                         _ => "invalid verifier response structure"
                     };
-                    diagnostics.Add($"{c.BlockId}: verifier unavailable or invalid result ({reason})");
+                    diagnostics.Add($"{c.BlockId}: verifier unavailable or invalid result ({reason}" +
+                        (correctiveReason is null ? ")" : $"; corrective recheck after {correctiveReason})"));
                 }
             }
-            result[n] = l with { ClaimEvidence = claims, AutomaticValidationDiagnostics = diagnostics.ToArray() };
+            result[n] = l with { ClaimEvidence = claims, AutomaticValidationDiagnostics = diagnostics.ToArray(),
+                AutomaticValidationActions = actions.ToArray() };
         }
         // One localized attempt per confirmed incorrect block, at most three per generation.
         // The upstream endpoint is revision-bound; no full-book regeneration or review clicks.
@@ -155,11 +194,17 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                         l = l with { AutomaticValidationActions = [.. l.AutomaticValidationActions, $"{claim.BlockId}: localized repair stopped, no progress"] };
                         continue;
                     }
+                    changed = changed with
+                    {
+                        OriginalPayload = before.OriginalPayload ?? before.Payload.Clone(),
+                        SourceAnchors = before.SourceAnchors.Concat(changed.SourceAnchors)
+                            .DistinctBy(a => a.GetRawText()).ToArray()
+                    };
                     var blocks = l.Blocks.Select(b => b.Id == claim.BlockId ? changed : b).ToArray();
                     l = l with { Blocks = blocks, Body = LessonBlock.Body(blocks),
                         AutomaticValidationActions = [.. l.AutomaticValidationActions, $"{claim.BlockId}: localized repair requested by application at book revision {revision}; revalidation required"] };
                     // Recursive entry has no generator: it can verify once, never start another repair loop.
-                    l = (await ValidateAsync([l], ct, verifyCoverage: false))[0];
+                    l = (await ValidateCoreAsync([l], ct, null, false, budget, claim.BlockId))[0];
                 }
                 catch (Exception ex) when (ex is HttpRequestException or AcademicValidationException or DeepTutorUpstreamException or JsonException)
                 {
@@ -347,7 +392,10 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                 new { role = "user", content = JsonSerializer.Serialize(input, Json) }
             }
         });
-        using var response = await factory.CreateClient("ninerouter").SendAsync(request, timeout.Token);
+        HttpResponseMessage response;
+        try { response = await factory.CreateClient("ninerouter").SendAsync(request, timeout.Token); }
+        catch (InvalidOperationException) { throw new AcademicValidationException("verifier client configuration or execution failure"); }
+        using var ownedResponse = response;
         response.EnsureSuccessStatusCode();
         using var root = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
         var content = root.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
