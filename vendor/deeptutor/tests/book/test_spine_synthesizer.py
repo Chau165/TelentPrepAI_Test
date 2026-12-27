@@ -138,6 +138,20 @@ def _install_prompts(
     monkeypatch.setattr(agent, "get_prompt", lambda key, *a, **k: mapping.get(key))
 
 
+@pytest.mark.asyncio
+async def test_new_chapter_anchor_remains_a_candidate(monkeypatch) -> None:
+    payload = _draft_payload()
+    payload["chapters"][0]["source_anchors"] = [
+        {"kind": "kb", "kb_name": "math", "ref": "source.pdf", "snippet": "A relevant source passage."}
+    ]
+    _replay(monkeypatch, [json.dumps(payload)])
+    spine = await SpineSynthesizer(max_rounds=1).synthesize(book_id="bk_1", proposal=_proposal(), exploration=None)
+    anchor = spine.chapters[0].source_anchors[0]
+    assert anchor.ref == "source.pdf"
+    assert anchor.evidence_role == "CANDIDATE_V1"
+    assert spine.model_dump()["chapters"][0]["source_anchors"][0]["evidence_role"] == "CANDIDATE_V1"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # ① Normal LLM output parsed into the chapter structure
 # ─────────────────────────────────────────────────────────────────────────────

@@ -20,6 +20,39 @@ it('vẽ đường từ dữ liệu số và không hiển thị JSON', () => {
   expect(view).not.toHaveTextContent('datasets');
 });
 
+it('chỉ dựng SVG parabol có metadata khi đường cong và điểm khớp hàm số', () => {
+  const svg = `<svg viewBox="0 0 700 420" data-quadratic="0.5,350,364,130,100">
+    <path data-role="axes" d="M52 364H660 M350 110V390"/>
+    <path data-role="quadratic-curve" d="M90 164 Q350 564 610 164"/>
+    <circle cx="90" cy="164" r="4"/><circle cx="350" cy="364" r="4"/><circle cx="610" cy="164" r="4"/>
+  </svg>`;
+  const renderSvg = (content: string) => preview('figure', { render_type: 'svg', code: { content } });
+  expect(renderSvg(svg).querySelector('svg path')).toBeTruthy();
+  expect(renderSvg(svg.replace('Q350 564', 'Q350 500'))).toHaveTextContent('Không thể');
+  expect(renderSvg(svg.replace('M350 110V390', 'M340 110V390'))).toHaveTextContent('Không thể');
+  expect(renderSvg(svg.replace('cx="350" cy="364"', 'cx="350" cy="350"'))).toHaveTextContent('Không thể');
+  expect(renderSvg(svg.replace('<svg ', '<svg onload="alert(1)" '))).toHaveTextContent('Không thể');
+});
+
+it('đọc flowchart nhánh và ví dụ dưới dạng văn bản tĩnh, từ chối chỉ thị lạ', () => {
+  const chart = `flowchart TD
+    start[Phương trình ax² + bx + c = 0] --> valid{a ≠ 0?}
+    valid -- Không --> invalid[Không phải phương trình bậc hai]
+    valid -- Có --> delta[Tính Δ = b² − 4ac]
+    examples["Ví dụ<br/>3x + 2y = 55; 2x + 3y = 45"] -. minh họa .-> delta
+    classDef neutral fill:#f1f3f5,stroke:#495057,color:#212529
+    class start,valid neutral`;
+  const draw = (content: string) => preview('figure', { render_type: 'mermaid', code: { content } });
+  const view = draw(chart);
+  expect(view.querySelector('ol[aria-label="Sơ đồ"]')?.children).toHaveLength(4);
+  expect(view).toHaveTextContent('a ≠ 0?');
+  expect(view).toHaveTextContent('3x + 2y = 55; 2x + 3y = 45');
+  expect(view).toHaveTextContent('minh họa');
+  expect(draw(chart + '\nclick start "javascript:alert(1)"')).toHaveTextContent('Không thể');
+  expect(draw(chart + '\nstyle start fill:red')).toHaveTextContent('Không thể');
+  expect(draw(chart.replace('Phương trình', '<script>Phương trình</script>'))).toHaveTextContent('Không thể');
+});
+
 it.each([['figure','svg'], ['interactive','html'], ['figure','chartjs'], ['unknown','html']])('cô lập %s %s', (type, format) => {
   const view = preview(type, { render_type: format, code: { content: '<svg onload="alert(1)"><script>attack()</script></svg>' } });
   expect(view.querySelector('script,iframe,[onload]')).toBeNull();

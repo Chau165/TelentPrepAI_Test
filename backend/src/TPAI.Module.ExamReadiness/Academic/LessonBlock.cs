@@ -8,6 +8,9 @@ public record LessonBlock(string Id, string Type, string Status, string Title, J
     JsonElement[] SourceAnchors, string Text, string? Error, string? EditedText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EditedFigureContent = null)
 {
+    // Original producer payload retained when a deterministic local repair changes structure-preserving content.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? OriginalPayload { get; init; }
     public static string Field(JsonElement e, string key) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString()!.Trim() : "";

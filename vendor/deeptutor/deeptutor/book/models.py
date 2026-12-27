@@ -19,7 +19,7 @@ import time
 from typing import Any
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Enums
@@ -261,6 +261,15 @@ class SourceAnchor(BaseModel):
     origin: str = ""  # SOURCE_EXACT | SOURCE_DERIVED | AI_ADDED | TEACHER_AUTHORED | UNKNOWN
     verification_status: str = ""  # UNVERIFIED | NEEDS_REVIEW | VERIFIED (mặc định chưa kiểm chứng)
     alias_source: str = ""
+    # Empty for legacy records; producer retrieval does not establish support.
+    evidence_role: str = ""
+
+    @model_serializer(mode="wrap")
+    def _serialize_legacy_role(self, handler: Any) -> dict[str, Any]:
+        result = handler(self)
+        if not self.evidence_role:
+            result.pop("evidence_role", None)
+        return result
 
 
 class TaxonomySkillProposal(BaseModel):

@@ -170,6 +170,7 @@ class SpineAgent(BookAgent):
                     kb_name=_clip(str(item.get("kb_name") or ""), 120),
                     ref=_clip(str(item.get("ref") or ""), 200),
                     snippet=_clip(str(item.get("snippet") or ""), 300),
+                    evidence_role="CANDIDATE_V1",
                 )
             )
         return anchors[:6]

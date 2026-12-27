@@ -221,7 +221,9 @@ public static partial class BlueprintReviewPolicy
                 "Còn lỗi chặn ở khối này: " + string.Join(", ", blockIssues.Where(i => i.Severity == "BLOCKER").Select(i => i.Code).Distinct().Take(4)) + ".");
         if (IsAutoCheckedClaim(claim))
             return (BlueprintReviewCategories.AutoChecked,
-                "Đã đối chiếu tự động với văn bản nguồn đúng nguyên văn trong phạm vi kiểm tra văn bản; không phát hiện mâu thuẫn.");
+                AcademicAutoValidator.ValidRecord(claim)
+                    ? "Đã xác minh độc lập nội dung với bằng chứng nguồn trong phạm vi kiểm tra; không phát hiện mâu thuẫn."
+                    : "Đã đối chiếu tự động với văn bản nguồn đúng nguyên văn trong phạm vi kiểm tra văn bản; không phát hiện mâu thuẫn.");
         if (IsHumanResolvedClaim(claim))
             return (BlueprintReviewCategories.Resolved, "Quản lý học thuật đã chấp nhận ngoại lệ có căn cứ và ghi chú riêng.");
         if (claim.ReviewerDecision is "INSUFFICIENT" or "NOT_VERIFIABLE")
@@ -279,6 +281,7 @@ public static partial class BlueprintReviewPolicy
             var issuesByBlock = report.Issues
                 .GroupBy(i => i.BlockId, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+            var claimsForLesson = BlueprintBook.ClaimsForReview(lesson);
 
             // Structure completeness is a blocking requirement; taxonomy
             // confirmation itself is subsumed by program-level approval.
@@ -323,7 +326,7 @@ public static partial class BlueprintReviewPolicy
                     coverageByKey[key] = candidate;
             }
 
-            foreach (var claim in BlueprintBook.ClaimsForReview(lesson))
+            foreach (var claim in claimsForLesson)
             {
                 claimTotal++;
                 if (claim.MachineResult != "INCORRECT" && lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(claim.BlockId + ":", StringComparison.Ordinal)))
@@ -372,6 +375,16 @@ public static partial class BlueprintReviewPolicy
             {
                 if (SubsumedQualityCodes.Contains(issue.Code)) continue;
                 if (issue.Severity != "BLOCKER" && lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(issue.BlockId + ":", StringComparison.Ordinal))) continue;
+                // A valid, source-bound semantic verdict resolves only the older
+                // text-match warning for the same block. Keep the underlying
+                // quality report and every independent or blocking issue intact.
+                if (issue.Severity == "REVIEW" && (issue.Code is "NO_EVIDENCE" or "PARTIAL_SUPPORT") &&
+                    claimsForLesson.FirstOrDefault(c => c.BlockId == issue.BlockId) is { } verified &&
+                    (verified.ReviewerDecision is "UNREVIEWED" or "SUPPORTED") &&
+                    AcademicAutoValidator.ValidRecord(verified) &&
+                    AcademicAutoValidator.BoundTo(lesson, lesson.Blocks.FirstOrDefault(b => b.Id == issue.BlockId), verified) &&
+                    (!issuesByBlock.TryGetValue(issue.BlockId, out var blockIssues) || blockIssues.All(i => i.Severity != "BLOCKER")))
+                    continue;
                 if (issue.Severity == "BLOCKER")
                     exceptions.Add(new("QUALITY", lesson.Id, lesson.Title, $"{issue.BlockId}/{issue.Code}",
                         BlueprintReviewCategories.Blocking, issue.Evidence, BlockId: issue.BlockId, SourceFile: lesson.File));

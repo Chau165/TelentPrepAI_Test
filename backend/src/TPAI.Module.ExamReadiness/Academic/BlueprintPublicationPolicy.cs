@@ -144,7 +144,7 @@ public static class BlueprintPublicationPolicy
             var manifest = first.SourceManifest;
             if (manifest == null || manifest.Truncated || manifest.Items.Length == 0 ||
                 manifest.SourceId != first.SourceId.ToString("D") || manifest.BookId != first.Book ||
-                manifest.ManifestVersion != SourceCoverageManifest.CurrentVersion ||
+                !SourceCoverageManifest.IsSupportedVersion(manifest.ManifestVersion) ||
                 !string.Equals(manifest.SourceHash, first.Hash, StringComparison.OrdinalIgnoreCase) ||
                 manifest.ManifestHash != SourceCoverageManifest.ComputeManifestHash(
                     manifest.ManifestVersion, manifest.SourceHash, manifest.Items) ||

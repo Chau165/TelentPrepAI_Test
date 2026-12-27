@@ -1179,7 +1179,9 @@ public static class BlueprintBook
                 var citationValues = lesson.Citations.Concat(anchors).Distinct(StringComparer.OrdinalIgnoreCase)
                     .Where(value => value != m.KnowledgeBaseName);
                 var citations = citationValues.ToArray();
-                if (citations.Length == 0) citations = ["Chỉ xác định được tài liệu và trang sách AI, chưa xác minh số trang gốc."];
+                // The uploaded file is a document-level reference only; it does
+                // not assert any page or entailment for individual claims.
+                if (citations.Length == 0) citations = [m.OriginalFileName];
                 var citation = string.Join(" • ", citations);
                 var skill = taxonomy.Skills.FirstOrDefault()?.Name ?? "";
                 var row = new BlueprintLesson(ids[page], taxonomy.Domain, taxonomy.Topic, skill, objective,

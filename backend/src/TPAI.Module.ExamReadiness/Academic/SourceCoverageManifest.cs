@@ -51,7 +51,9 @@ public sealed record CoverageRegenerateProposal(
 /// </summary>
 public sealed class SourceCoverageManifest
 {
-    public const string CurrentVersion = "1.0";
+    public const string CurrentVersion = "1.1";
+    public const string LegacyVersion = "1.0";
+    public static bool IsSupportedVersion(string version) => version is CurrentVersion or LegacyVersion;
     public const string Covered = "COVERED";
     public const string Partial = "PARTIAL";
     public const string Missing = "MISSING";
@@ -78,8 +80,15 @@ public sealed class SourceCoverageManifest
         var builder = new StringBuilder();
         builder.Append(version).Append('|').Append(sourceHash).Append('|');
         foreach (var item in items.OrderBy(item => item.ItemId, StringComparer.Ordinal))
+        {
             builder.Append(item.ItemId).Append(':').Append(item.ContentHash).Append(':')
                 .Append(item.PdfPage).Append(':').Append(item.ContentType).Append('|');
+            // Legacy hashes did not bind protected tokens. Bind them in 1.1 so
+            // changed normalization cannot reuse evidence from another manifest.
+            if (version == CurrentVersion)
+                foreach (var token in item.ProtectedTokens)
+                    builder.Append(token.Length).Append(':').Append(token).Append('|');
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
 
@@ -181,7 +190,7 @@ public sealed class SourceCoverageManifest
                 var text = line.Text.Trim();
                 if (text.Length == 0) continue;
                 var type = ClassifyLine(text);
-                var isHeading = IsHeadingLine(text, type) && !(type == "EQUATION" && current.Count == 1 &&
+                var isHeading = (IsOperationalMetadataHeading(text) || IsHeadingLine(text, type)) && !(type == "EQUATION" && current.Count == 1 &&
                     !current[0].Text.Contains('=') &&
                     currentType is "EXAMPLE" or "EXERCISE" or "ANSWER");
                 if (isHeading)
@@ -245,6 +254,7 @@ public sealed class SourceCoverageManifest
     public static string ClassifyLine(string text)
     {
         var trimmed = text.Trim();
+        if (IsOperationalMetadataHeading(trimmed)) return "CONCEPT";
         // Labels introduce a collection; they do not themselves teach or ask anything.
         // Keep their text in the manifest as CONCEPT instead of deleting source content.
         if (Regex.IsMatch(trimmed, @"^(?:Bài tập(?:\s*\([^)]*\))?|Đáp án(?:\s+kèm\s+lập\s+luận)?|Lời giải|Exercises?|Answers?)\s*:?$", RegexOptions.IgnoreCase)) return "CONCEPT";
@@ -260,6 +270,14 @@ public sealed class SourceCoverageManifest
         if (trimmed.Contains('=') || Regex.IsMatch(trimmed, @"\\(?:frac|sqrt|Delta|sum)\b")) return "EQUATION";
         return "CONCEPT";
     }
+
+    // Only explicit test-output headings or author-attribution table rows.
+    // Preserve the text and source span as CONCEPT; never infer that an
+    // ordinary worked example is metadata from its topic or title alone.
+    private static bool IsOperationalMetadataHeading(string text) =>
+        Regex.IsMatch(text, @"^Kết quả mong đợi khi kiểm thử(?:\s|$)", RegexOptions.IgnoreCase) ||
+        (!Regex.IsMatch(text, @"[0-9=<>]") &&
+         Regex.IsMatch(text, @"^Ví dụ\s+toán\s*,\s*bài tập\s*,\s*tình huống\b.*\bdo\s+tác giả\b.*\bbiên soạn\b", RegexOptions.IgnoreCase));
 
     private static bool IsHeadingLine(string text, string type) => type != "CONCEPT" ||
         Regex.IsMatch(text, @"^(?:Mục tiêu|Ghi chú|Chú ý|Lưu ý|Tóm tắt)\b", RegexOptions.IgnoreCase);
@@ -304,6 +322,11 @@ public sealed class SourceCoverageManifest
                 for (var cursor = index - 1; cursor >= 0; cursor--)
                 {
                     var rawLeft = lineTokens[cursor];
+                    // In a labeled answer line, '(a)' immediately preceding the
+                    // expression is a subpart label, not a multiplication by a.
+                    // Without the answer-line context '(a) y' remains ambiguous.
+                    if (left.Count > 0 && Regex.IsMatch(rawLeft, @"^\([a-d]\)$") &&
+                        Regex.IsMatch(rawLine, @"^bài\s+(?:[a-z]|\d+)\s*:", RegexOptions.IgnoreCase)) break;
                     if (left.Count > 0 && (rawLeft.EndsWith(';') || rawLeft.EndsWith(',') || rawLeft.EndsWith(':') ||
                         rawLeft.EndsWith('.'))) break;
                     if (!IsMathToken(rawLeft, allowEquals: false)) break;

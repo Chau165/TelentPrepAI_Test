@@ -30,6 +30,27 @@ public sealed class BookContentAnchorTests
         Assert.DoesNotContain(lesson.SourceAnchors, anchor => LessonBlock.Field(anchor, "snippet") == "block evidence");
     }
 
+    [Fact]
+    public void Candidate_anchors_stay_traceable_without_becoming_citations_and_legacy_is_preserved()
+    {
+        var page = Json("""
+        {"id":"pg_1","blocks":[{"id":"b1","type":"text","status":"ready",
+          "payload":{"body":"A lesson about functions.","citation":"An explicit cited reference"},
+          "source_anchors":[
+            {"kind":"kb","item_id":"wrong-topic","pdf_page":6,"snippet":"A ticket exercise","evidence_role":"CANDIDATE_V1"},
+            {"kind":"kb","item_id":"cross-topic","pdf_page":5,"snippet":"Cross-topic context","evidence_role":"SUPPORT"},
+            {"kind":"kb","item_id":"legacy","snippet":"Legacy source reference"}
+          ]}]}
+        """);
+        var lesson = Assert.Single(BookContentExtractor.ExtractLessons(page));
+        var block = Assert.Single(lesson.Blocks);
+        Assert.Equal(3, block.SourceAnchors.Length);
+        Assert.Contains(block.SourceAnchors, a => LessonBlock.Field(a, "item_id") == "wrong-topic");
+        Assert.Contains(lesson.Citations, c => c == "An explicit cited reference");
+        Assert.Contains(lesson.Citations, c => c == "Legacy source reference");
+        Assert.DoesNotContain(lesson.Citations, c => c is "A ticket exercise" or "Cross-topic context");
+    }
+
     private static JsonElement Json(string value)
     {
         using var document = JsonDocument.Parse(value);

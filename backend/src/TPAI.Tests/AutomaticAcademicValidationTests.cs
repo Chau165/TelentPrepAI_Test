@@ -51,6 +51,75 @@ public class AutomaticAcademicValidationTests
         Assert.Equal("NOT_RUN", Assert.Single(BlueprintBook.ClaimsForReview(restored with { Blocks = [changed] })).MachineResult);
     }
 
+    [Fact]
+    public void Machine_evidence_is_bound_to_manifest_item_and_book_even_when_page_quote_match()
+    {
+        var l = Lesson();
+        var c = AcademicAutoValidator.Apply(l, BlueprintBook.ClaimsForReview(l)[0], l.Blocks[0], Verdict(l), "fixture");
+        Assert.True(AcademicAutoValidator.BoundTo(l, l.Blocks[0], c));
+        var altered = c with { EvidencePointers = [c.EvidencePointers[0] with { Reference = "other-item" }] };
+        altered = altered with { MachineContentHash = AcademicAutoValidator.RecordHash(altered) };
+        Assert.True(AcademicAutoValidator.ValidRecord(altered));
+        Assert.False(AcademicAutoValidator.BoundTo(l, l.Blocks[0], altered));
+        Assert.False(AcademicAutoValidator.BoundTo(l with { Book = "other-book" }, l.Blocks[0], c));
+        Assert.Equal("NOT_RUN", Assert.Single(BlueprintBook.ClaimsForReview(l with { ClaimEvidence = [altered] })).MachineResult);
+    }
+
+    [Fact]
+    public void Cross_topic_candidate_may_become_support_only_through_independent_bound_verdict()
+    {
+        var l = Lesson();
+        var anchor = JsonSerializer.SerializeToElement(new { item_id = "cross-topic", pdf_page = 1,
+            snippet = "The treaty was signed in 1919.", evidence_role = "CANDIDATE_V1" });
+        var block = l.Blocks[0] with { Text = "The event occurred in 1919.", SourceAnchors = [anchor] };
+        l = l with { Blocks = [block], Topic = "A different topic" };
+        var pending = Assert.Single(BlueprintBook.ClaimsForReview(l));
+        Assert.NotEqual("VERIFIED", pending.AcademicGateStatus);
+        var supported = AcademicAutoValidator.Apply(l, pending, block, Verdict(l, "supported", "SOURCE_PARAPHRASED"), "fixture");
+        Assert.True(AcademicAutoValidator.ValidRecord(supported));
+        Assert.True(AcademicAutoValidator.BoundTo(l, block, supported));
+    }
+
+    [Theory]
+    [InlineData(false, "NO_EVIDENCE")]
+    [InlineData(true, "PARTIAL_SUPPORT")]
+    public void Bound_machine_verdict_resolves_only_redundant_text_match_queue_item(bool partial, string code)
+    {
+        var l = Lesson();
+        var block = l.Blocks[0] with { Text = "The treaty was concluded during 1919." };
+        l = l with { Blocks = [block], Matches = partial ? [new SourceMatch(block.Id, 1, "The treaty was signed in 1919.")] : [] };
+        var claim = AcademicAutoValidator.Apply(l, BlueprintBook.ClaimsForReview(l)[0], block,
+            Verdict(l, "supported", "SOURCE_PARAPHRASED"), "fixture");
+        l = l with { ClaimEvidence = [claim] };
+        Assert.Contains(LessonQuality.Review(l).Issues, i => i.BlockId == block.Id && i.Code == code);
+        var summary = BlueprintReviewPolicy.Build([l], null, "", null, 2027);
+        Assert.DoesNotContain(summary.Exceptions, e => e.Kind == "QUALITY" && e.Reference == block.Id + "/" + code);
+        Assert.Equal(1, summary.ClaimAutoChecked);
+        Assert.DoesNotContain("nguyên văn", BlueprintReviewPolicy.ClassifyClaim(claim).Reason);
+        var opposed = l with { ClaimEvidence = [claim with { ReviewerDecision = "INSUFFICIENT" }] };
+        var opposedSummary = BlueprintReviewPolicy.Build([opposed], null, "", null, 2027);
+        Assert.Contains(opposedSummary.Exceptions, e => e.Kind == "QUALITY" && e.Reference == block.Id + "/" + code);
+        var stale = l with { Blocks = [block with { EditedText = "The treaty was concluded in 1920." }] };
+        var staleSummary = BlueprintReviewPolicy.Build([stale], null, "", null, 2027);
+        Assert.Contains(staleSummary.Exceptions, e => e.Kind == "QUALITY" && e.Reference == block.Id + "/NO_EVIDENCE");
+        Assert.Equal(0, staleSummary.ClaimAutoChecked);
+    }
+
+    [Fact]
+    public void Positive_verdict_does_not_hide_deterministic_academic_blocker()
+    {
+        var l = Lesson();
+        var block = l.Blocks[0] with { Text = "5 - 12 = 2" };
+        l = l with { Blocks = [block], GradeNineMath = true };
+        var claim = AcademicAutoValidator.Apply(l, BlueprintBook.ClaimsForReview(l)[0], block,
+            Verdict(l, "supported", "SOURCE_DERIVED"), "fixture");
+        l = l with { ClaimEvidence = [claim] };
+        var summary = BlueprintReviewPolicy.Build([l], null, "", null, 2027);
+        Assert.Contains(summary.Exceptions, e => e.Kind == "QUALITY" && e.Reference == block.Id + "/ARITHMETIC" && e.Category == "BLOCKING");
+        Assert.Contains(summary.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == block.Id && e.Category == "BLOCKING");
+        Assert.False(summary.CanApprove);
+    }
+
     [Theory]
     [InlineData("contradicted")]
     [InlineData("partial")]
@@ -99,6 +168,22 @@ public class AutomaticAcademicValidationTests
                      new(l.SourceManifest.Items[0].ItemId,1,"The treaty was signed in 1920.") })
             Assert.Throws<AcademicValidationException>(() => AcademicAutoValidator.Apply(l, BlueprintBook.ClaimsForReview(l)[0],
                 l.Blocks[0], Verdict(l) with { Evidence = [evidence] }, "fixture"));
+    }
+
+    [Fact]
+    public void Verifier_rejection_diagnostics_distinguish_schema_identity_page_and_quote()
+    {
+        var l = Lesson();
+        var claim = BlueprintBook.ClaimsForReview(l)[0];
+        var v = Verdict(l);
+        var item = l.SourceManifest!.Items[0];
+        string Reject(BlueprintLesson row, AcademicAutoValidator.Verdict verdict) =>
+            Assert.Throws<AcademicValidationException>(() => AcademicAutoValidator.Apply(row, claim, l.Blocks[0], verdict, "fixture")).Message;
+        Assert.Equal("verifier response schema invalid", Reject(l, v with { Evidence = [] }));
+        Assert.Equal("source manifest identity or hash mismatch", Reject(l with { Hash = new string('c', 64) }, v));
+        Assert.Equal("verifier evidence source item mismatch", Reject(l, v with { Evidence = [new("unknown", 1, item.RawText)] }));
+        Assert.Equal("verifier evidence page mismatch", Reject(l, v with { Evidence = [new(item.ItemId, 2, item.RawText)] }));
+        Assert.Equal("verifier evidence quote mismatch", Reject(l, v with { Evidence = [new(item.ItemId, 1, "made up words not in the source")] }));
     }
 
     [Fact]
@@ -160,6 +245,37 @@ public class AutomaticAcademicValidationTests
     }
 
     [Fact]
+    public void Test_guidance_and_author_attribution_are_preserved_as_metadata_not_answer_or_example()
+    {
+        var page = "Bài C: x = 60, y = 30.\nKết quả mong đợi khi kiểm thử hệ thống\nTừ tài liệu này có thể tạo bài học.\n" +
+            "Ví dụ toán, bài tập, tình huống giả định Do tác giả tài liệu này biên soạn; phép tính đã kiểm tra.\n" +
+            "Ví dụ 4: Giải phương trình x = 3.\nBài D: y = 4.";
+        var m = SourceCoverageManifest.BuildFromPages([page], new string('a',64));
+        Assert.Equal("1.1", m.ManifestVersion);
+        Assert.Contains(m.Items, i => i.ContentType == "CONCEPT" && i.RawText.StartsWith("Kết quả mong đợi khi kiểm thử"));
+        Assert.Contains(m.Items, i => i.ContentType == "CONCEPT" && i.RawText.StartsWith("Ví dụ toán, bài tập"));
+        Assert.Contains(m.Items, i => i.ContentType == "ANSWER" && i.RawText.StartsWith("Bài C:"));
+        Assert.Contains(m.Items, i => i.ContentType == "EXAMPLE" && i.RawText.StartsWith("Ví dụ 4:"));
+        Assert.Contains(m.Items, i => i.ContentType == "ANSWER" && i.RawText.StartsWith("Bài D:"));
+        Assert.DoesNotContain(m.Items, i => i.ContentType == "ANSWER" && i.RawText.Contains("Kết quả mong đợi khi kiểm thử"));
+        Assert.DoesNotContain(m.Items, i => i.ContentType == "EXAMPLE" && i.RawText.StartsWith("Ví dụ toán, bài tập"));
+        Assert.Equal("EXAMPLE", SourceCoverageManifest.ClassifyLine(
+            "Ví dụ toán, bài tập, tình huống do tác giả biên soạn: x = 3."));
+    }
+
+    [Fact]
+    public void Subpart_label_does_not_join_equation_but_real_a_expressions_remain_protected()
+    {
+        var answer = SourceCoverageManifest.ProtectedTokens("Bài A: (a) y = 8, 0, 8. (b) A(2;8) thuộc đồ thị.");
+        Assert.Contains("EQ:y=8", answer);
+        Assert.DoesNotContain("EQ:ay=8", answer);
+        Assert.Contains("EQ:ay=8", SourceCoverageManifest.ProtectedTokens("(a) y = 8"));
+        Assert.Contains("EQ:ay=8", SourceCoverageManifest.ProtectedTokens("a y = 8"));
+        Assert.Contains("EQ:a=2", SourceCoverageManifest.ProtectedTokens("Bài B: a = 2."));
+        Assert.Contains("EQ:x=3", SourceCoverageManifest.ProtectedTokens("Bài C: (b) x = 3."));
+    }
+
+    [Fact]
     public void Equations_and_continued_lines_stay_with_the_original_example()
     {
         var m = SourceCoverageManifest.BuildFromPages(["Ví dụ 3: Giải phương trình\nGiải phương trình x² - 5x + 6 = 0.\nHai nghiệm là 2 và 3."],new string('a',64));
@@ -181,6 +297,45 @@ public class AutomaticAcademicValidationTests
             Assert.Contains("UNTRUSTED DATA", body);
             return new(status) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
         }
+    }
+
+    private sealed class CancelProvider(CancellationTokenSource caller, bool cancelCaller) : HttpMessageHandler, IHttpClientFactory
+    {
+        public int Calls { get; private set; }
+        public HttpClient CreateClient(string name) => new(this) { Timeout = Timeout.InfiniteTimeSpan };
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            if (cancelCaller) caller.Cancel();
+            throw new OperationCanceledException(ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verifier_timeout_stays_unresolved_and_caller_cancellation_propagates(bool cancelCaller)
+    {
+        var l = Lesson();
+        l = l with { Blocks = [l.Blocks[0] with { Text = "A claim needing semantic verification." }] };
+        using var cts = new CancellationTokenSource();
+        var provider = new CancelProvider(cts, cancelCaller);
+        const string keyName = "TPAI_UNIT_FIXTURE_CANCEL_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider, new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            if (cancelCaller)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => validator.ValidateAsync([l], cts.Token, verifyCoverage: false));
+            else
+            {
+                var result = (await validator.ValidateAsync([l], cts.Token, verifyCoverage: false))[0];
+                Assert.NotEqual("VERIFIED", Assert.Single(result.ClaimEvidence).MachineResult);
+                Assert.Contains(result.AutomaticValidationDiagnostics, d => d.Contains("verifier timed out"));
+            }
+            Assert.Equal(1, provider.Calls);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
     }
 
     [Theory]
@@ -245,6 +400,42 @@ public class AutomaticAcademicValidationTests
             else Assert.Contains(LessonQuality.Review(result).Issues, i => i.BlockId == block.Id && i.Code == "LATEX");
         }
         finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Section_delimiter_repair_preserves_structure_original_payload_and_requires_verification()
+    {
+        var payload = JsonSerializer.SerializeToElement(new { intro = "Introduction.",
+            subsections = new[] { new { title = "Example", body = "Choose $a$, $b$, $c`, then calculate." },
+                new { title = "Practice", body = "Keep this unchanged." } }, key_takeaway = "Review." });
+        var block = new LessonBlock("section", "section", "ready", "", payload, [],
+            "Introduction.\nChoose $a$, $b$, $c`, then calculate.\nKeep this unchanged.\nReview.", null);
+        var lesson = Lesson() with { Blocks = [block], Body = block.Text, SourceManifest = null };
+        var validator = new AcademicAutoValidator(new Provider("{}"), new());
+        var first = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+        var repaired = Assert.Single(first.Blocks);
+        Assert.Null(repaired.EditedText);
+        Assert.Equal(block.Payload.GetRawText(), repaired.OriginalPayload!.Value.GetRawText());
+        Assert.Equal("Example", repaired.Payload.GetProperty("subsections")[0].GetProperty("title").GetString());
+        Assert.Equal("Choose $a$, $b$, $c$, then calculate.", repaired.Payload.GetProperty("subsections")[0].GetProperty("body").GetString());
+        Assert.Equal("Keep this unchanged.", repaired.Payload.GetProperty("subsections")[1].GetProperty("body").GetString());
+        Assert.DoesNotContain(LessonQuality.Review(first).Issues, i => i.BlockId == block.Id && i.Code == "LATEX");
+        Assert.NotEqual("VERIFIED", Assert.Single(first.ClaimEvidence).MachineResult);
+        var second = (await validator.ValidateAsync([JsonSerializer.Deserialize<BlueprintLesson>(JsonSerializer.Serialize(first))!], CancellationToken.None, verifyCoverage: false))[0];
+        Assert.Single(second.AutomaticValidationActions);
+        Assert.Equal(JsonSerializer.Serialize(repaired.Payload), JsonSerializer.Serialize(second.Blocks[0].Payload));
+    }
+
+    [Fact]
+    public async Task Section_with_ambiguous_or_multiple_backticks_is_not_repaired()
+    {
+        var payload = JsonSerializer.SerializeToElement(new { intro = "Use $a + b` and `code`.", subsections = Array.Empty<object>() });
+        var block = new LessonBlock("section", "section", "ready", "", payload, [], "Use $a + b` and `code`.", null);
+        var lesson = Lesson() with { Blocks = [block], SourceManifest = null };
+        var result = (await new AcademicAutoValidator(new Provider("{}"), new()).ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+        Assert.Null(result.Blocks[0].OriginalPayload);
+        Assert.Equal(block.Payload.GetRawText(), result.Blocks[0].Payload.GetRawText());
+        Assert.Contains(LessonQuality.Review(result).Issues, i => i.BlockId == block.Id && i.Code == "LATEX");
     }
 
     [Theory]

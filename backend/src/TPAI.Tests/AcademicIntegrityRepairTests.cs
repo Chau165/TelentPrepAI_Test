@@ -341,8 +341,12 @@ public sealed class AcademicIntegrityRepairTests
         var manifest = SourceCoverageManifest.BuildFromLines(lines, 1, hash, Guid.NewGuid().ToString("D"), "bk_1");
         var again = SourceCoverageManifest.BuildFromLines(lines, 1, hash, manifest.SourceId, manifest.BookId);
 
-        Assert.Equal("1.0", manifest.ManifestVersion);
+        Assert.Equal("1.1", manifest.ManifestVersion);
         Assert.Equal(64, manifest.ManifestHash.Length);
+        var alteredTokens = manifest.Items.Select((item, index) => index == 0
+            ? item with { ProtectedTokens = [.. item.ProtectedTokens, "EQ:x=999"] } : item).ToArray();
+        Assert.NotEqual(manifest.ManifestHash, SourceCoverageManifest.ComputeManifestHash(
+            manifest.ManifestVersion, manifest.SourceHash, alteredTokens));
         Assert.Equal(manifest.Items.Select(item => item.ItemId), again.Items.Select(item => item.ItemId));
         Assert.All(manifest.Items, item =>
         {

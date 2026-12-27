@@ -737,6 +737,11 @@ class SpineSynthesizer(BookAgent):
                 chapter.source_anchors = [SourceAnchor(**resolve_anchor_identity(a.model_dump(), source_manifests))
                                           for a in chapter.source_anchors]
 
+        # Chapter ownership and retrieved context do not establish claim support.
+        for chapter in chapters:
+            chapter.source_anchors = [a.model_copy(update={"evidence_role": "CANDIDATE_V1"})
+                                      for a in chapter.source_anchors]
+
         # ── Build a chapter-level mind map for the Overview page ──────
         # The raw concept graph served its purpose (topological ordering).
         # The user-facing graph should map 1-to-1 with chapters so the

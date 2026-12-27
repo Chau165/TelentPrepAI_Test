@@ -6,6 +6,35 @@ import { BlueprintPage } from './BlueprintPage';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('hiển thị tên chương và bài một lần khi trùng, giữ cả hai khi khác nhau', async () => {
+  const user = userEvent.setup();
+  const makeLesson = (id: string, chapter: string, title: string) => ({
+    id, chapter, title, domain: 'Đại số', topic: 'Hàm số', skill: 'Tính giá trị',
+    objective: 'Tính giá trị của hàm số', body: 'Nội dung học liệu.', requires: [],
+    page: id, file: 'Toán.pdf', sourceId: 'source', citation: 'Toán.pdf', locked: false, blocks: []
+  });
+  const flow = { id: 'titles-flow', school: 'Trường A', exam: 'Test', subject: 'Toán', grade: 9,
+    academicYear: 2027, revision: 1, approvedAt: null, publishedAt: null,
+    history: [{ lessons: [makeLesson('one', 'Hàm số y = ax²', 'Hàm số y = ax²'),
+      makeLesson('two', 'Chương Hai', 'Bài riêng')] }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = url.split('/flow/')[1];
+    return new Response(JSON.stringify(path === '' ? [flow] : path === 'titles-flow' ? flow : []), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'titles-flow');
+  expect(await screen.findByRole('heading', { name: 'Hàm số y = ax²' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Chương Hai / Bài riêng' })).toBeVisible();
+  expect(screen.queryByText('Hàm số y = ax² / Hàm số y = ax²')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Rà soát nội dung →' }));
+  await user.click(screen.getByRole('button', { name: 'Tổng quan' }));
+  expect(screen.getByRole('button', { name: /Hàm số y = ax² ·/ })).toBeVisible();
+  expect(screen.queryByText(/Hàm số y = ax² · Hàm số y = ax²/)).toBeNull();
+  expect(screen.getByRole('button', { name: /Bài riêng · Chương Hai/ })).toBeVisible();
+});
+
 it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', async () => {
   const user = userEvent.setup();
   const lesson = {
@@ -724,7 +753,7 @@ it('claim bị chặn không thể phê duyệt và không có nút chấp nhậ
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'blocked-flow');
   await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
 
-  await user.click(await screen.findByRole('button', { name: /Cần rà soát/ }));
+  await user.click(await screen.findByRole('button', { name: /^Cần rà soát \(\d+\)$/ }));
   await user.click(await screen.findByRole('button', { name: /Lỗi chặn.*b1/ }));
   expect(screen.getByText(/bị chặn học thuật: ghi chú không thể biến nó thành đạt/)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Chấp nhận kèm căn cứ' })).toBeNull();

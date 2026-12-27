@@ -210,6 +210,9 @@ class BlockGenerator(ABC):
             manifests = list(getattr(ctx.exploration, "source_manifests", []) or [])
             block.source_anchors = [SourceAnchor(**resolve_anchor_identity(a.model_dump(), manifests))
                                     for a in block.source_anchors]
+        # Keep retrieval candidates traceable without claiming independent support.
+        block.source_anchors = [a.model_copy(update={"evidence_role": "CANDIDATE_V1"})
+                                for a in block.source_anchors]
         if metadata:
             block.metadata = {**block.metadata, **metadata}
         block.metadata.pop("failure", None)

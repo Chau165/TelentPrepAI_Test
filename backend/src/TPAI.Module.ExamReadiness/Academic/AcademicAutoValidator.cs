@@ -34,11 +34,11 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             p.SourceDocumentSha256 == c.MachineSourceHash && p.DocumentId == c.SourceId.ToString("D") &&
             !string.IsNullOrWhiteSpace(p.Quote)) && c.MachineContentHash == RecordHash(c);
     public static bool BoundTo(BlueprintLesson l, LessonBlock? b, BlueprintClaimEvidence c) =>
-        c.MachineSourceHash == l.Hash && MatchesPayload(c.MachinePayloadHash, b) &&
-        l.SourceManifest is { } m && m.SourceId == l.SourceId.ToString("D") && m.SourceHash == l.Hash &&
+        c.SourceId == l.SourceId && c.MachineSourceHash == l.Hash && MatchesPayload(c.MachinePayloadHash, b) &&
+        l.SourceManifest is { } m && !m.Truncated && m.BookId == l.Book && m.SourceId == l.SourceId.ToString("D") && m.SourceHash == l.Hash &&
         m.ManifestHash == c.MachineManifestHash && m.ManifestHash == SourceCoverageManifest.ComputeManifestHash(m.ManifestVersion, m.SourceHash, m.Items) &&
         c.EvidencePointers.All(p => p.PdfPage > 0 && p.Quote is { Length: > 0 } quote &&
-            m.Items.Any(i => i.PdfPage == p.PdfPage && i.RawText.Contains(quote, StringComparison.Ordinal)));
+            m.Items.Any(i => i.ItemId == p.Reference && i.PdfPage == p.PdfPage && i.RawText.Contains(quote, StringComparison.Ordinal)));
 
     public sealed record Evidence(string ItemId, int PdfPage, string Quote);
     public sealed record Verdict(string Outcome, string Origin, string Rationale, Evidence[] Evidence)
@@ -51,10 +51,20 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         if (v.Outcome is not ("supported" or "contradicted" or "partial" or "insufficient") ||
             v.Origin is not ("SOURCE_EXACT" or "SOURCE_PARAPHRASED" or "SOURCE_DERIVED" or "AI_ENRICHMENT") ||
             string.IsNullOrWhiteSpace(v.Rationale) || v.Rationale.Length > 4000 ||
-            v.Evidence is not { Length: > 0 and <= 12 } || l.SourceManifest is not { } m ||
-            v.Evidence.Any(e => e is null || string.IsNullOrWhiteSpace(e.Quote) || e.Quote.Length < 8 ||
-                !m.Items.Any(i => i.ItemId == e.ItemId && i.PdfPage == e.PdfPage && i.RawText.Contains(e.Quote, StringComparison.Ordinal))))
-            throw new AcademicValidationException("Verifier trả bằng chứng không khớp nguồn gốc.");
+            v.Evidence is not { Length: > 0 and <= 12 } ||
+            v.Evidence.Any(e => e is null || string.IsNullOrWhiteSpace(e.ItemId) || string.IsNullOrWhiteSpace(e.Quote) || e.Quote.Length < 8))
+            throw new AcademicValidationException("verifier response schema invalid");
+        if (l.SourceManifest is not { } m || m.Truncated || m.BookId != l.Book || m.SourceId != l.SourceId.ToString("D") ||
+            m.SourceHash != l.Hash || m.ManifestHash != SourceCoverageManifest.ComputeManifestHash(m.ManifestVersion, m.SourceHash, m.Items))
+            throw new AcademicValidationException("source manifest identity or hash mismatch");
+        foreach (var evidence in v.Evidence)
+        {
+            var items = m.Items.Where(i => i.ItemId == evidence.ItemId).ToArray();
+            if (items.Length == 0) throw new AcademicValidationException("verifier evidence source item mismatch");
+            if (!items.Any(i => i.PdfPage == evidence.PdfPage)) throw new AcademicValidationException("verifier evidence page mismatch");
+            if (!items.Any(i => i.PdfPage == evidence.PdfPage && i.RawText.Contains(evidence.Quote, StringComparison.Ordinal)))
+                throw new AcademicValidationException("verifier evidence quote mismatch");
+        }
         if (v.Origin == "SOURCE_EXACT" && !v.Evidence.Any(e => e.Quote.Trim() == c.ClaimText))
             throw new AcademicValidationException("SOURCE_EXACT yêu cầu toàn bộ claim nguyên văn.");
         var result = c with
@@ -98,7 +108,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                             [new(items.First(x => x.RawText.Trim() == c.ClaimText).ItemId, items.First(x => x.RawText.Trim() == c.ClaimText).PdfPage, c.ClaimText)])
                         : await CheckAsync(new { task = "claim", claim = c.ClaimText, blockType = b?.Type,
                             payload = EffectivePayload(b), source = items.Select(x => new { x.ItemId, x.PdfPage, x.RawText }) }, ct);
-                    if (v.Evidence is null || v.Evidence.Any(e => e is null || !items.Any(x => x.ItemId == e.ItemId)))
+                    if (v.Evidence is { Length: > 0 } && v.Evidence.Any(e => e is not null && !items.Any(x => x.ItemId == e.ItemId)))
                         throw new AcademicValidationException("Verifier tham chiếu ngoài ngữ cảnh đã cấp.");
                     claims[i] = Apply(l, c, b, v, exact ? "exact-text" : options.ComboModel);
                 }
@@ -234,6 +244,41 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         var blocks = lesson.Blocks.Select(block =>
         {
             var text = block.Text;
+            if (block.Type == "section" && block.Payload.ValueKind == JsonValueKind.Object && block.EditedText is null && block.OriginalPayload is null &&
+                text.Count(c => c == '`') == 1 && text.Count(c => c == '$') % 2 == 1 &&
+                JsonNode.Parse(block.Payload.GetRawText()) is JsonObject section)
+            {
+                var sectionMatch = Regex.Match(text, @"(?<!\\)\$[a-zA-Z]`(?=\s|[.,;:!?]|$)");
+                if (sectionMatch.Success && text[..sectionMatch.Index].Count(c => c == '$') % 2 == 0)
+                {
+                    var candidates = new List<(JsonObject Parent, string Key)>();
+                    void Candidate(JsonObject parent, string key)
+                    {
+                        if (parent[key] is JsonValue v && v.TryGetValue<string>(out var s) &&
+                            s.Contains(sectionMatch.Value, StringComparison.Ordinal)) candidates.Add((parent, key));
+                    }
+                    Candidate(section, "intro");
+                    Candidate(section, "key_takeaway");
+                    if (section["subsections"] is JsonArray subsections)
+                        foreach (var subsection in subsections.OfType<JsonObject>()) Candidate(subsection, "body");
+                    if (candidates.Count == 1)
+                    {
+                        var (parent, key) = candidates[0];
+                        var fieldText = parent[key]!.GetValue<string>();
+                        var position = fieldText.IndexOf(sectionMatch.Value, StringComparison.Ordinal);
+                        if (position != fieldText.LastIndexOf(sectionMatch.Value, StringComparison.Ordinal) ||
+                            !text.Contains(fieldText.Trim(), StringComparison.Ordinal)) return block;
+                        parent[key] = fieldText.Remove(position + 2, 1).Insert(position + 2, "$");
+                        var repairedSection = block with { Payload = JsonSerializer.SerializeToElement(section),
+                            OriginalPayload = block.Payload.Clone(), Text = text.Remove(sectionMatch.Index + 2, 1).Insert(sectionMatch.Index + 2, "$") };
+                        if (!LessonQuality.Check("", [repairedSection], lesson.GradeNineMath).Issues.Any(i => i.Code == "LATEX"))
+                        {
+                            actions.Add($"{block.Id}: repaired a mismatched inline math delimiter in section; independent validation required");
+                            return repairedSection;
+                        }
+                    }
+                }
+            }
             if (block.EditedText is not null || block.Type is not ("text" or "callout" or "markdown") ||
                 text.Count(c => c == '`') != 1 || text.Count(c => c == '$') % 2 != 1) return block;
             var match = Regex.Match(text, @"(?<!\\)\$[a-zA-Z]`(?=\s|[.,;:!?]|$)");

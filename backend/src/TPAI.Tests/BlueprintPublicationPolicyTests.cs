@@ -38,6 +38,32 @@ public sealed class BlueprintPublicationPolicyTests
     }
 
     [Fact]
+    public void Legacy_manifest_remains_subject_to_coverage_and_unknown_versions_fail_closed()
+    {
+        var lesson = Lesson();
+        const string text = "Bài tập E: Tính điện năng 100 W trong 3 giờ theo kWh và J.";
+        var manifest = SourceCoverageManifest.BuildFromPages([text], lesson.Hash,
+            sourceId: lesson.SourceId.ToString(), bookId: lesson.Book);
+        var block = new LessonBlock("b", "text", "ready", "", default, [], text, null);
+        var originalItems = manifest.Items;
+        manifest.Items = originalItems.Select((item, index) => index == 0
+            ? item with { ProtectedTokens = [.. item.ProtectedTokens, "EQ:x=999"] } : item).ToArray();
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
+            [lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] }]));
+        manifest.Items = originalItems;
+        manifest.ManifestVersion = SourceCoverageManifest.LegacyVersion;
+        manifest.Seal();
+        var row = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash, Blocks = [block] };
+        BlueprintPublicationPolicy.RequireCoverage([row]);
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
+            [row with { Blocks = [block with { EditedText = text.Replace("100 W", "10 W") }] }]));
+        manifest.ManifestVersion = "99.0";
+        manifest.Seal();
+        Assert.Throws<AcademicValidationException>(() => BlueprintPublicationPolicy.RequireCoverage(
+            [row with { SourceCoverageManifestHash = manifest.ManifestHash }]));
+    }
+
+    [Fact]
     public void DeepTutor_academic_blocked_book_cannot_enter_talentprep()
     {
         BlueprintPublicationPolicy.RequireBookGateNotBlocked("NEEDS_REVIEW", "NEEDS_REVIEW");

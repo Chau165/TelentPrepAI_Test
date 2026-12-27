@@ -181,6 +181,12 @@ const states: Record<string, string> = {
 };
 const status = (s: Summary) =>
   s.publishedAt ? 'Đã xuất bản' : s.approvedAt ? 'Đã duyệt' : s.revision ? 'Chờ duyệt' : 'Nháp';
+const chapterLessonLabel = (chapter: string, title: string, separator = ' / ') => {
+  const normalize = (value: string) => value.normalize().trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
+  if (!chapter.trim() || normalize(chapter) === normalize(title)) return title;
+  if (!title.trim()) return chapter;
+  return `${chapter}${separator}${title}`;
+};
 const citationStatus = (value: string) => ({
   VERIFIED: 'Đã xác minh bởi Quản lý học thuật',
   ACCEPTED_UNRESOLVED: 'Đã chấp nhận chưa xác minh',
@@ -539,7 +545,7 @@ function ReviewWorkspace(props: {
               const count = review.exceptions.filter((e) => e.lessonId === lesson.id).length;
               return (
                 <button key={lesson.id} className="bp-result" onClick={() => props.pickLesson(lesson.id)}>
-                  {lesson.title} · {lesson.chapter}{count > 0 ? ` · còn ${count} ngoại lệ` : ' · không còn ngoại lệ'}
+                  {chapterLessonLabel(lesson.title, lesson.chapter, ' · ')}{count > 0 ? ` · còn ${count} ngoại lệ` : ' · không còn ngoại lệ'}
                 </button>
               );
             })}
@@ -1308,7 +1314,7 @@ export function BlueprintPage() {
                           {l.topic} → {skillsFor(l).map(skill => skill.name).join(', ')}
                         </small>
                         <h3>
-                          {l.chapter} / {l.title} {l.locked ? '· Đã khóa' : ''}
+                          {chapterLessonLabel(l.chapter, l.title)} {l.locked ? '· Đã khóa' : ''}
                         </h3>
                         <p>{l.objective}</p>
                         <small>
