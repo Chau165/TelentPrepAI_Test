@@ -859,10 +859,28 @@ public sealed class BlueprintCitationSyncTests
             await qa.InitializeAsync(validatorOverride: validator);
             var flow = await qa.CreateResumeQaFlowAsync("Cas");
             handler.FlowId = flow;
+            async Task<(int Revision, string History)> ReadPersistedHistory()
+            {
+                await using var connection = new SqlConnection(cs);
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT Revision, History FROM dbo.academic_flows WHERE Id=@id";
+                command.Parameters.AddWithValue("@id", flow);
+                await using var reader = await command.ExecuteReaderAsync();
+                Assert.True(await reader.ReadAsync());
+                return (reader.GetInt32(0), reader.GetString(1));
+            }
+            var before = await ReadPersistedHistory();
+            var marker = before.History.IndexOf("QA-FIRST-Cas", StringComparison.Ordinal);
+            Assert.True(marker >= 0);
+            var expectedHistory = before.History.Remove(marker, 1).Insert(marker, "q");
             var response = await qa.Client.PostAsJsonAsync($"/api/academic/flow/{flow}/academic-validation/resume",
                 new { revision = 1, idempotencyKey = "resume-cas" });
             Assert.True(handler.Mutated);
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var persisted = await ReadPersistedHistory();
+            Assert.Equal(1, persisted.Revision);
+            Assert.Equal(expectedHistory, persisted.History);
             var rawCurrent = await qa.Client.GetStringAsync($"/api/academic/flow/{flow}");
             var current = JsonDocument.Parse(rawCurrent).RootElement;
             Assert.Equal(1, current.GetProperty("revision").GetInt32());

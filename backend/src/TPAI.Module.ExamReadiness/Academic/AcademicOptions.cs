@@ -37,6 +37,7 @@ public sealed class NineRouterOptions
     public string ComboModel { get; set; } = "";
     public string ApiKeyEnv { get; set; } = "NINEROUTER_API_KEY";
     public int TimeoutSeconds { get; set; } = 30;
+    public bool UseResponsesApi { get; set; }
 }
 
 public sealed class AcademicAuthOptions

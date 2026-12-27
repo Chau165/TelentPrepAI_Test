@@ -560,7 +560,8 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             throw new AcademicValidationException("Chưa cấu hình academic verifier.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(options.TimeoutSeconds, 10, 120)));
-        using var request = new HttpRequestMessage(HttpMethod.Post, options.BaseUrl.TrimEnd('/') + "/chat/completions");
+        using var request = new HttpRequestMessage(HttpMethod.Post, options.BaseUrl.TrimEnd('/') +
+            (options.UseResponsesApi ? "/responses" : "/chat/completions"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         var messages = new List<object>
         {
@@ -571,11 +572,9 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             messages.Add(new { role = "system", content = "For task instructional_coverage, evaluate whether the supplied original obligation is actually taught in the supplied generated blocks, including original examples/exercises, paired answers, conditions, numerical data and visual meaning. Source alignment, instructional coverage and correctness must all hold. A heading, citation or anchor alone is not teaching. Return supported only for complete coverage; otherwise partial, contradicted or insufficient. Include blockIds: an array of the actual supporting generated block IDs, plus source evidence selected only by supplied itemId and pdfPage using the same JSON schema." });
         }
         messages.Add(new { role = "user", content = JsonSerializer.Serialize(input, Json) });
-        request.Content = JsonContent.Create(new
-        {
-            model = options.ComboModel, temperature = 0, response_format = new { type = "json_object" },
-            messages
-        });
+        request.Content = options.UseResponsesApi
+            ? JsonContent.Create(new { model = options.ComboModel, text = new { format = new { type = "json_object" } }, input = messages })
+            : JsonContent.Create(new { model = options.ComboModel, temperature = 0, response_format = new { type = "json_object" }, messages });
         HttpResponseMessage response;
         try { response = await factory.CreateClient("ninerouter").SendAsync(request, timeout.Token); }
         catch (InvalidOperationException) { throw new AcademicValidationException("verifier client configuration or execution failure"); }
@@ -590,14 +589,40 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         try
         {
             var rootElement = root.RootElement;
-            if (rootElement.ValueKind != JsonValueKind.Object ||
-                !rootElement.TryGetProperty("choices", out var choices) ||
-                choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0 ||
-                choices[0].ValueKind != JsonValueKind.Object ||
-                !choices[0].TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object ||
-                !message.TryGetProperty("content", out var contentElement) || contentElement.ValueKind != JsonValueKind.String)
-                throw new JsonException("verifier response envelope invalid");
-            content = contentElement.GetString() ?? throw new JsonException("verifier response envelope invalid");
+            if (options.UseResponsesApi)
+            {
+                if (rootElement.ValueKind != JsonValueKind.Object ||
+                    !rootElement.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String ||
+                    status.GetString() != "completed" ||
+                    !rootElement.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
+                    throw new JsonException("verifier response envelope invalid");
+                var messagesInOutput = output.EnumerateArray().Where(item =>
+                    item.ValueKind == JsonValueKind.Object && item.TryGetProperty("type", out var type) &&
+                    type.ValueKind == JsonValueKind.String && type.GetString() == "message").ToArray();
+                if (messagesInOutput.Length != 1 ||
+                    !messagesInOutput[0].TryGetProperty("role", out var role) || role.ValueKind != JsonValueKind.String ||
+                    role.GetString() != "assistant" ||
+                    !messagesInOutput[0].TryGetProperty("content", out var parts) || parts.ValueKind != JsonValueKind.Array)
+                    throw new JsonException("verifier response envelope invalid");
+                var textParts = parts.EnumerateArray().Where(part =>
+                    part.ValueKind == JsonValueKind.Object && part.TryGetProperty("type", out var type) &&
+                    type.ValueKind == JsonValueKind.String && type.GetString() == "output_text").ToArray();
+                if (textParts.Length != 1 || !textParts[0].TryGetProperty("text", out var text) ||
+                    text.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(text.GetString()))
+                    throw new JsonException("verifier response envelope invalid");
+                content = text.GetString()!;
+            }
+            else
+            {
+                if (rootElement.ValueKind != JsonValueKind.Object ||
+                    !rootElement.TryGetProperty("choices", out var choices) ||
+                    choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0 ||
+                    choices[0].ValueKind != JsonValueKind.Object ||
+                    !choices[0].TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object ||
+                    !message.TryGetProperty("content", out var contentElement) || contentElement.ValueKind != JsonValueKind.String)
+                    throw new JsonException("verifier response envelope invalid");
+                content = contentElement.GetString() ?? throw new JsonException("verifier response envelope invalid");
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
         {

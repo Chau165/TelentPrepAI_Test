@@ -402,6 +402,130 @@ public class AutomaticAcademicValidationTests
             content = JsonSerializer.Serialize(verdict, new JsonSerializerOptions(JsonSerializerDefaults.Web))
         } } } });
 
+    private static string ResponsesReply(AcademicAutoValidator.Verdict verdict) =>
+        ResponsesReplyContent(JsonSerializer.Serialize(verdict, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+    private static string ResponsesReplyContent(string content) =>
+        JsonSerializer.Serialize(new { status = "completed", output = new object[]
+        {
+            new { type = "reasoning" },
+            new { type = "message", role = "assistant", content = new[]
+            {
+                new { type = "output_text", text = content }
+            } }
+        } });
+
+    private sealed class ResponsesProvider(string response) : HttpMessageHandler, IHttpClientFactory
+    {
+        public List<string> Requests { get; } = [];
+        public string? Path { get; private set; }
+        public HttpClient CreateClient(string name) => new(this);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Path = request.RequestUri!.AbsolutePath;
+            Requests.Add(await request.Content!.ReadAsStringAsync(ct));
+            return new(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    [Theory]
+    [InlineData("supported", "VERIFIED")]
+    [InlineData("contradicted", "INCORRECT")]
+    [InlineData("partial", "INCONCLUSIVE")]
+    [InlineData("insufficient", "INCONCLUSIVE")]
+    public async Task Responses_contract_sends_json_format_and_preserves_bound_academic_outcomes(string outcome, string expected)
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The treaty dates from 1919." }] };
+        var provider = new ResponsesProvider(ResponsesReply(Verdict(lesson, outcome, "SOURCE_PARAPHRASED")));
+        var keyName = "TPAI_RESPONSES_FIXTURE_" + outcome;
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName, UseResponsesApi = true });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            var claim = Assert.Single(result.ClaimEvidence);
+            Assert.Equal(expected, claim.MachineResult);
+            Assert.Equal(outcome, claim.MachineOutcome);
+            Assert.True(AcademicAutoValidator.BoundTo(result, result.Blocks[0], claim));
+            Assert.Empty(result.AutomaticValidationDiagnostics);
+            Assert.Equal("/v1/responses", provider.Path);
+            using var request = JsonDocument.Parse(Assert.Single(provider.Requests));
+            Assert.Equal("json_object", request.RootElement.GetProperty("text").GetProperty("format").GetProperty("type").GetString());
+            Assert.Equal(JsonValueKind.Array, request.RootElement.GetProperty("input").ValueKind);
+            Assert.False(request.RootElement.TryGetProperty("response_format", out _));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Theory]
+    [InlineData("""{"status":"completed","output":[]}""")]
+    [InlineData("""{"status":"failed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{}"}]}]}""")]
+    [InlineData("""{"status":"completed","output":[{"type":"message","role":"assistant","content":[]}]}""")]
+    [InlineData("""{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":12}]}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"{}"}}]}""")]
+    public async Task Responses_contract_rejects_incomplete_or_incompatible_envelopes(string response)
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The claim needs semantic verification." }] };
+        var provider = new ResponsesProvider(response);
+        const string keyName = "TPAI_RESPONSES_ENVELOPE_FIXTURE";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName, UseResponsesApi = true });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal("NOT_RUN", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Contains("verifier response envelope invalid", Assert.Single(result.AutomaticValidationDiagnostics));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Responses_contract_rejects_evidence_outside_the_supplied_context()
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The treaty dates from 1919." }] };
+        var verdict = Verdict(lesson, origin: "SOURCE_PARAPHRASED") with { Evidence = [new("unknown", 1)] };
+        var provider = new ResponsesProvider(ResponsesReply(verdict));
+        const string keyName = "TPAI_RESPONSES_EVIDENCE_FIXTURE";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName, UseResponsesApi = true });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal("NOT_RUN", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Contains("ngoài ngữ cảnh", Assert.Single(result.AutomaticValidationDiagnostics));
+            Assert.Single(provider.Requests);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Theory]
+    [InlineData("{", "verifier verdict invalid")]
+    [InlineData("""{"outcome":"unknown","origin":"SOURCE_PARAPHRASED","rationale":"Checked","evidence":[]}""", "verifier response schema invalid")]
+    public async Task Responses_contract_rejects_malformed_or_invalid_verdicts(string content, string diagnostic)
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The treaty dates from 1919." }] };
+        var provider = new ResponsesProvider(ResponsesReplyContent(content));
+        const string keyName = "TPAI_RESPONSES_VERDICT_FIXTURE";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName, UseResponsesApi = true });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal("NOT_RUN", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Contains(diagnostic, Assert.Single(result.AutomaticValidationDiagnostics));
+            Assert.Equal(2, provider.Requests.Count);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
     private sealed class LocalRepairProvider : IAcademicContentGenerationPort
     {
         public int Repairs { get; private set; }
@@ -540,9 +664,11 @@ public class AutomaticAcademicValidationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Verifier_timeout_stays_unresolved_and_caller_cancellation_propagates(bool cancelCaller)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Verifier_timeout_stays_unresolved_and_caller_cancellation_propagates(bool cancelCaller, bool useResponsesApi)
     {
         var l = Lesson();
         l = l with { Blocks = [l.Blocks[0] with { Text = "A claim needing semantic verification." }] };
@@ -552,7 +678,11 @@ public class AutomaticAcademicValidationTests
         Environment.SetEnvironmentVariable(keyName, "fixture");
         try
         {
-            var validator = new AcademicAutoValidator(provider, new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var validator = new AcademicAutoValidator(provider, new()
+            {
+                BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName,
+                UseResponsesApi = useResponsesApi, TimeoutSeconds = 60
+            });
             if (cancelCaller)
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => validator.ValidateAsync([l], cts.Token, verifyCoverage: false));
             else
