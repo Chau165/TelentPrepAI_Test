@@ -166,6 +166,37 @@ public sealed class BlueprintReviewPolicyTests
         BlueprintReviewPolicy.RequireReady([lesson1, lesson2], NoRegulation(), "Trường A", "01", 2027, publish: true);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pending_checkpoint_diagnostics_block_the_same_server_readiness_policy(bool publish)
+    {
+        var text = "Đoạn nguồn chung dùng để kiểm thử trạng thái kiểm định chưa hoàn tất.";
+        var lesson = Lesson([TextBlock("b1", text)], matches: [new SourceMatch("b1", 5, text)], citation: text);
+        var flow = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var history = BlueprintHistory.Write([new BlueprintRevision("base", [lesson])]);
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flow,
+            CreatedBy = owner,
+            Blueprint = true,
+            Status = "FAILED",
+            AcademicValidationStatus = "INTERRUPTED",
+            AcademicValidationBaseRevision = 1,
+            AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history),
+            AcademicValidationCheckpointLessons = [lesson with { AutomaticValidationDiagnostics = ["b1: verifier timed out"] }]
+        };
+        BlueprintReviewPolicy.RequireReady([lesson], NoRegulation(), "Trường A", "01", 2027, publish);
+
+        var rows = BlueprintFlow.IncludePendingValidationDiagnostics([lesson], [job], flow, owner, 1, history);
+        var error = Assert.Throws<AcademicValidationException>(() =>
+            BlueprintReviewPolicy.RequireReady(rows, NoRegulation(), "Trường A", "01", 2027, publish));
+
+        Assert.Contains("lỗi kỹ thuật", error.Message);
+        Assert.Empty(lesson.AutomaticValidationDiagnostics);
+    }
+
     [Fact]
     public void RegulationGateAppliesOnlyWhenDeclaredOrClaimed()
     {

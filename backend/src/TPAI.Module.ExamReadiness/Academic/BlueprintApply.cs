@@ -18,6 +18,7 @@ public static class BlueprintApply
     public static async Task<bool> Commit(ExamReadinessDbContext db, SourceStagingService staging, FlowRow flow, int revision,
         bool publish, decimal maxScore, CancellationToken ct, IInteractiveApprovalHook? interactiveHook = null)
     {
+        using var validationGate = BlueprintFlow.AcquireAcademicValidationGates([flow.Id], ct);
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var current = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WITH (UPDLOCK) WHERE Id={flow.Id} AND OwnerId={flow.OwnerId}").SingleOrDefaultAsync(ct)
             ?? throw new AcademicValidationException("Không tìm thấy hồ sơ hoặc không có quyền thực hiện.");
@@ -41,7 +42,10 @@ public static class BlueprintApply
             rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
             rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
             rule.BlueprintSourceReviewNote);
-        BlueprintReviewPolicy.RequireReady(rows, approvalRuleSource, school.Name, school.ProvinceCode,
+        var jobs = await staging.ListJobsAsync(ct, requireComplete: true);
+        var reviewRows = BlueprintFlow.IncludePendingValidationDiagnostics(rows, jobs, current.Id,
+            current.OwnerId, current.Revision, current.History);
+        BlueprintReviewPolicy.RequireReady(reviewRows, approvalRuleSource, school.Name, school.ProvinceCode,
             current.AcademicYear, publish, staging.ProvenanceV2);
         if (rule.Status != "DRAFT" || rule.AcademicYear != current.AcademicYear || !track.IsActive ||
             (current.CurriculumId != null && track.CurriculumVersionId != current.CurriculumId) || !school.IsActive ||
@@ -57,6 +61,9 @@ public static class BlueprintApply
                 rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
                 rule.BlueprintSourceReviewNote);
             var cohort = await db.Database.SqlQuery<FlowRow>($"SELECT * FROM dbo.academic_flows WITH (UPDLOCK) WHERE SchoolId={current.SchoolId} AND TrackId={current.TrackId} AND AcademicYear={current.AcademicYear}").ToListAsync(ct);
+            using var cohortGates = BlueprintFlow.AcquireAcademicValidationGates(
+                cohort.Where(member => member.Id != current.Id).Select(member => member.Id), ct);
+            var cohortJobs = await staging.ListJobsAsync(ct, requireComplete: true);
             var cohortRows = new List<(FlowRow Flow, BlueprintLesson[] Lessons)>();
             foreach (var member in cohort)
             {
@@ -71,7 +78,9 @@ public static class BlueprintApply
                 if (!memberOwnership.IsValid)
                     throw new AcademicValidationException("Lỗi quyền sở hữu/trùng lặp câu hỏi: " +
                         string.Join("; ", memberOwnership.Issues.Take(3).Select(i => $"{i.Code}@{i.Pointer}")));
-                BlueprintReviewPolicy.RequireReady(memberLessons, ruleSource, school.Name, school.ProvinceCode,
+                var memberReviewRows = BlueprintFlow.IncludePendingValidationDiagnostics(memberLessons, cohortJobs, member.Id,
+                    member.OwnerId, member.Revision, member.History);
+                BlueprintReviewPolicy.RequireReady(memberReviewRows, ruleSource, school.Name, school.ProvinceCode,
                     current.AcademicYear, publish: true, staging.ProvenanceV2);
                 cohortRows.Add((member, memberLessons));
             }

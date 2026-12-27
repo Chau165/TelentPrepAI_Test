@@ -37,6 +37,38 @@ public static class BlueprintFlow
 
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AcademicValidationGates = new();
 
+    public static IDisposable AcquireAcademicValidationGates(IEnumerable<Guid> flowIds, CancellationToken ct)
+    {
+        var acquired = new List<SemaphoreSlim>();
+        try
+        {
+            foreach (var id in flowIds.Distinct().Order())
+            {
+                var gate = AcademicValidationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+                if (!gate.Wait(0, ct))
+                    throw new AcademicValidationException("Kiểm định tự động đang chạy. Hãy tải lại sau khi hoàn tất.");
+                acquired.Add(gate);
+            }
+            return new AcademicValidationGateLease(acquired);
+        }
+        catch
+        {
+            foreach (var gate in acquired) gate.Release();
+            throw;
+        }
+    }
+
+    private sealed class AcademicValidationGateLease(List<SemaphoreSlim> gates) : IDisposable
+    {
+        private List<SemaphoreSlim>? held = gates;
+        public void Dispose()
+        {
+            var acquired = Interlocked.Exchange(ref held, null);
+            if (acquired is null) return;
+            foreach (var gate in acquired) gate.Release();
+        }
+    }
+
     public static string AcademicValidationResumeKey(Guid flowId, Guid ownerId, int baseRevision, string? idempotencyKey, string history) =>
         string.IsNullOrWhiteSpace(idempotencyKey)
             ? $"academic-validation:{AcademicAutoValidator.Hash(history)}"
@@ -58,6 +90,49 @@ public static class BlueprintFlow
                     return false;
         }
         return true;
+    }
+
+    public static bool TryRecognizePersistedAcademicValidationResume(
+        GenerationJobManifest job, int baseRevision, int activeRevision, BlueprintLesson[] current,
+        string? activeHistory = null) =>
+        job.AcademicValidationBaseRevision == baseRevision && activeRevision == baseRevision + 1 &&
+        activeHistory is not null && job.AcademicValidationResultHistoryHash == AcademicAutoValidator.Hash(activeHistory) &&
+        AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons) &&
+        JsonSerializer.Serialize(current) == JsonSerializer.Serialize(job.AcademicValidationCheckpointLessons);
+
+    public static BlueprintLesson[] IncludePendingValidationDiagnostics(
+        BlueprintLesson[] current, IEnumerable<GenerationJobManifest> jobs, Guid flowId, Guid ownerId,
+        int revision, string history)
+    {
+        var result = current.ToArray();
+        var historyHash = AcademicAutoValidator.Hash(history);
+        foreach (var job in jobs)
+        {
+            if (job.CurriculumVersionId != flowId || job.CreatedBy != ownerId || job.Blueprint != true ||
+                job.Status == "COMPLETED" || job.AcademicValidationBaseRevision != revision ||
+                job.AcademicValidationHistoryHash != historyHash)
+                continue;
+            var checkpointMatches = AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons);
+            var systemPending = job.Status == "RUNNING" ||
+                job.Status is "FAILED" or "BLOCKED" && job.AcademicValidationStatus == "INTERRUPTED";
+            if (!checkpointMatches && !systemPending) continue;
+            for (var i = 0; i < result.Length; i++)
+            {
+                var diagnostics = result[i].AutomaticValidationDiagnostics.ToHashSet(StringComparer.Ordinal);
+                if (checkpointMatches)
+                    diagnostics.UnionWith(job.AcademicValidationCheckpointLessons![i].AutomaticValidationDiagnostics);
+                if (systemPending)
+                {
+                    if (i == 0) diagnostics.Add("system: Kiểm định tự động đang chờ hệ thống hoàn tất hoặc tiếp tục.");
+                    foreach (var claim in BlueprintBook.ClaimsForReview(current[i]))
+                        if (claim.MachineResult != "INCORRECT" && claim.ReviewerDecision != "CONTRADICTED" &&
+                            !BlueprintReviewPolicy.IsAutoCheckedClaim(claim))
+                            diagnostics.Add($"{claim.BlockId}: Kiểm định tự động đang chờ hệ thống xử lý.");
+                }
+                result[i] = result[i] with { AutomaticValidationDiagnostics = diagnostics.ToArray() };
+            }
+        }
+        return result;
     }
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
@@ -146,7 +221,9 @@ public static class BlueprintFlow
                 rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
                 rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
                 rule.BlueprintSourceReviewNote);
-            var review = BlueprintReviewPolicy.Build(currentLessons, ruleEvidence, school.Name, school.ProvinceCode,
+            var reviewLessons = IncludePendingValidationDiagnostics(currentLessons, await staging.ListJobsAsync(ct, requireComplete: true),
+                id, Actor(h), flow.Revision, flow.History);
+            var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
                 flow.AcademicYear, staging.ProvenanceV2);
             return Results.Ok(new
             {
@@ -296,6 +373,24 @@ public static class BlueprintFlow
                     .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct().Count() ?? 0;
                 return AcademicValidationOutcome(id, job, completedRevision, replayTechnical, replay: true);
             }
+            if (existing && active.Revision == body.Revision + 1 && active.Revision >= 1)
+            {
+                var activeHistory = BlueprintHistory.Read(active.History, active.Revision);
+                var activeLessons = activeHistory.Length >= active.Revision ? activeHistory[^1].Lessons ?? [] : [];
+                if (TryRecognizePersistedAcademicValidationResume(job, body.Revision, active.Revision, activeLessons, active.History))
+                {
+                    // The SQL revision was appended, but the process stopped before the
+                    // job manifest could record completion. Repair that state idempotently.
+                    job.Status = "COMPLETED";
+                    job.Stage = "CONTENT_RETRIEVED";
+                    job.AcademicValidationResultRevision = active.Revision;
+                    job.BlueprintRevision = active.Revision;
+                    await staging.SaveJobAsync(job, CancellationToken.None);
+                    var replayTechnical = job.AcademicValidationCheckpointLessons!
+                        .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct().Count();
+                    return AcademicValidationOutcome(id, job, active.Revision, replayTechnical, replay: true);
+                }
+            }
             if (active.Revision != body.Revision || active.Revision < 1)
                 return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
 
@@ -316,6 +411,7 @@ public static class BlueprintFlow
             job.AcademicValidationBaseRevision = body.Revision;
             job.AcademicValidationResultRevision = null;
             job.AcademicValidationHistoryHash = historyHash;
+            job.AcademicValidationResultHistoryHash = null;
             job.BlueprintRevision = body.Revision + 1;
             job.SourceId = starting.Select(l => l.SourceId).Distinct().ToArray() is { Length: 1 } sourceIds ? sourceIds[0] : null;
             job.SourceHash = starting.Select(l => l.Hash).Distinct().ToArray() is { Length: 1 } sourceHashes ? sourceHashes[0] : null;
@@ -378,14 +474,15 @@ public static class BlueprintFlow
             }
 
             var technicalCount = validated.SelectMany(l => l.AutomaticValidationDiagnostics).Distinct().Count();
-            job.AcademicValidationCheckpointLessons = validated;
-            job.AcademicValidationStatus = technicalCount > 0 ? "TECHNICAL_PENDING" : "ATTEMPTED";
-            await staging.SaveJobAsync(job, CancellationToken.None);
-
             history.Add(new BlueprintRevision("Kiểm định học thuật tự động (tiếp tục)", validated));
             var json = BlueprintHistory.Write(history);
+            job.AcademicValidationCheckpointLessons = validated;
+            job.AcademicValidationStatus = technicalCount > 0 ? "TECHNICAL_PENDING" : "ATTEMPTED";
+            job.AcademicValidationResultHistoryHash = AcademicAutoValidator.Hash(json);
+            await staging.SaveJobAsync(job, CancellationToken.None);
+
             var count = await db.Database.ExecuteSqlAsync(
-                $"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND ApprovedAt IS NULL AND PublishedAt IS NULL AND History={active.History}", ct);
+                $"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND ApprovedAt IS NULL AND PublishedAt IS NULL AND DATALENGTH(History)=DATALENGTH({active.History}) AND CONVERT(varbinary(max),History)=CONVERT(varbinary(max),{active.History})", ct);
             if (count != 1)
             {
                 job.Status = "FAILED";

@@ -332,7 +332,9 @@ public static partial class BlueprintReviewPolicy
             foreach (var claim in claimsForLesson)
             {
                 claimTotal++;
-                if (claim.MachineResult != "INCORRECT" && lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(claim.BlockId + ":", StringComparison.Ordinal)))
+                if (claim.MachineResult != "INCORRECT" && claim.ReviewerDecision != "CONTRADICTED" &&
+                    !AcademicAutoValidator.ValidRecord(claim) &&
+                    lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(claim.BlockId + ":", StringComparison.Ordinal)))
                     continue; // A provider/transport failure is a system diagnostic, not a human academic decision.
                 var blockIssues = issuesByBlock.TryGetValue(claim.BlockId, out var found) ? found : null;
                 var (category, reason) = ClassifyClaim(claim, blockIssues);

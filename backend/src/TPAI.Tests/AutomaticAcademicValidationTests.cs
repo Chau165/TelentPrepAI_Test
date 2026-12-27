@@ -37,6 +37,42 @@ public class AutomaticAcademicValidationTests
         Assert.False(AcademicAutoValidator.ValidRecord(c with { ReviewerDecision = "CONTRADICTED" }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unfinished_validation_preserves_previously_bound_machine_evidence(bool hasCheckpoint)
+    {
+        var lesson = Lesson();
+        var block = lesson.Blocks[0] with { Text = "The treaty dates from 1919." };
+        lesson = lesson with { Blocks = [block] };
+        var verified = AcademicAutoValidator.Apply(lesson, BlueprintBook.ClaimsForReview(lesson)[0], block,
+            Verdict(lesson, origin: "SOURCE_PARAPHRASED"), "fixture-verifier");
+        lesson = lesson with { ClaimEvidence = [verified] };
+        var flow = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var history = BlueprintHistory.Write([new BlueprintRevision("base", [lesson])]);
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flow, CreatedBy = owner, Blueprint = true, Status = "RUNNING",
+            AcademicValidationStatus = "RUNNING", AcademicValidationBaseRevision = 1,
+            AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history),
+            AcademicValidationCheckpointLessons = hasCheckpoint
+                ? [lesson with { AutomaticValidationDiagnostics = ["b1: verifier timed out"] }]
+                : null
+        };
+
+        var rows = BlueprintFlow.IncludePendingValidationDiagnostics([lesson], [job], flow, owner, 1, history);
+        var summary = BlueprintReviewPolicy.Build(rows, null, "", null, 2027);
+        var claim = Assert.Single(BlueprintBook.ClaimsForReview(Assert.Single(rows)));
+
+        Assert.True(AcademicAutoValidator.ValidRecord(claim));
+        Assert.True(AcademicAutoValidator.BoundTo(rows[0], block, claim));
+        Assert.Equal(1, summary.ClaimAutoChecked);
+        Assert.NotEmpty(summary.TechnicalFailures);
+        if (hasCheckpoint) Assert.Contains(summary.TechnicalFailures, d => d.Contains("verifier timed out"));
+        Assert.False(summary.CanApprove);
+    }
+
     [Fact]
     public void Payload_identity_survives_json_reencoding_but_not_academic_changes()
     {
@@ -767,6 +803,99 @@ public class AutomaticAcademicValidationTests
             Assert.True(AcademicAutoValidator.BoundTo(result, result.Blocks[0], claim));
             Assert.Equal(item.RawText, Assert.Single(claim.EvidencePointers).Quote);
             Assert.DoesNotContain("\"quote\"", provider.Requests[0], StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Evidence_id_outside_supplied_request_context_is_rejected_even_if_present_in_manifest()
+    {
+        var template = Lesson();
+        var supplied = template.SourceManifest!.Items[0] with
+        {
+            ItemId = "supplied-item",
+            RawText = "The treaty was signed in 1919 during the treaty settlement."
+        };
+        supplied = supplied with { ContentHash = AcademicAutoValidator.Hash(supplied.RawText) };
+        var decoys = Enumerable.Range(1, 9).Select(i => template.SourceManifest.Items[0] with
+        {
+            ItemId = "decoy-" + i,
+            RawText = "The treaty filler statement number " + i + "."
+        }).Select(item => item with { ContentHash = AcademicAutoValidator.Hash(item.RawText) }).ToArray();
+        var outside = template.SourceManifest.Items[0] with
+        {
+            ItemId = "outside-item",
+            RawText = "An unrelated geography statement about rivers."
+        };
+        outside = outside with { ContentHash = AcademicAutoValidator.Hash(outside.RawText) };
+        var manifest = new SourceCoverageManifest
+        {
+            SourceHash = template.Hash, SourceId = template.SourceId.ToString("D"), BookId = template.Book,
+            Items = [supplied, .. decoys, outside]
+        }.Seal();
+        var block = template.Blocks[0] with { Text = "The treaty was signed in 1919." };
+        var lesson = template with { Blocks = [block], Body = block.Text, SourceManifest = manifest,
+            SourceCoverageManifestHash = manifest.ManifestHash, ClaimEvidence = [] };
+        var verdict = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
+            "Supported only by an item that was not supplied.", [new(outside.ItemId, outside.PdfPage, outside.RawText)]);
+        var provider = new SequenceProvider(ProviderReply(verdict));
+        const string keyName = "TPAI_UNIT_FIXTURE_EVIDENCE_CONTEXT_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(1, provider.Requests.Count);
+            Assert.DoesNotContain("outside-item", provider.Requests[0], StringComparison.Ordinal);
+            Assert.Equal("NOT_RUN", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Contains("Verifier tham chiếu ngoài ngữ cảnh đã cấp", Assert.Single(result.AutomaticValidationDiagnostics));
+            Assert.False(AcademicAutoValidator.ValidRecord(result.ClaimEvidence[0]));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Claim_request_omits_duplicate_claim_and_planning_metadata_for_section_payload()
+    {
+        var template = Lesson();
+        var item = template.SourceManifest!.Items[0];
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            intro = "Introduction.",
+            subsections = new[] { new { heading = "Example", role = "core", focus = "Planning focus", target_words = 320, body = "The treaty was signed in 1919." } },
+            key_takeaway = "Takeaway.",
+            focus = "Section planning focus",
+            role = "core"
+        });
+        var block = new LessonBlock("s1", "section", "ready", "", payload, [],
+            "Introduction.\nThe treaty was signed in 1919.\nTakeaway.", null);
+        var lesson = template with { Blocks = [block], Body = block.Text, ClaimEvidence = [] };
+        var verdict = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
+            "Checked against supplied evidence.", [new(item.ItemId, item.PdfPage, null)]);
+        var provider = new SequenceProvider(ProviderReply(verdict));
+        const string keyName = "TPAI_UNIT_FIXTURE_REQUEST_SHAPE_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal("VERIFIED", Assert.Single(result.ClaimEvidence).MachineResult);
+            using var request = JsonDocument.Parse(provider.Requests[0]);
+            var messages = request.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+            Assert.Equal(2, messages.Length);
+            Assert.DoesNotContain(messages, m => m.GetProperty("content").GetString()?.Contains("instructional_coverage", StringComparison.Ordinal) == true);
+            using var input = JsonDocument.Parse(messages[^1].GetProperty("content").GetString()!);
+            Assert.Equal(JsonValueKind.Null, input.RootElement.GetProperty("claim").ValueKind);
+            var sentPayload = input.RootElement.GetProperty("payload");
+            Assert.False(sentPayload.TryGetProperty("focus", out _));
+            Assert.False(sentPayload.TryGetProperty("role", out _));
+            var subsection = sentPayload.GetProperty("subsections")[0];
+            Assert.False(subsection.TryGetProperty("focus", out _));
+            Assert.False(subsection.TryGetProperty("role", out _));
+            Assert.False(subsection.TryGetProperty("target_words", out _));
+            Assert.Equal("The treaty was signed in 1919.", subsection.GetProperty("body").GetString());
         }
         finally { Environment.SetEnvironmentVariable(keyName, null); }
     }

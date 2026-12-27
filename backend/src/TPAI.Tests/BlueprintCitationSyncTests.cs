@@ -698,6 +698,45 @@ public sealed class BlueprintCitationSyncTests
         Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path+"/revisions", edit with { Revision=2 })).StatusCode);
     }
 
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task PendingValidationCheckpointBlocksApprovalThroughHttp()
+    {
+        var cs = GetRequiredLocalDbCrudConnectionString();
+        await using var qa = new SqlBlueprintHarness(cs);
+        await qa.InitializeAsync();
+        var setup = await qa.CreateSubjectFlowAsync($"MathPending_{qa.Suffix}", [("I", "Parabol", "ref")]);
+        await qa.PostReviewCitationsAsync(setup.Id, 1,
+            [new BlueprintFlow.CitationReviewDecision(setup.Lessons[0].Id, "ref", "VERIFIED", "page 1", "checked")]);
+
+        await using var connection = new SqlConnection(cs);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT History FROM dbo.academic_flows WHERE Id=@id";
+        command.Parameters.AddWithValue("@id", setup.Id);
+        var history = (string)(await command.ExecuteScalarAsync())!;
+        var lessons = BlueprintHistory.Read(history, 1)[0].Lessons;
+        var job = await qa.Staging.CreateJobAsync(setup.Id, qa.UserId, "pending-approval", default, blueprint: true);
+        job.Status = "FAILED";
+        job.AcademicValidationStatus = "INTERRUPTED";
+        job.AcademicValidationBaseRevision = 1;
+        job.AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history);
+        job.AcademicValidationCheckpointLessons =
+            [lessons[0] with { AutomaticValidationDiagnostics = ["system: verifier timed out"] }];
+        await qa.Staging.SaveJobAsync(job, default);
+
+        var path = $"/api/academic/flow/{setup.Id}";
+        var review = await qa.Client.GetFromJsonAsync<JsonElement>(path);
+        Assert.Contains("system: verifier timed out",
+            review.GetProperty("review").GetProperty("technicalFailures").EnumerateArray().Select(x => x.GetString()));
+        Assert.False(review.GetProperty("review").GetProperty("canApprove").GetBoolean());
+        var approval = await qa.Client.PostAsJsonAsync(path + "/approve", new BlueprintFlow.Decision(1, 10m));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, approval.StatusCode);
+        var error = await approval.Content.ReadAsStringAsync();
+        Assert.True(error.Contains("lỗi kỹ thuật", StringComparison.Ordinal) ||
+            error.Contains("l\\u1ED7i k\\u1EF9 thu\\u1EADt", StringComparison.OrdinalIgnoreCase));
+    }
+
     // Original one-page ASCII fixture, generated in memory without a binary or private PDF.
     private static byte[] MathSample()
     {
@@ -759,6 +798,190 @@ public sealed class BlueprintCitationSyncTests
         await qa.SetFlowApprovedAtDirectInSqlAsync(setup.Id, DateTime.UtcNow);
         var approved = await qa.Client.PostAsJsonAsync(path, new { revision = 2, idempotencyKey = "resume-test-4" });
         Assert.Equal(HttpStatusCode.Conflict, approved.StatusCode);
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task ResumeRecoveryRejectsChangedCheckpointAndAcceptsExactPersistedResult()
+    {
+        var handler = new FakeVerifierHandler();
+        const string keyName = "TPAI_RESUME_DISPOSABLE_FIXTURE_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            await using var qa = new SqlBlueprintHarness(GetRequiredLocalDbCrudConnectionString());
+            var validator = new AcademicAutoValidator(new FakeVerifierFactory(handler), new NineRouterOptions
+            {
+                BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName
+            });
+            await qa.InitializeAsync(validatorOverride: validator);
+            var flow = await qa.CreateResumeQaFlowAsync("Disposable");
+            var path = $"/api/academic/flow/{flow}/academic-validation/resume";
+            var body = new { revision = 1, idempotencyKey = "resume-crash-window" };
+            Assert.Equal(HttpStatusCode.OK, (await qa.Client.PostAsJsonAsync(path, body)).StatusCode);
+            var job = Assert.Single(await qa.Staging.ListJobsAsync(default), j =>
+                j.CurriculumVersionId == flow && j.AcademicValidationBaseRevision == 1);
+            Assert.NotNull(job.AcademicValidationResultHistoryHash);
+            var persisted = job.AcademicValidationCheckpointLessons!.ToArray();
+            job.Status = "RUNNING";
+            job.AcademicValidationResultRevision = null;
+            job.AcademicValidationCheckpointLessons![0] = persisted[0] with
+                { AutomaticValidationDiagnostics = ["b-first: verifier timed out"] };
+            await qa.Staging.SaveJobAsync(job, default);
+
+            Assert.Equal(HttpStatusCode.Conflict, (await qa.Client.PostAsJsonAsync(path, body)).StatusCode);
+            job.AcademicValidationCheckpointLessons = persisted;
+            await qa.Staging.SaveJobAsync(job, default);
+            var replay = await qa.Client.PostAsJsonAsync(path, body);
+            Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+            var replayBody = await replay.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(replayBody.GetProperty("idempotentReplay").GetBoolean());
+            Assert.Equal(2, replayBody.GetProperty("revision").GetInt32());
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
+    public async Task ResumeCompareAndSwapRejectsCaseOnlyConcurrentHistoryChange()
+    {
+        var cs = GetRequiredLocalDbCrudConnectionString();
+        await using var qa = new SqlBlueprintHarness(cs);
+        var handler = new MutatingHistoryVerifier(cs);
+        const string keyName = "TPAI_RESUME_CAS_FIXTURE_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(new FakeVerifierFactory(handler), new NineRouterOptions
+            {
+                BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName
+            });
+            await qa.InitializeAsync(validatorOverride: validator);
+            var flow = await qa.CreateResumeQaFlowAsync("Cas");
+            handler.FlowId = flow;
+            var response = await qa.Client.PostAsJsonAsync($"/api/academic/flow/{flow}/academic-validation/resume",
+                new { revision = 1, idempotencyKey = "resume-cas" });
+            Assert.True(handler.Mutated);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var rawCurrent = await qa.Client.GetStringAsync($"/api/academic/flow/{flow}");
+            var current = JsonDocument.Parse(rawCurrent).RootElement;
+            Assert.Equal(1, current.GetProperty("revision").GetInt32());
+            Assert.Single(current.GetProperty("history").EnumerateArray());
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [ReviewQaFact]
+    [Trait("Category", "ReviewQa")]
+    public async Task ReviewQaAcademicValidationResumePersistsSafelyInMainDatabase()
+    {
+        var handler = new FakeVerifierHandler();
+        const string keyName = "TPAI_REVIEW_QA_VERIFIER_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            await using var qa = new SqlBlueprintHarness(GetRequiredReviewQaConnectionString());
+            var validator = new AcademicAutoValidator(new FakeVerifierFactory(handler), new NineRouterOptions
+            {
+                BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName, TimeoutSeconds = 30
+            });
+            await qa.InitializeAsync(validatorOverride: validator);
+
+            var flowA = await qa.CreateResumeQaFlowAsync("A");
+            var pathA = $"/api/academic/flow/{flowA}/academic-validation/resume";
+            var bodyA = new { revision = 1, idempotencyKey = "qa-resume-a" };
+            var concurrent = await Task.WhenAll(
+                qa.Client.PostAsJsonAsync(pathA, bodyA),
+                qa.Client.PostAsJsonAsync(pathA, bodyA));
+            Assert.Contains(concurrent, r => r.StatusCode == HttpStatusCode.OK);
+            Assert.All(concurrent, r => Assert.True(r.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict));
+
+            var replayA = await qa.Client.PostAsJsonAsync(pathA, bodyA);
+            Assert.Equal(HttpStatusCode.OK, replayA.StatusCode);
+            var replayAJson = await replayA.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(2, replayAJson.GetProperty("revision").GetInt32());
+            Assert.True(replayAJson.GetProperty("idempotentReplay").GetBoolean());
+            Assert.Equal("ATTEMPTED", replayAJson.GetProperty("academicValidationStatus").GetString());
+            var flowAJson = await qa.Client.GetFromJsonAsync<JsonElement>($"/api/academic/flow/{flowA}");
+            Assert.Equal(2, flowAJson.GetProperty("revision").GetInt32());
+            Assert.Equal(2, flowAJson.GetProperty("history").GetArrayLength());
+            Assert.Equal(2, flowAJson.GetProperty("review").GetProperty("claimAutoChecked").GetInt32());
+
+            var stale = await qa.Client.PostAsJsonAsync(pathA, new { revision = 1, idempotencyKey = "qa-resume-a-stale" });
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+            using var unauthorizedRequest = new HttpRequestMessage(HttpMethod.Post, pathA);
+            unauthorizedRequest.Headers.Authorization = qa.AsManager(Guid.NewGuid());
+            unauthorizedRequest.Content = JsonContent.Create(new { revision = 2, idempotencyKey = "qa-resume-a-unauth" });
+            Assert.Equal(HttpStatusCode.Unauthorized, (await qa.Client.SendAsync(unauthorizedRequest)).StatusCode);
+
+            var flowC = await qa.CreateResumeQaFlowAsync("C");
+            var pathC = $"/api/academic/flow/{flowC}/academic-validation/resume";
+            var firstBefore = handler.ClaimCalls.GetValueOrDefault("first");
+            var secondBefore = handler.ClaimCalls.GetValueOrDefault("second");
+            handler.Mode = "timeout-second";
+            var firstC = await qa.Client.PostAsJsonAsync(pathC, new { revision = 1, idempotencyKey = "qa-resume-c-1" });
+            Assert.Equal(HttpStatusCode.OK, firstC.StatusCode);
+            var firstCJson = await firstC.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(2, firstCJson.GetProperty("revision").GetInt32());
+            Assert.Equal("TECHNICAL_PENDING", firstCJson.GetProperty("academicValidationStatus").GetString());
+            var flowCJson = await qa.Client.GetFromJsonAsync<JsonElement>($"/api/academic/flow/{flowC}");
+            Assert.Equal(1, flowCJson.GetProperty("review").GetProperty("claimAutoChecked").GetInt32());
+            Assert.Contains(
+                flowCJson.GetProperty("review").GetProperty("technicalFailures").EnumerateArray().Select(x => x.GetString()),
+                diagnostic => diagnostic?.Contains("verifier timed out", StringComparison.Ordinal) == true);
+            Assert.Equal(firstBefore + 1, handler.ClaimCalls.GetValueOrDefault("first"));
+            Assert.Equal(secondBefore + 1, handler.ClaimCalls.GetValueOrDefault("second"));
+
+            handler.Mode = "supported";
+            var secondC = await qa.Client.PostAsJsonAsync(pathC, new { revision = 2, idempotencyKey = "qa-resume-c-2" });
+            Assert.Equal(HttpStatusCode.OK, secondC.StatusCode);
+            var secondCJson = await secondC.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(3, secondCJson.GetProperty("revision").GetInt32());
+            Assert.Equal("ATTEMPTED", secondCJson.GetProperty("academicValidationStatus").GetString());
+            Assert.Equal(firstBefore + 1, handler.ClaimCalls.GetValueOrDefault("first"));
+            Assert.Equal(secondBefore + 2, handler.ClaimCalls.GetValueOrDefault("second"));
+
+            var flowD = await qa.CreateResumeQaFlowAsync("D");
+            var pathD = $"/api/academic/flow/{flowD}/academic-validation/resume";
+            var bodyD = new { revision = 1, idempotencyKey = "qa-resume-d" };
+            Assert.Equal(HttpStatusCode.OK, (await qa.Client.PostAsJsonAsync(pathD, bodyD)).StatusCode);
+            var jobs = await qa.Staging.ListJobsAsync(default);
+            var jobD = Assert.Single(jobs, j => j.CurriculumVersionId == flowD &&
+                j.AcademicValidationBaseRevision == 1 && j.Status == "COMPLETED");
+            var persistedCheckpoint = jobD.AcademicValidationCheckpointLessons!.ToArray();
+            jobD.Status = "RUNNING";
+            jobD.AcademicValidationResultRevision = null;
+            jobD.AcademicValidationCheckpointLessons![0] = jobD.AcademicValidationCheckpointLessons[0] with
+            {
+                AutomaticValidationDiagnostics = ["b-first: verifier timed out"]
+            };
+            await qa.Staging.SaveJobAsync(jobD, default);
+            var unprovenReplay = await qa.Client.PostAsJsonAsync(pathD, bodyD);
+            Assert.Equal(HttpStatusCode.Conflict, unprovenReplay.StatusCode);
+            var unchangedD = await qa.Client.GetFromJsonAsync<JsonElement>($"/api/academic/flow/{flowD}");
+            Assert.Equal(2, unchangedD.GetProperty("revision").GetInt32());
+
+            jobD.AcademicValidationCheckpointLessons = persistedCheckpoint;
+            await qa.Staging.SaveJobAsync(jobD, default);
+            var replayD = await qa.Client.PostAsJsonAsync(pathD, bodyD);
+            Assert.Equal(HttpStatusCode.OK, replayD.StatusCode);
+            var replayDJson = await replayD.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(2, replayDJson.GetProperty("revision").GetInt32());
+            Assert.True(replayDJson.GetProperty("idempotentReplay").GetBoolean());
+            var flowDJson2 = await qa.Client.GetFromJsonAsync<JsonElement>($"/api/academic/flow/{flowD}");
+            Assert.Equal(2, flowDJson2.GetProperty("revision").GetInt32());
+            Assert.Equal(2, flowDJson2.GetProperty("history").GetArrayLength());
+
+            await qa.SetFlowApprovedAtDirectInSqlAsync(flowA, DateTime.UtcNow);
+            var approved = await qa.Client.PostAsJsonAsync(pathA, new { revision = 2, idempotencyKey = "qa-resume-a-approved" });
+            Assert.Equal(HttpStatusCode.Conflict, approved.StatusCode);
+        }
+        finally
+        {
+            handler.Mode = "supported";
+            Environment.SetEnvironmentVariable(keyName, null);
+        }
     }
 
     [SqlServerCrudFact]
@@ -851,6 +1074,79 @@ public sealed class BlueprintCitationSyncTests
 
     private sealed record SubjectFlowSetup(Guid Id, BlueprintLesson[] Lessons);
 
+    private class FakeVerifierHandler : HttpMessageHandler
+    {
+        public string Mode = "supported";
+        public Dictionary<string, int> ClaimCalls { get; } = new(StringComparer.Ordinal);
+        private readonly object gate = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(body);
+            var messages = doc.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+            using var input = JsonDocument.Parse(messages[^1].GetProperty("content").GetString()!);
+            var root = input.RootElement;
+            var task = root.GetProperty("task").GetString();
+            var first = root.GetProperty("source")[0];
+            var itemId = first.GetProperty("itemId").GetString()!;
+            var page = first.GetProperty("pdfPage").GetInt32();
+            object verdict;
+            if (task == "claim")
+            {
+                var claimText = root.GetProperty("claim").ValueKind == JsonValueKind.String
+                    ? root.GetProperty("claim").GetString() ?? ""
+                    : root.GetProperty("payload").GetRawText();
+                var key = claimText.Contains("QA-FIRST", StringComparison.Ordinal) ? "first"
+                    : claimText.Contains("QA-SECOND", StringComparison.Ordinal) ? "second" : "other";
+                lock (gate) { ClaimCalls[key] = ClaimCalls.GetValueOrDefault(key) + 1; }
+                if (Mode == "timeout-second" && key == "second") throw new TaskCanceledException("fixture timeout");
+                verdict = new
+                {
+                    outcome = "supported", origin = "SOURCE_PARAPHRASED", rationale = "Fixture supported.",
+                    evidence = new[] { new { itemId, pdfPage = page } }
+                };
+            }
+            else
+            {
+                var blockIds = root.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("id").GetString()!).ToArray();
+                verdict = new
+                {
+                    outcome = "supported", origin = "SOURCE_PARAPHRASED", rationale = "Fixture coverage supported.",
+                    evidence = new[] { new { itemId, pdfPage = page } }, blockIds
+                };
+            }
+            var content = JsonSerializer.Serialize(verdict, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var reply = JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } });
+            return new(HttpStatusCode.OK) { Content = new StringContent(reply, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private sealed class MutatingHistoryVerifier(string connectionString) : FakeVerifierHandler
+    {
+        public Guid FlowId { get; set; }
+        public bool Mutated { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (!Mutated)
+            {
+                await using var connection = new SqlConnection(connectionString);
+                await connection.OpenAsync(ct);
+                await using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE dbo.academic_flows SET History=STUFF(History,CHARINDEX(N'QA-FIRST-Cas',History),1,N'q') WHERE Id=@id AND Revision=1 AND CHARINDEX(N'QA-FIRST-Cas',History)>0";
+                command.Parameters.AddWithValue("@id", FlowId);
+                Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
+                Mutated = true;
+            }
+            return await base.SendAsync(request, ct);
+        }
+    }
+
+    private sealed class FakeVerifierFactory(FakeVerifierHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
     private sealed class SqlBlueprintHarness(string connectionString) : IAsyncDisposable
     {
         private readonly string _stagingRoot = Path.Combine(Path.GetTempPath(), "tpai-citation-sync-" + Guid.NewGuid().ToString("N"));
@@ -891,7 +1187,7 @@ public sealed class BlueprintCitationSyncTests
             return id;
         }
 
-        public async Task InitializeAsync(NativeDeepTutorTests.Books? mock = null)
+        public async Task InitializeAsync(NativeDeepTutorTests.Books? mock = null, AcademicAutoValidator? validatorOverride = null)
         {
             var config = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
@@ -909,6 +1205,9 @@ public sealed class BlueprintCitationSyncTests
             builder.Services.AddExamReadinessModule(connectionString, config);
             builder.Services.AddCommerceSchedulingModule(connectionString);
             builder.Services.AddPlatformWorkspacesModule(connectionString);
+
+            if (validatorOverride != null)
+                builder.Services.AddSingleton(validatorOverride);
 
             if (mock != null)
             {
@@ -1076,6 +1375,52 @@ public sealed class BlueprintCitationSyncTests
             return new SubjectFlowSetup(flowId, lessons);
         }
 
+        public async Task<Guid> CreateResumeQaFlowAsync(string marker)
+        {
+            var flowId = Guid.NewGuid();
+            var staging = _app!.Services.GetRequiredService<SourceStagingService>();
+            const string sourceText = "The treaty was signed in 1919.";
+            var bytes = Encoding.UTF8.GetBytes(sourceText + " " + new string('x', 200));
+            var manifest = await staging.StageAsync(new MemoryStream(bytes),
+                $"qa-resume-{marker}.txt", "text/plain", marker, "QA source", UserId, CancellationToken.None);
+            manifest.FlowId = flowId;
+            manifest.Status = "INDEXED";
+            manifest.UpstreamUploadConfirmed = true;
+            manifest.KnowledgeBaseName = $"tpai-{manifest.Id:N}";
+            await staging.SaveAsync(manifest, CancellationToken.None);
+            var bookId = $"bk-qa-{Suffix}-{marker}";
+            var sourceManifest = SourceCoverageManifest.BuildFromPages([sourceText], manifest.Sha256,
+                sourceId: manifest.Id.ToString("D"), bookId: bookId);
+            BlueprintLesson Make(string suffix, string qaMarker)
+            {
+                var text = $"{qaMarker} The treaty dates from 1919. " +
+                    string.Concat(Enumerable.Repeat("The treaty dates from 1919. ", 6));
+                var block = new LessonBlock($"b-{suffix}", "text", "ready", "",
+                    JsonSerializer.SerializeToElement(new { body = text }), [], text, null);
+                return new BlueprintLesson(Guid.NewGuid(), "QA Domain", "QA Topic", $"QA Skill {marker}",
+                    text[..80], [], $"QA Chapter {marker}", $"QA Lesson {qaMarker}", text, false,
+                    manifest.Id, manifest.OriginalFileName, manifest.Sha256, bookId, $"page-{suffix}", manifest.OriginalFileName)
+                {
+                    Blocks = [block],
+                    SourceManifest = sourceManifest,
+                    SourceCoverageManifestHash = sourceManifest.ManifestHash,
+                    SourceCoverageManifestVersion = sourceManifest.ManifestVersion,
+                    SkillProposals = [new BlueprintSkillProposal($"QA Skill {marker}", [text[..80]])],
+                    Kb = manifest.KnowledgeBaseName
+                };
+            }
+            var lessons = new[] { Make("first", $"QA-FIRST-{marker}"), Make("second", $"QA-SECOND-{marker}") };
+            var subject = $"QAResume_{Suffix}_{marker}";
+            var historyJson = JsonSerializer.Serialize(new[] { new BlueprintRevision("QA khởi tạo", lessons) });
+            await using var exam = new ExamReadinessDbContext(_examOptions);
+            await exam.Database.ExecuteSqlAsync(
+                $"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade,AcademicYear,Revision,History) VALUES({flowId},{UserId},{_schoolId},{_trackId},{subject},{(byte)9},{(short)2027},{1},{historyJson})");
+            _flowIds.Add(flowId);
+            _lessonIds.AddRange(lessons.Select(l => l.Id));
+            _subjectNames.Add(subject);
+            return flowId;
+        }
+
         public async Task<bool> CommitAsync(SubjectFlowSetup setup, bool publish)
         {
             await using var scope = _app!.Services.CreateAsyncScope();
@@ -1156,9 +1501,23 @@ public sealed class BlueprintCitationSyncTests
         {
             await using var conn = new SqlConnection(connectionString);
             await conn.OpenAsync();
+            var curriculumId = Guid.NewGuid();
+            await using (var insert = conn.CreateCommand())
+            {
+                insert.CommandText = """
+                    INSERT dbo.curriculum_versions(id,code,name,created_by)
+                    VALUES(@cid,@code,@name,@createdBy)
+                    """;
+                insert.Parameters.AddWithValue("@cid", curriculumId);
+                insert.Parameters.AddWithValue("@code", "QA-" + curriculumId.ToString("N")[..16]);
+                insert.Parameters.AddWithValue("@name", "QA approved flow curriculum");
+                insert.Parameters.AddWithValue("@createdBy", UserId);
+                Assert.Equal(1, await insert.ExecuteNonQueryAsync());
+            }
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE dbo.academic_flows SET ApprovedAt = @approvedAt WHERE Id = @id";
+            cmd.CommandText = "UPDATE dbo.academic_flows SET ApprovedAt = @approvedAt, CurriculumId = COALESCE(CurriculumId,@cid) WHERE Id = @id";
             cmd.Parameters.AddWithValue("@approvedAt", approvedAt.HasValue ? (object)approvedAt.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("@cid", curriculumId);
             cmd.Parameters.AddWithValue("@id", flowId);
             Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
         }
@@ -1380,6 +1739,39 @@ public sealed class BlueprintCitationSyncTests
             cmd.CommandText = sql;
             bind(cmd);
             await cmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static string GetRequiredReviewQaConnectionString()
+    {
+        Assert.Equal("1", Environment.GetEnvironmentVariable("TPAI_RUN_REVIEW_QA_INTEGRATION"));
+        var configured = Environment.GetEnvironmentVariable("TPAI_REVIEW_QA_CONNECTION_STRING");
+        Assert.False(string.IsNullOrWhiteSpace(configured));
+        var builder = new SqlConnectionStringBuilder(configured);
+        Assert.Equal("TalentPrepAI_Review_3NF", builder.InitialCatalog);
+        Assert.NotEqual(ApplicationIntent.ReadOnly, builder.ApplicationIntent);
+        return configured;
+    }
+
+    private sealed class ReviewQaFactAttribute : FactAttribute
+    {
+        public ReviewQaFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("TPAI_RUN_REVIEW_QA_INTEGRATION") != "1")
+            {
+                Skip = "Review QA integration is opt-in through TPAI_RUN_REVIEW_QA_INTEGRATION=1.";
+                return;
+            }
+            var configured = Environment.GetEnvironmentVariable("TPAI_REVIEW_QA_CONNECTION_STRING");
+            if (string.IsNullOrWhiteSpace(configured))
+            {
+                Skip = "Set TPAI_REVIEW_QA_CONNECTION_STRING to TalentPrepAI_Review_3NF.";
+                return;
+            }
+            var builder = new SqlConnectionStringBuilder(configured);
+            if (!string.Equals(builder.InitialCatalog, "TalentPrepAI_Review_3NF", StringComparison.OrdinalIgnoreCase) ||
+                builder.ApplicationIntent == ApplicationIntent.ReadOnly)
+                Skip = "Review QA integration only runs against the named main database with a writable connection.";
         }
     }
 
