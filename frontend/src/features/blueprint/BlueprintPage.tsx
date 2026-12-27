@@ -429,6 +429,8 @@ function ReviewWorkspace(props: {
   setShowResolved: (show: boolean) => void;
   pickLesson: (lessonId: string) => void;
   goApprove: () => void;
+  resumeValidation: () => void;
+  resumePending: boolean;
 }) {
   const { flow, rows, review, tab } = props;
   if (!review) return null;
@@ -482,7 +484,11 @@ function ReviewWorkspace(props: {
 
   return (
     <section aria-label="Rà soát học thuật thông minh">
-      {!!review.technicalFailures?.length && <div role="alert">Kiểm định tự động gặp {review.technicalFailures.length} lỗi kỹ thuật. Hệ thống cần xử lý trước khi phê duyệt.
+      {!!review.technicalFailures?.length && <div role="alert">Kiểm định tự động gặp {review.technicalFailures.length} lỗi kỹ thuật. Hệ thống cần xử lý trước khi phê duyệt; bạn không cần tải lại PDF hoặc tự xác minh học thuật cho lỗi này.
+        <div className="bp-actions">
+          <Button variant="secondary" disabled={props.resumePending || !!flow.approvedAt || !!flow.publishedAt}
+            onClick={() => props.resumeValidation()}>Tiếp tục kiểm định tự động</Button>
+        </div>
         <details><summary>Xem chẩn đoán hệ thống</summary>{review.technicalFailures.map((failure, i) => <p key={i}>{failure}</p>)}</details>
       </div>}
       <div className="bp-bar">
@@ -754,6 +760,8 @@ export function BlueprintPage() {
     document.querySelector('.bp')?.scrollIntoView?.({ block: 'start' });
   }
   const [busy, setBusy] = useState('');
+  const validationResumeInFlight = useRef(false);
+  const validationResumeKey = useRef('');
   const [generationRun, setGenerationRun] = useState<GenerationRun | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -1044,6 +1052,22 @@ export function BlueprintPage() {
       setExceptionKey('');
     });
   }
+  function resumeValidation() {
+    if (!flow || validationResumeInFlight.current) return;
+    validationResumeInFlight.current = true;
+    if (!validationResumeKey.current) {
+      validationResumeKey.current = `validation-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const key = validationResumeKey.current;
+    const revision = flow.revision;
+    void run('Đang tiếp tục kiểm định tự động…', async () => {
+      await post(id + '/academic-validation/resume', { revision, idempotencyKey: key });
+      validationResumeKey.current = '';
+      await cache.invalidateQueries({ queryKey: ['flow', id] });
+      await cache.invalidateQueries({ queryKey: ['flow-generation-jobs', id] });
+    }).finally(() => { validationResumeInFlight.current = false; });
+  }
+
   function regenerateLesson(item: ReviewExceptionItem) {
     const lesson = rows.find((r) => r.id === item.lessonId);
     if (!lesson || !flow) return;
@@ -1379,6 +1403,8 @@ export function BlueprintPage() {
                 if (index >= 0) { pick(index); setReviewTab('materials'); }
               }}
               goApprove={() => go(4)}
+              resumeValidation={resumeValidation}
+              resumePending={!!busy}
             />
             {reviewTab === 'materials' && (
               <>

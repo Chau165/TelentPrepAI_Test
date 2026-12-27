@@ -723,6 +723,46 @@ public sealed class BlueprintCitationSyncTests
 
     [SqlServerCrudFact]
     [Trait("Category", "SqlServerCrud")]
+    public async Task AcademicValidationResumeIsAuthorizedIdempotentAndRevisionSafe()
+    {
+        await using var qa = new SqlBlueprintHarness(GetRequiredLocalDbCrudConnectionString());
+        await qa.InitializeAsync();
+        var setup = await qa.CreateSubjectFlowAsync("ResumeMath", [("I", "Parabol", "ref")]);
+        var path = $"/api/academic/flow/{setup.Id}/academic-validation/resume";
+        var body = new { revision = 1, idempotencyKey = "resume-test-1" };
+
+        var firstTask = qa.Client.PostAsJsonAsync(path, body);
+        var secondTask = qa.Client.PostAsJsonAsync(path, body);
+        var concurrent = await Task.WhenAll(firstTask, secondTask);
+        Assert.Contains(concurrent, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.All(concurrent, r => Assert.True(r.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict));
+
+        var replay = await qa.Client.PostAsJsonAsync(path, body);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        var replayJson = await replay.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, replayJson.GetProperty("revision").GetInt32());
+        Assert.True(replayJson.GetProperty("idempotentReplay").GetBoolean());
+
+        var current = await qa.Client.GetFromJsonAsync<JsonElement>($"/api/academic/flow/{setup.Id}");
+        Assert.Equal(2, current.GetProperty("revision").GetInt32());
+        Assert.Equal("TECHNICAL_PENDING", replayJson.GetProperty("academicValidationStatus").GetString());
+
+        var stale = await qa.Client.PostAsJsonAsync(path, new { revision = 1, idempotencyKey = "resume-test-2" });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        using var unauthorizedRequest = new HttpRequestMessage(HttpMethod.Post, path);
+        unauthorizedRequest.Headers.Authorization = qa.AsManager(Guid.NewGuid());
+        unauthorizedRequest.Content = JsonContent.Create(new { revision = 2, idempotencyKey = "resume-test-3" });
+        var unauthorized = await qa.Client.SendAsync(unauthorizedRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+
+        await qa.SetFlowApprovedAtDirectInSqlAsync(setup.Id, DateTime.UtcNow);
+        var approved = await qa.Client.PostAsJsonAsync(path, new { revision = 2, idempotencyKey = "resume-test-4" });
+        Assert.Equal(HttpStatusCode.Conflict, approved.StatusCode);
+    }
+
+    [SqlServerCrudFact]
+    [Trait("Category", "SqlServerCrud")]
     public async Task SqlHttpMockBookFromStageToPublishedAndOriginalJob()
     {
         var books = new NativeDeepTutorTests.Books("");
@@ -1108,6 +1148,17 @@ public sealed class BlueprintCitationSyncTests
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = "UPDATE dbo.academic_flows SET History = @history WHERE Id = @id";
             cmd.Parameters.AddWithValue("@history", historyJson);
+            cmd.Parameters.AddWithValue("@id", flowId);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+
+        public async Task SetFlowApprovedAtDirectInSqlAsync(Guid flowId, DateTime? approvedAt)
+        {
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE dbo.academic_flows SET ApprovedAt = @approvedAt WHERE Id = @id";
+            cmd.Parameters.AddWithValue("@approvedAt", approvedAt.HasValue ? (object)approvedAt.Value : DBNull.Value);
             cmd.Parameters.AddWithValue("@id", flowId);
             Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
         }

@@ -52,9 +52,15 @@ it('tách tiến độ nội dung khỏi nhận diện tài liệu và cho xem c
     blocks: [{ id: 'block-1', type: 'text', status: 'ready', payload: { body: 'Nội dung ứng viên' } }] };
   const flow = { id: 'coverage-flow', school: 'Trường A', exam: 'Test', subject: 'Toán', grade: 9,
     academicYear: 2027, revision: 1, approvedAt: null, publishedAt: null, review, history: [{ lessons: [lesson] }] };
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+  const actions: { path: string; body: any }[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split('/flow/')[1];
-    return new Response(JSON.stringify(path === '' ? [flow] : path === 'coverage-flow' ? flow : []), { status: 200 });
+    if (init?.method === 'POST') actions.push({ path, body: JSON.parse(String(init.body ?? '{}')) });
+    const data = path === '' ? [flow]
+      : path === 'coverage-flow' ? flow
+      : path === 'coverage-flow/academic-validation/resume' ? { id: 'coverage-flow', revision: 2, academicValidationStatus: 'TECHNICAL_PENDING', idempotentReplay: false }
+      : [];
+    return new Response(JSON.stringify(data), { status: 200 });
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
@@ -71,6 +77,11 @@ it('tách tiến độ nội dung khỏi nhận diện tài liệu và cho xem c
   expect(screen.getByText('Ví dụ nguồn gốc')).toBeVisible();
   expect(screen.getByText(/Khối ứng viên/)).toBeVisible();
   expect(screen.getAllByText('Nội dung ứng viên').length).toBeGreaterThan(0);
+  await user.click(screen.getByRole('button', { name: 'Tiếp tục kiểm định tự động' }));
+  await waitFor(() => expect(actions).toEqual([expect.objectContaining({
+    path: 'coverage-flow/academic-validation/resume',
+    body: expect.objectContaining({ revision: 1, idempotencyKey: expect.any(String) })
+  })]));
 });
 
 it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', async () => {

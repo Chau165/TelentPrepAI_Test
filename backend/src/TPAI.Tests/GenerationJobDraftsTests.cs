@@ -13,6 +13,56 @@ public sealed class GenerationJobDraftsTests
         Assert.Equal("UNKNOWN", job.AcademicValidationStatus);
     }
 
+    [Fact]
+    public void Academic_validation_resume_key_and_checkpoint_matching_are_revision_bound()
+    {
+        var flowId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var supplied = BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, " manager-action-1 ", "history-a");
+        Assert.Equal(supplied, BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, "manager-action-1", "history-b"));
+        Assert.NotEqual(
+            BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, null, "history-a"),
+            BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, null, "history-b"));
+
+        var block = new LessonBlock("b1", "text", "ready", "", JsonSerializer.SerializeToElement(new { body = "Base" }), [], "Base", null);
+        var current = MakeLesson("pg_1", "Bài kiểm định lại") with { Blocks = [block] };
+        var checkpoint = current with { AutomaticValidationDiagnostics = ["b1: pending"] };
+        Assert.True(BlueprintFlow.AcademicValidationCheckpointMatches([current], [checkpoint]));
+        var changed = current with { Blocks = [block with { EditedText = "Changed" }] };
+        Assert.False(BlueprintFlow.AcademicValidationCheckpointMatches([current], [changed]));
+    }
+
+    [Fact]
+    public async Task Academic_validation_checkpoint_lessons_survive_job_manifest_reload()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flowId = Guid.NewGuid();
+            var ownerId = Guid.NewGuid();
+            var lesson = MakeLesson("pg_1", "Checkpoint") with
+            {
+                AutomaticValidationDiagnostics = ["b1: verifier timed out"]
+            };
+            var job = await staging.CreateJobAsync(flowId, ownerId, "academic-validation:test", CancellationToken.None, blueprint: true);
+            job.Status = "RUNNING";
+            job.Stage = "VALIDATING_ACADEMIC";
+            job.AcademicValidationStatus = "RUNNING";
+            job.AcademicValidationBaseRevision = 3;
+            job.AcademicValidationHistoryHash = "history-hash";
+            job.AcademicValidationCheckpointLessons = [lesson];
+            await staging.SaveJobAsync(job, CancellationToken.None);
+
+            var restored = await staging.GetJobAsync(job.Id, CancellationToken.None);
+            Assert.NotNull(restored);
+            Assert.Equal(3, restored!.AcademicValidationBaseRevision);
+            Assert.Equal("history-hash", restored.AcademicValidationHistoryHash);
+            Assert.Equal(["b1: verifier timed out"], Assert.Single(restored.AcademicValidationCheckpointLessons!).AutomaticValidationDiagnostics);
+        }
+        finally { root.Delete(true); }
+    }
+
     private static BlueprintLesson MakeLesson(string page, string title, string book = "bk_1", string citationStatus = "UNVERIFIED") =>
         new(
             Guid.NewGuid(),

@@ -307,6 +307,9 @@ public sealed class GenerationJobManifest
     public string Status { get; set; } = "QUEUED"; // QUEUED|RUNNING|COMPLETED|FAILED|BLOCKED
     // Generation completion and academic validation are distinct. Legacy jobs have unknown status.
     public string AcademicValidationStatus { get; set; } = "UNKNOWN"; // UNKNOWN|NOT_RUN|RUNNING|ATTEMPTED|TECHNICAL_PENDING|INTERRUPTED
+    public int? AcademicValidationBaseRevision { get; set; }
+    public int? AcademicValidationResultRevision { get; set; }
+    public string? AcademicValidationHistoryHash { get; set; }
     public string? KnowledgeBaseName { get; set; }
     public string? ExternalBookId { get; set; }
     public string Stage { get; set; } = "QUEUED"; // QUEUED|BOOK_CREATED|PROPOSAL_CONFIRMED|SPINE_CONFIRMED|CONTENT_RETRIEVED|PERSISTED|COMPLETED|FAILED|BLOCKED|PARTIAL
@@ -318,6 +321,7 @@ public sealed class GenerationJobManifest
     public string? LastOperation { get; set; }
     public int? LastHttpStatus { get; set; }
     public List<BlueprintPageCheckpoint> BlueprintPageCheckpoints { get; set; } = [];
+    public BlueprintLesson[]? AcademicValidationCheckpointLessons { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

@@ -185,18 +185,20 @@ class SectionGenerator(BlockGenerator):
 
         subs = outline["subsections"]
         assigned = [sub.get("source_item_ids") for sub in subs]
-        included_ids = ob_meta["included_ids"]
         requested_ids = [str(sid) for sid in (params.get("source_item_ids") or []) if sid]
-        flat_ids = [sid for ids in assigned if isinstance(ids, list) for sid in ids]
-        scoped = bool(ob_text) and not ob_meta["truncated"] and (
-            all(isinstance(ids, list) and all(isinstance(sid, str) for sid in ids) for ids in assigned)
-            and len(included_ids) == len(set(included_ids))
-            and set(included_ids) == set(requested_ids)
-            and len(flat_ids) == len(included_ids)
-            and set(flat_ids) == set(included_ids)
+        assigned_is_valid = all(
+            isinstance(ids, list) and all(isinstance(sid, str) for sid in ids) for ids in assigned
         )
+        child_results = (
+            [build_obligation_context(ids, manifests, max_chars=3600) for ids in assigned]
+            if assigned_is_valid else []
+        )
+        child_included = [sid for _, meta in child_results for sid in meta["included_ids"]]
+        scoped = bool(requested_ids) and assigned_is_valid and all(
+            not meta["truncated"] for _, meta in child_results
+        ) and len(child_included) == len(set(child_included)) and set(child_included) == set(requested_ids)
         contexts = (
-            [build_obligation_context(ids, manifests, max_chars=3600)[0] for ids in assigned]
+            [text for text, _ in child_results]
             if scoped else [ob_text for _ in subs]
         )
         coros = [

@@ -8,6 +8,45 @@ from deeptutor.book.models import Block, BlockType, Chapter, ExplorationReport, 
 
 
 @pytest.mark.asyncio
+async def test_section_scopes_by_child_contexts_when_parent_context_would_truncate(monkeypatch):
+    first = "First obligation " + ("a" * 2500)
+    second = "Second obligation " + ("b" * 2500)
+    manifest = {"items": [
+        {"id": "first", "kind": "EXAMPLE", "label": "1", "quote": first},
+        {"id": "second", "kind": "EXAMPLE", "label": "2", "quote": second},
+    ]}
+    chapter = Chapter(id="chapter", title="Lesson", learning_objectives=["Explain"])
+    page = Page(id="page", book_id="book", chapter_id="chapter", title="Lesson")
+    block = Block(type=BlockType.SECTION, params={"source_item_ids": ["first", "second"]})
+    ctx = BlockContext(book_id="book", chapter=chapter, page=page, block=block,
+                       exploration=ExplorationReport(source_manifests=[manifest]))
+    seen = {}
+
+    async def fake_rag(**kwargs):
+        return SimpleNamespace(text="", anchors=[], used=False)
+
+    async def fake_outline(**kwargs):
+        return {"intro": "", "key_takeaway": "", "subsections": [
+            {"heading": "First", "source_item_ids": ["first"]},
+            {"heading": "Second", "source_item_ids": ["second"]},
+        ]}
+
+    async def fake_fill(**kwargs):
+        seen[kwargs["sub"]["heading"]] = kwargs["obligation_context"]
+        return "Generated subsection."
+
+    monkeypatch.setattr(section, "optional_rag_lookup", fake_rag)
+    monkeypatch.setattr(section.SectionGenerator, "_make_outline", lambda self, **kwargs: fake_outline(**kwargs))
+    monkeypatch.setattr(section.SectionGenerator, "_fill_subsection", lambda self, **kwargs: fake_fill(**kwargs))
+    _, _, metadata = await section.SectionGenerator()._generate(ctx)
+
+    assert metadata["obligation_context"]["truncated"] is True
+    assert metadata["obligation_scope"] == "assigned"
+    assert first in seen["First"] and second not in seen["First"]
+    assert second in seen["Second"] and first not in seen["Second"]
+
+
+@pytest.mark.asyncio
 async def test_outline_preserves_explicit_source_assignment(monkeypatch):
     async def fake_json(**kwargs):
         return {"intro": "", "key_takeaway": "", "subsections": [

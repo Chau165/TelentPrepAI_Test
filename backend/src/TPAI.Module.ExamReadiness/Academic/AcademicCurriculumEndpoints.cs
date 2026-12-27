@@ -677,6 +677,8 @@ public static class AcademicCurriculumEndpoints
         j.Status,
         j.Stage,
         j.AcademicValidationStatus,
+        j.AcademicValidationBaseRevision,
+        j.AcademicValidationResultRevision,
         j.KnowledgeBaseName,
         j.ExternalBookId,
         PageCount = j.PageIds.Count,

@@ -676,4 +676,213 @@ public class AutomaticAcademicValidationTests
         }
         finally { Environment.SetEnvironmentVariable(keyName,null); }
     }
+
+    [Theory]
+    [InlineData("""{"choices":[]}""")]
+    [InlineData("""{"choices":[{"message":{}}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":123}}]}""")]
+    [InlineData("""{"choices":{}}""")]
+    [InlineData("""[]""")]
+    public async Task Malformed_response_envelopes_become_controlled_technical_diagnostics(string response)
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The claim needs semantic verification." }] };
+        var provider = new SequenceProvider(response);
+        const string keyName = "TPAI_UNIT_FIXTURE_ENVELOPE_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal("NOT_RUN", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Contains("verifier response envelope invalid", Assert.Single(result.AutomaticValidationDiagnostics));
+            Assert.True(provider.Requests.Count is 1 or 2);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Systemic_http_failure_stops_validation_pass_after_first_block()
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = Enumerable.Range(1, 3).Select(i => lesson.Blocks[0] with
+            { Id = "b" + i, Text = "A paraphrased treaty claim " + i }).ToArray() };
+        var provider = new Provider("unavailable", HttpStatusCode.ServiceUnavailable);
+        const string keyName = "TPAI_UNIT_FIXTURE_SYSTEMIC_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(1, provider.Calls);
+            Assert.Single(result.AutomaticValidationDiagnostics);
+            Assert.All(result.ClaimEvidence, c => Assert.Equal("NOT_RUN", c.MachineResult));
+            Assert.False(BlueprintReviewPolicy.Build([result], null, "", null, 2027).CanApprove);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Systemic_timeout_stops_validation_pass_after_first_block()
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = Enumerable.Range(1, 3).Select(i => lesson.Blocks[0] with
+            { Id = "b" + i, Text = "A paraphrased treaty claim " + i }).ToArray() };
+        using var cts = new CancellationTokenSource();
+        var provider = new CancelProvider(cts, cancelCaller: false);
+        const string keyName = "TPAI_UNIT_FIXTURE_SYSTEMIC_TIMEOUT_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(1, provider.Calls);
+            Assert.Contains("verifier timed out", Assert.Single(result.AutomaticValidationDiagnostics));
+            Assert.All(result.ClaimEvidence, c => Assert.Equal("NOT_RUN", c.MachineResult));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Evidence_selected_by_supplied_item_id_is_resolved_to_exact_source_quote_on_server()
+    {
+        var lesson = Lesson();
+        lesson = lesson with { Blocks = [lesson.Blocks[0] with { Text = "The treaty dates from 1919." }] };
+        var item = lesson.SourceManifest!.Items[0];
+        var verdict = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
+            "Checked against the supplied source item.", [new(item.ItemId, item.PdfPage, null)]);
+        var provider = new SequenceProvider(ProviderReply(verdict));
+        const string keyName = "TPAI_UNIT_FIXTURE_EVIDENCE_ID_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            var claim = Assert.Single(result.ClaimEvidence);
+            Assert.True(AcademicAutoValidator.ValidRecord(claim));
+            Assert.True(AcademicAutoValidator.BoundTo(result, result.Blocks[0], claim));
+            Assert.Equal(item.RawText, Assert.Single(claim.EvidencePointers).Quote);
+            Assert.DoesNotContain("\"quote\"", provider.Requests[0], StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Inconclusive_claim_gets_one_targeted_evidence_recovery_with_new_context()
+    {
+        var template = Lesson();
+        var initial = template.SourceManifest!.Items[0] with
+        {
+            ItemId = "initial-item",
+            RawText = "The treaty was signed in 1919 during the treaty settlement."
+        };
+        initial = initial with { ContentHash = AcademicAutoValidator.Hash(initial.RawText) };
+        var decoys = Enumerable.Range(1, 9).Select(i => template.SourceManifest.Items[0] with
+        {
+            ItemId = "decoy-" + i,
+            RawText = "The treaty filler statement number " + i + "."
+        }).Select(item => item with { ContentHash = AcademicAutoValidator.Hash(item.RawText) }).ToArray();
+        var target = template.SourceManifest.Items[0] with
+        {
+            ItemId = "target-item",
+            RawText = "The denominator detail confirms the treaty date."
+        };
+        target = target with { ContentHash = AcademicAutoValidator.Hash(target.RawText) };
+        var manifest = new SourceCoverageManifest
+        {
+            SourceHash = template.Hash, SourceId = template.SourceId.ToString("D"), BookId = template.Book,
+            Items = [initial, .. decoys, target]
+        }.Seal();
+        var block = template.Blocks[0] with { Text = "The treaty was signed in 1919." };
+        var lesson = template with { Blocks = [block], Body = block.Text, SourceManifest = manifest,
+            SourceCoverageManifestHash = manifest.ManifestHash, ClaimEvidence = [] };
+        var partial = new AcademicAutoValidator.Verdict("partial", "SOURCE_PARAPHRASED",
+            "The evidence is insufficient because the denominator detail is missing.",
+            [new(initial.ItemId, initial.PdfPage, initial.RawText)]);
+        var supported = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
+            "The targeted evidence now supports the whole claim.", [new(initial.ItemId, initial.PdfPage, initial.RawText)]);
+        var provider = new SequenceProvider(ProviderReply(partial), ProviderReply(supported));
+        const string keyName = "TPAI_UNIT_FIXTURE_EVIDENCE_RECOVERY_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, verifyCoverage: false))[0];
+            Assert.Equal(2, provider.Requests.Count);
+            Assert.DoesNotContain("target-item", provider.Requests[0], StringComparison.Ordinal);
+            Assert.Contains("target-item", provider.Requests[1], StringComparison.Ordinal);
+            Assert.Equal("VERIFIED", Assert.Single(result.ClaimEvidence).MachineResult);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    private sealed class CoverageRepairProvider(string repairedText) : IAcademicContentGenerationPort
+    {
+        public int Repairs { get; private set; }
+        public Task<JsonElement?> GetBookAsync(string bookId, CancellationToken ct) =>
+            Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { revision = 7 }));
+        public Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct) =>
+            Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+            {
+                id = pageId, status = "ready",
+                blocks = new[] { new { id = "b1", type = "text", status = "ready", payload = new { body = repairedText } } }
+            }));
+        public Task<JsonElement> RegenerateBlockAsync(string bookId, string pageId, string blockId, string reason,
+            int revision, CancellationToken ct)
+        {
+            Assert.Contains("Coverage obligation", reason, StringComparison.Ordinal);
+            Repairs++;
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { }));
+        }
+        public Task<DeepTutorHealth> GetBooksHealthAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> CreateBookAsync(IReadOnlyList<string> knowledgeBases, string userIntent, string language, CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> ConfirmProposalAsync(string bookId, JsonElement proposal, CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false) => throw new NotSupportedException();
+        public Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<JsonElement> CompilePageAsync(string bookId, string pageId, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Verified_candidate_with_incomplete_coverage_is_repaired_locally_and_revalidated()
+    {
+        var template = Lesson();
+        const string source = "Ví dụ: Giải phương trình x + 2 = 5. Nghiệm là x = 3.";
+        const string repaired = source + " Kiểm tra: 3 + 2 = 5.";
+        var manifest = SourceCoverageManifest.BuildFromPages([source], template.Hash,
+            sourceId: template.SourceId.ToString("D"), bookId: template.Book);
+        var item = Assert.Single(manifest.Items);
+        var payload = JsonSerializer.SerializeToElement(new { body = source });
+        var block = template.Blocks[0] with { Text = source, Payload = payload };
+        var lesson = template with { Blocks = [block], Body = source, SourceManifest = manifest,
+            SourceCoverageManifestHash = manifest.ManifestHash, ClaimEvidence = [] };
+        var coveragePartial = new AcademicAutoValidator.Verdict("partial", "SOURCE_PARAPHRASED",
+            "The candidate mentions the result but does not teach the verification step.", [new(item.ItemId, 1, source)])
+        { BlockIds = ["page/b1"] };
+        var claimSupported = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
+            "The repaired block is fully supported.", [new(item.ItemId, 1, source)]);
+        var coverageSupported = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
+            "The repaired block teaches and verifies the complete obligation.", [new(item.ItemId, 1, source)])
+        { BlockIds = ["page/b1"] };
+        var provider = new SequenceProvider(ProviderReply(coveragePartial), ProviderReply(claimSupported), ProviderReply(coverageSupported));
+        var generator = new CoverageRepairProvider(repaired);
+        const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_REPAIR_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, generator, verifyCoverage: true))[0];
+            Assert.Equal(1, generator.Repairs);
+            Assert.Equal(3, provider.Requests.Count);
+            Assert.Equal("VERIFIED", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Equal(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Evaluate([result]).Items).State);
+            Assert.Equal(payload.GetRawText(), result.Blocks[0].OriginalPayload!.Value.GetRawText());
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
 }
