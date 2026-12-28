@@ -373,12 +373,26 @@ public sealed class SourceCoverageManifest
     /// Evaluates manifest items against generated lesson blocks without mutating the sealed manifest.
     /// Any protected token (number, unit, equation, answer) changed or dropped marks TRANSFORMED.
     /// </summary>
-    public SourceCoverageManifest Evaluate(BlueprintLesson[] lessons)
+    public SourceCoverageManifest Evaluate(BlueprintLesson[] lessons) => Evaluate(lessons, includeAnchors: true);
+
+    internal SourceCoverageManifest EvaluateTextCandidates(BlueprintLesson[] lessons) => Evaluate(lessons, includeAnchors: false);
+
+    private SourceCoverageManifest Evaluate(BlueprintLesson[] lessons, bool includeAnchors)
     {
         var blocks = lessons.SelectMany(lesson => lesson.Blocks.Select(block =>
         {
             var text = block.EditedText ?? block.Text;
-            return new EvalBlock($"{lesson.Page}/{block.Id}", text, Compact(text), CompactMath(text));
+            var anchors = includeAnchors && lesson.SourceId.ToString("D") == SourceId && lesson.Hash == SourceHash &&
+                lesson.Book == BookId && !string.IsNullOrWhiteSpace(lesson.Kb)
+                ? block.SourceAnchors.Where(anchor => LessonBlock.Field(anchor, "kind") == "kb" &&
+                    LessonBlock.Field(anchor, "kb_name") == lesson.Kb && anchor.ValueKind == JsonValueKind.Object &&
+                    anchor.TryGetProperty("pdf_page", out var page) && page.ValueKind == JsonValueKind.Number &&
+                    page.TryGetInt32(out var number) && number > 0)
+                    .Select(anchor => (Page: anchor.GetProperty("pdf_page").GetInt32(),
+                        Snippet: Compact(LessonBlock.Field(anchor, "snippet"))))
+                    .Where(anchor => anchor.Snippet.Length >= 20).ToArray()
+                : [];
+            return new EvalBlock($"{lesson.Page}/{block.Id}", text, Compact(text), CompactMath(text), anchors);
         })).ToArray();
         var evaluated = Items.Select(item =>
         {
@@ -398,7 +412,12 @@ public sealed class SourceCoverageManifest
                 .Where(shingle => shingle.Length >= 10).Distinct().ToArray();
             var partial = exact.Length > 0 ? [] : blocks.Where(block =>
                 shingles.Any(shingle => block.CompactText.Contains(shingle, StringComparison.Ordinal))).ToArray();
-            var candidates = exact.Length > 0 ? exact : partial;
+            // A page-bound source anchor can locate a transformed example, but is never proof
+            // that the generated block actually teaches it.
+            var anchored = blocks.Where(block => block.Anchors.Any(anchor => anchor.Page == item.PdfPage &&
+                (anchor.Snippet.Contains(excerpt, StringComparison.Ordinal) ||
+                 excerpt.Length >= 20 && excerpt.Contains(anchor.Snippet, StringComparison.Ordinal))));
+            var candidates = (exact.Length > 0 ? exact : partial).Concat(anchored).DistinctBy(block => block.Key).ToArray();
             var combined = CompactMath(string.Join("\n", candidates.Select(block => block.Text)));
             var missing = item.ProtectedTokens.Where(token => !TokenPresent(token, combined, candidates)).ToArray();
             if (candidates.Length == 0)
@@ -514,5 +533,6 @@ public sealed class SourceCoverageManifest
     private static string Sha256(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    private sealed record EvalBlock(string Key, string Text, string CompactText, string CompactMath);
+    private sealed record EvalBlock(string Key, string Text, string CompactText, string CompactMath,
+        (int Page, string Snippet)[] Anchors);
 }

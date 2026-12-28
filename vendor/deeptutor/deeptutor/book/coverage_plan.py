@@ -321,11 +321,70 @@ def _canonicalize_chain(value: str) -> str:
     return text.replace("×", "*").replace("·", "*")
 
 
+# Reject expression continuations, units, and decimal digits even across closing delimiters.
+_CHAIN_END = r"(?![\w^{*/+=\\-]|\)+[\w^{*/+=\\-]|[)|]+[+*/^={\\-]|\)*,\d)"
+_TEX_INTEGER_FRACTION_RE = re.compile(
+    r"\\[dt]?frac\s*(\{\s*[+-]?\d+\s*\}|[0-9])\s*(\{\s*\d+\s*\}|[0-9])"
+)
+_PLAIN_INTEGER_FRACTION_RE = re.compile(
+    r"(?<![0-9a-z_])(\([+-]?\d+\)|\d+)/(\d+)(?![0-9a-z_.])"
+)
+
+
+def _canonicalize_integer_fractions(value: str) -> str:
+    """Normalize only literal integer fractions; keep both operands and their grouping."""
+    def tex_fraction(match: re.Match[str]) -> str:
+        numerator = re.sub(r"\s+", "", match.group(1).strip("{}"))
+        denominator = re.sub(r"\s+", "", match.group(2).strip("{}"))
+        if not denominator.strip("0"):
+            return match.group(0)
+        return f"({numerator})/({denominator})"
+
+    text = _canonicalize_chain(_TEX_INTEGER_FRACTION_RE.sub(tex_fraction, value))
+
+    def plain_fraction(match: re.Match[str]) -> str:
+        numerator, denominator = match.groups()
+        if not denominator.strip("0"):
+            return match.group(0)
+        if not numerator.startswith("("):
+            numerator = f"({numerator})"
+        return f"{numerator}/({denominator})"
+
+    return _PLAIN_INTEGER_FRACTION_RE.sub(plain_fraction, text)
+
+
+def _mark_math_boundaries(value: str) -> str:
+    # Preserve explicit math delimiters before whitespace normalization joins prose.
+    def mark(match: re.Match[str]) -> str:
+        if match.group(0)[-1] in "([":
+            before = match.start()
+            if before and (value[before - 1].isalnum() or value[before - 1] == "_"):
+                return ""
+            return "|"
+        after = match.end()
+        if after < len(value) and (value[after].isalnum() or value[after] == "_"):
+            return ""
+        return "|"
+
+    return re.sub(r"\\{1,2}[\[\]()]|[$]", mark, value)
+
+
+def _tex_integer_fraction_chain_present(chain: str, raw_haystack: str) -> bool:
+    """Compare complete chains containing supported numeric TeX fractions, without evaluating math."""
+    if not _TEX_INTEGER_FRACTION_RE.search(raw_haystack):
+        return False
+    expected = _canonicalize_integer_fractions(chain)
+    if expected == _canonicalize_chain(chain):
+        return False
+    actual = _canonicalize_integer_fractions(_mark_math_boundaries(raw_haystack))
+    return bool(re.search(r"(?<!\w)" + re.escape(expected) + _CHAIN_END, actual))
+
+
 def _chain_present(chain: str, haystack_canon: str) -> bool:
     c = _canonicalize_chain(chain)
     if not c:
         return True
-    pat = (r"(?<![0-9])" if c[0].isdigit() else "") + re.escape(c) + (r"(?![0-9])" if c[-1].isdigit() else "")
+    pat = (r"(?<!\w)" if c[0].isalnum() or c[0] in "([" else "") + re.escape(c) + (_CHAIN_END if c[-1].isdigit() else "")
     return bool(re.search(pat, haystack_canon))
 
 
@@ -375,6 +434,74 @@ def _flatten_payload_text(obj: Any) -> str:
     return str(obj)
 
 
+def _teaching_bodies(payload: Any) -> list[str]:
+    """Keep teaching prose separate from prompts, headings, and other metadata."""
+    if not isinstance(payload, dict):
+        return []
+    bodies = [payload[k] for k in ("body", "markdown", "content", "text") if isinstance(payload.get(k), str)]
+    for subsection in payload.get("subsections") or []:
+        if isinstance(subsection, dict) and isinstance(subsection.get("body"), str):
+            bodies.append(subsection["body"])
+    return bodies
+
+
+def _is_viete_outputs_subpart(subpart: str) -> bool:
+    return norm_match(subpart).rstrip(".!?") == "tínhtổng,tíchvàbìnhphươnghiệuhainghiệm"
+
+
+def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]]) -> str:
+    """Verify this exercise template from its paired answer and one complete teaching body."""
+    equations = [
+        m for token in ob.get("required_tokens") or []
+        if (m := re.fullmatch(r"(\d{0,4})x\^2([+-]\d{1,4})x([+-]\d{1,4})=0", _canonicalize_chain(token)))
+    ]
+    answer = _canonicalize_chain(ob.get("answer_quote") or "")
+    roots = re.search(r"hainghiệmlàx=(\d{1,4})vàx=(\d{1,4})" + _CHAIN_END, answer)
+    outputs = re.search(r"tổngbằng(\d{1,6}),tíchbằng(\d{1,6})" + _CHAIN_END, answer)
+    difference = re.search(r"\(x1-x2\)\^2=(\d{1,6})" + _CHAIN_END, answer)
+    if len(equations) != 1 or not roots or not outputs or not difference:
+        return ""
+    if answer.count("hainghiệmlàx=") != 1 or answer.count("tổngbằng") != 1 or answer.count("(x1-x2)^2=") != 1:
+        return ""
+    eq = equations[0]
+    first, second = map(int, roots.groups())
+    total, product = map(int, outputs.groups())
+    diff_sq = int(difference.group(1))
+    from .integrity import verify_quadratic_viete
+
+    verified = verify_quadratic_viete(
+        int(eq.group(1) or 1), int(eq.group(2)), int(eq.group(3)),
+        claimed_roots=[first, second], claimed_sum=total,
+        claimed_product=product, claimed_diff_sq=diff_sq,
+    )
+    if verified["status"] != "VERIFIED":
+        return ""
+
+    def every_assignment_matches(text: str, lhs: str, allowed: list[str]) -> bool:
+        start = r"(?<![\w+*/^\\-])"
+        prefix = start + re.escape(lhs) + "="
+        count = len(re.findall(prefix, text))
+        valid = sum(len(re.findall(start + re.escape(chain) + _CHAIN_END, text)) for chain in allowed)
+        return count > 0 and count == valid
+
+    for pointer, body in bodies:
+        text = _canonicalize_chain(_mark_math_boundaries(body))
+        if not _chain_present(eq.group(0), text):
+            continue
+        for x1, x2 in ((first, second), (second, first)):
+            square = f"(x1-x2)^2=({x1}-{x2})^2"
+            checks = (
+                ("x1", [f"x1={x1}"]),
+                ("x2", [f"x2={x2}"]),
+                ("x1+x2", [f"x1+x2={x1}+{x2}={total}"]),
+                ("x1x2", [f"x1x2={x1}*{x2}={product}"]),
+                ("(x1-x2)^2", [f"{square}={diff_sq}", f"{square}=({x1-x2})^2={diff_sq}"]),
+            )
+            if all(every_assignment_matches(text, lhs, chains) for lhs, chains in checks):
+                return pointer
+    return ""
+
+
 def _diagnose_subpart(subpart: str, haystack_norm: str, raw_haystack: str = "") -> tuple[bool, list[str], str]:
     tokens = _filter_need_tokens(distinctive_tokens(subpart))
     if not tokens:
@@ -393,8 +520,14 @@ def _diagnose_subpart(subpart: str, haystack_norm: str, raw_haystack: str = "") 
         if subpart.count("=") > 1:
             chains = _split_atomic_chains(distinctive_tokens(subpart))
             if chains:
-                hay_canon = _canonicalize_chain(haystack_norm)
-                missing = [t for t in chains if not _chain_present(t, hay_canon)]
+                hay_canon = _canonicalize_chain(
+                    _mark_math_boundaries(raw_haystack) if raw_haystack else haystack_norm
+                )
+                missing = [
+                    t for t in chains
+                    if not _chain_present(t, hay_canon)
+                    and not _tex_integer_fraction_chain_present(t, raw_haystack)
+                ]
                 if not missing:
                     return True, [], ""
                 unsupported = any(_looks_like_unsupported_format(t, raw_haystack) for t in missing)
@@ -422,6 +555,7 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
     page_list = list(pages or [])
     chapter_by_page = {_page_field(p, "id"): _page_field(p, "chapter_id") for p in page_list}
     all_block_texts: list[tuple[str, str, str, str, str]] = []  # (page_id, block_id, block_type, norm_text, raw_text)
+    teaching_bodies: dict[tuple[str, str], list[str]] = {}
     quiz_questions: list[tuple[str, str, dict[str, Any]]] = []  # (page_id, block_id, q_dict)
 
     for pg in page_list:
@@ -437,6 +571,8 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
                 continue
             raw_text = _flatten_payload_text(payload)
             all_block_texts.append((pid, bid, btype, norm_match(raw_text), raw_text))
+            if btype in {"section", "text", "example"}:
+                teaching_bodies[(pid, bid)] = _teaching_bodies(payload)
             if btype == "quiz" and isinstance(payload, dict):
                 for q in payload.get("questions") or []:
                     if isinstance(q, dict):
@@ -507,6 +643,9 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
         quote_norm = norm_match(ob.get("quote") or "")
         needed = _filter_need_tokens(ob.get("required_tokens") or [])
         subparts = ob.get("subparts") or []
+        viete_outputs_required = ob["kind"] == "EXERCISE" and any(
+            _is_viete_outputs_subpart(sp) for sp in subparts
+        )
         best_ptr = ""
         best_hits = -1
         for pid, bid, _bt, txt, _raw in texts:
@@ -517,7 +656,7 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
 
         failed_subparts: list[str] = []
         failed_kinds: set[str] = set()
-        if quote_norm and len(quote_norm) >= 16 and quote_norm in combined_norm:
+        if not viete_outputs_required and quote_norm and len(quote_norm) >= 16 and quote_norm in combined_norm:
             status = "EXACT"
             reason = "QUOTE_MATCHED"
             missing_tokens: list[str] = []
@@ -525,7 +664,18 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             missing_subpart_tokens: list[str] = []
             subparts_ok = 0
             for sp in subparts:
-                ok, miss, fail_kind = _diagnose_subpart(sp, combined_norm, combined_raw)
+                if viete_outputs_required and _is_viete_outputs_subpart(sp):
+                    bodies = [
+                        (f"{pid}/{bid}", body) for pid, bid, _bt, _txt, _raw in texts
+                        for body in teaching_bodies.get((pid, bid), [])
+                    ]
+                    proof_pointer = _verify_viete_outputs(ob, bodies)
+                    ok = bool(proof_pointer)
+                    if proof_pointer:
+                        best_ptr = proof_pointer
+                    miss, fail_kind = [], "" if ok else "MISSING_SUBSTANTIVE_SUBPART"
+                else:
+                    ok, miss, fail_kind = _diagnose_subpart(sp, combined_norm, combined_raw)
                 if ok:
                     subparts_ok += 1
                 else:
@@ -564,7 +714,7 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             "status": status,
             "reason": reason,
             "pointer": best_ptr,
-            "method": "deterministic_subpart_token_check",
+            "method": "deterministic_quadratic_output_check" if viete_outputs_required else "deterministic_subpart_token_check",
             "missing_tokens": missing_tokens,
             **({"missing_subparts": failed_subparts} if failed_subparts else {}),
         })

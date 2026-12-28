@@ -686,6 +686,25 @@ public static class BlueprintBook
             Field(metadata, "academic_status"), Field(metadata, "academic_gate"), blocker);
     }
 
+    private static async Task RequireFinalBookGateAsync(IAcademicContentGenerationPort ai, string book, CancellationToken ct)
+    {
+        JsonElement? snapshot;
+        try
+        {
+            snapshot = await ai.GetBookAsync(book, ct);
+        }
+        catch (Exception ex) when (ex is not AcademicValidationException and not DeepTutorContractException
+            and not DeepTutorConfigurationException and not OperationCanceledException)
+        {
+            throw new DeepTutorPageFailureException(
+                $"Không đọc được trạng thái học thuật của sách DeepTutor {book}. Thử lại sau khi dịch vụ phục hồi.", true);
+        }
+        if (!snapshot.HasValue)
+            throw new DeepTutorPageFailureException(
+                $"Không đọc được trạng thái học thuật của sách DeepTutor {book}. Thử lại sau khi dịch vụ phục hồi.", true);
+        RequireBookGateNotBlocked(DeepTutorContractNormalizer.NormalizeBook(snapshot.Value).Payload);
+    }
+
     private static bool IsSpineAlreadyConfirmedUpstream(DeepTutorSpineContract spine, JsonElement bookPayload)
     {
         var substantive = spine.Chapters.Where(c => c.ContentType != "overview").ToArray();
@@ -1279,6 +1298,7 @@ public static class BlueprintBook
             if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))
                 throw new AcademicValidationException("Vượt giới hạn trích dẫn. Hãy chia nhỏ nguồn hoặc rút ngắn đoạn dẫn.");
             Validate(result);
+            await RequireFinalBookGateAsync(ai, book, ct);
             job.CreatedDraftUnits = job.BlueprintPageCheckpoints?.Count ?? rows.Count;
             job.Stage = "CONTENT_RETRIEVED"; job.Status = "COMPLETED"; await staging.SaveJobAsync(job, ct);
             return result;

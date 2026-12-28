@@ -1,4 +1,5 @@
 import re
+import pytest
 from deeptutor.book.coverage_plan import build_coverage_plan, audit_obligations, _check_subpart_tokens
 from deeptutor.book.blocks.figure import _parabola_table
 from deeptutor.book.parabola_integrity import check_parabola_svg
@@ -60,6 +61,212 @@ def _page(pid: str, cid: str, body: str, extra_blocks: list[dict] | None = None)
     if extra_blocks:
         blocks.extend(extra_blocks)
     return {"id": pid, "chapter_id": cid, "blocks": blocks}
+
+
+_TEST3_SOURCE_SUBPART = (
+    "Trong ví dụ trên: x₁ + x₂ = 2 + 3 = 5 = -(-5)/1; "
+    "x₁x₂ = 2 × 3 = 6 = 6/1."
+)
+# Literal excerpt of pg_fda0a8caa5/blk_a3b2086906, subsection "Giải và kiểm tra từng nghiệm".
+_TEST3_GENERATED_CHAINS = r"""Trong ví dụ này:
+\[
+x_1+x_2=2+3=5=-\frac{-5}{1},
+\qquad
+x_1x_2=2\times3=6=\frac61.
+\]"""
+
+
+def _test3_subpart_audit(body: str, extra_pages: list[dict] | None = None) -> dict:
+    # This minimizes the persisted obligation to its one failing subpart.
+    plan = {
+        "conflicts": [],
+        "obligations": [{
+            "obligation_id": "ob-718b71d48274",
+            "source_item_id": "worked_example-6200cf6e74a3",
+            "kind": "WORKED_EXAMPLE",
+            "label": "3",
+            "obligation_type": "exposition",
+            "owner_chapter_id": "ch_651cceb0f6",
+            "instructional_topic": "phương trình bậc hai",
+            "quote": _TEST3_SOURCE_SUBPART,
+            "required_tokens": [],
+            "subparts": [_TEST3_SOURCE_SUBPART],
+        }],
+    }
+    pages = [_page("pg_fda0a8caa5", "ch_651cceb0f6", body)]
+    return audit_obligations(plan, pages + (extra_pages or []))
+
+
+def test_test3_actual_fraction_presentations_satisfy_both_complete_chains():
+    audit = _test3_subpart_audit(_TEST3_GENERATED_CHAINS)
+    assert not audit["blocked"]
+    assert audit["rows"][0]["status"] == "EQUIVALENT_VERIFIED"
+    assert audit["rows"][0]["missing_tokens"] == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (r"\frac{-5}{1}", r"\frac{5}{1}"),
+        (r"\frac{-5}{1}", r"\frac{-5}{2}"),
+        (r"\frac{-5}{1}", r"\frac{-5}{0}"),
+        (r"\frac61", r"\frac62"),
+        (r"\frac61", r"\frac610"),
+        (r"\frac61", r"\frac61+1"),
+        (r"\frac61", r"\frac61^2"),
+        (r"\frac61", r"\frac61x"),
+        (r"\frac61", r"\frac61\text{m}"),
+        (r"\frac61", r"\frac61\)\text{m}"),
+        (r"\frac61", r"\frac61\)m"),
+        (r"\frac61", r"\frac61\)+1\("),
+        (r"\frac61", r"\frac{6}{\frac12}"),
+        (r"\frac{-5}{1}", r"\frac{-\sqrt{25}}{1}"),
+        ("2+3=5", "2+3=6"),
+        (r"x_1x_2=2\times3=6=\frac61", "thiếu phép tính tích"),
+        ("x_1+x_2=2+3", "ax_1+x_2=2+3"),
+        ("x_1+x_2=2+3", r"a\(x_1+x_2=2+3"),
+    ],
+)
+def test_test3_fraction_comparison_fails_closed_for_wrong_or_unresolved_expressions(old, new):
+    assert old in _TEST3_GENERATED_CHAINS
+    audit = _test3_subpart_audit(_TEST3_GENERATED_CHAINS.replace(old, new))
+    assert audit["blocked"]
+    assert audit["rows"][0]["status"] not in {"EXACT", "EQUIVALENT_VERIFIED"}
+
+
+def test_test3_correct_chain_in_another_chapter_does_not_repair_owner():
+    wrong_owner = _TEST3_GENERATED_CHAINS.replace(r"\frac61", r"\frac62")
+    unrelated = _page("other", "other_chapter", _TEST3_GENERATED_CHAINS)
+    assert _test3_subpart_audit(wrong_owner, [unrelated])["blocked"]
+
+
+@pytest.mark.parametrize("suffix", ["+1", "-1", "*2", "/2", "^2", "=7", "0"])
+def test_plain_fraction_chain_cannot_match_a_longer_expression(suffix):
+    body = r"x_1+x_2=2+3=5=-(-5)/1; x_1x_2=2\times3=6=6/1" + suffix
+    assert _test3_subpart_audit(body)["blocked"]
+
+
+def test_plain_fraction_chain_cannot_match_inside_another_variable():
+    body = r"ax_1+x_2=2+3=5=-(-5)/1; x_1x_2=2\times3=6=6/1"
+    assert _test3_subpart_audit(body)["blocked"]
+
+
+_TEST3_EXERCISE_B_QUOTE = (
+    "Bài B — Phương trình bậc hai: Giải x² - 7x + 10 = 0. "
+    "Tính tổng, tích và bình phương hiệu hai nghiệm."
+)
+_TEST3_EXERCISE_B_ANSWER = (
+    "Bài B: Δ = (-7)² - 4 × 1 × 10 = 9. Hai nghiệm là x = 2 và x = 5. "
+    "Tổng bằng 7, tích bằng 10, (x₁ - x₂)² = 9."
+)
+# Literal teaching excerpt in pg_47b77f4734/blk_d50f19c0c4 after the automatic repair.
+_TEST3_EXERCISE_B_BODY = r"""### Tính tổng, tích và bình phương hiệu
+
+Với phương trình
+\[
+x^2-7x+10=0,
+\]
+ta phân tích thành
+\[
+(x-2)(x-5)=0.
+\]
+Do đó, hai nghiệm là \(x_1=2\) và \(x_2=5\).
+
+Tổng hai nghiệm:
+\[
+x_1+x_2=2+5=7.
+\]
+
+Tích hai nghiệm:
+\[
+x_1x_2=2\cdot5=10.
+\]
+
+Bình phương hiệu hai nghiệm cần ghi rõ phép trừ trước khi bình phương:
+\[
+(x_1-x_2)^2=(2-5)^2=(-3)^2=9.
+\]"""
+
+
+def _test3_exercise_b_audit(
+    body: str, answer: str = _TEST3_EXERCISE_B_ANSWER, extra_pages: list[dict] | None = None
+) -> dict:
+    item = {
+        "id": "exercise-c177e218c7ef",
+        "kind": "EXERCISE",
+        "label": "B",
+        "required": True,
+        "quote": _TEST3_EXERCISE_B_QUOTE,
+        "required_tokens": ["10", "x^2-7x+10=0"],
+    }
+    answer_item = {"id": "answer-c0023769456e", "kind": "ANSWER", "label": "B", "quote": answer}
+    chapter = _chapter(
+        "ch_078375db99", "Ôn tập phương trình bậc hai và Vi-ét",
+        "Giải phương trình bậc hai và vận dụng Vi-ét", "Giải và kiểm tra", [item["id"]],
+    )
+    plan = build_coverage_plan([chapter], [{"items": [item, answer_item]}])
+    return audit_obligations(plan, [_page("pg_47b77f4734", chapter["id"], body)] + (extra_pages or []))
+
+
+def test_test3_exercise_b_actual_teaching_satisfies_the_three_requested_outputs():
+    audit = _test3_exercise_b_audit(_TEST3_EXERCISE_B_BODY)
+    exposition = next(r for r in audit["rows"] if r["obligation_type"] == "exposition")
+    quiz = next(r for r in audit["rows"] if r["obligation_type"] == "quiz")
+    assert exposition["status"] == "EQUIVALENT_VERIFIED"
+    assert exposition["missing_tokens"] == []
+    # An exposition match must never substitute for the independently required quiz.
+    assert quiz["status"] == "MISSING"
+    assert audit["blocked"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("x^2-7x+10=0", "x^2-8x+10=0"),
+        ("x_1=2", "x_1=3"),
+        ("x_1+x_2=2+5=7", "x_1+x_2=2+5=8"),
+        ("x_1+x_2=2+5=7", "x_1+x_2=2+5=7+1"),
+        (r"x_1x_2=2\cdot5=10", r"x_1x_2=2\cdot5=9"),
+        ("(x_1-x_2)^2=(2-5)^2=(-3)^2=9", "(x_1+x_2)^2=(2-5)^2=(-3)^2=9"),
+        ("(x_1-x_2)^2=(2-5)^2=(-3)^2=9", "(x_1-x_2)^2=(2-5)^2=(-3)^2=8"),
+        ("(x_1-x_2)^2=(2-5)^2=(-3)^2=9", "thiếu phép tính bình phương hiệu"),
+    ],
+)
+def test_test3_exercise_b_requires_correct_complete_bound_calculations(old, new):
+    assert old in _TEST3_EXERCISE_B_BODY
+    audit = _test3_exercise_b_audit(_TEST3_EXERCISE_B_BODY.replace(old, new))
+    exposition = next(r for r in audit["rows"] if r["obligation_type"] == "exposition")
+    assert exposition["status"] not in {"EXACT", "EQUIVALENT_VERIFIED"}
+
+
+def test_test3_exercise_b_prompt_or_inconsistent_source_answer_is_not_proof():
+    prompt_only = _TEST3_EXERCISE_B_QUOTE + " Đáp số là 2, 5, 7, 10 và 9."
+    for body, answer in (
+        (prompt_only, _TEST3_EXERCISE_B_ANSWER),
+        (_TEST3_EXERCISE_B_BODY, _TEST3_EXERCISE_B_ANSWER.replace("Tổng bằng 7", "Tổng bằng 8")),
+    ):
+        audit = _test3_exercise_b_audit(body, answer)
+        exposition = next(r for r in audit["rows"] if r["obligation_type"] == "exposition")
+        assert exposition["status"] not in {"EXACT", "EQUIVALENT_VERIFIED"}
+
+
+@pytest.mark.parametrize(
+    "contradiction",
+    [r"\(x_1=3\)", r"\(x_1+x_2=2+5=8\)", r"\(x_1x_2=2\cdot5=9\)",
+     r"\((x_1-x_2)^2=(2-5)^2=8\)"],
+)
+def test_test3_exercise_b_rejects_a_contradictory_calculation_in_the_same_body(contradiction):
+    audit = _test3_exercise_b_audit(_TEST3_EXERCISE_B_BODY + "\n" + contradiction)
+    exposition = next(r for r in audit["rows"] if r["obligation_type"] == "exposition")
+    assert exposition["status"] not in {"EXACT", "EQUIVALENT_VERIFIED"}
+
+
+def test_test3_exercise_b_other_chapter_cannot_fulfill_owner():
+    wrong_owner = _TEST3_EXERCISE_B_BODY.replace("x_1+x_2=2+5=7", "x_1+x_2=2+5=8")
+    unrelated = _page("other", "other_chapter", _TEST3_EXERCISE_B_BODY)
+    audit = _test3_exercise_b_audit(wrong_owner, extra_pages=[unrelated])
+    exposition = next(r for r in audit["rows"] if r["obligation_type"] == "exposition")
+    assert exposition["status"] not in {"EXACT", "EQUIVALENT_VERIFIED"}
 
 
 def test_figure_provenance_caption_separated_without_dropping_math_or_explanation():
@@ -192,6 +399,8 @@ def test_viete_chains_full_boundary_with_tex_spacing_and_negative_controls():
     valid_variants = [
         prefix + r"\[x_1+x_2=2+3=5=-(-5)/1;\qquad x_1x_2=2\times3=6=6/1.\]",
         prefix + r"\(x_{1} + x_{2} = 2 + 3 = 5 = -(-5)/1\)\, và \; \(x_{1}x_{2} = 2 \cdot 3 = 6 = 6/1\).",
+        prefix + r"\[x_1+x_2=2+3=5=-\frac{-5}{1},\qquad x_1x_2=2\times3=6=\frac61.\]",
+        prefix + r"\[x_1+x_2=2+3=5=-\frac{-5}{1};\qquad x_1x_2=2\times3=6=\frac{6}{1}.\]",
     ]
     plan = build_coverage_plan([chapter], [manifest])
     for body in valid_variants:
@@ -207,6 +416,9 @@ def test_viete_chains_full_boundary_with_tex_spacing_and_negative_controls():
         prefix + r"x_1+x_2=1+4=5=-(-5)/1;\qquad x_1x_2=2\times3=6=6/1",
         prefix + r"x_1+x_2=2+3=5=-(-5)/2;\qquad x_1x_2=2\times3=6=6/1",
         prefix + r"x_1+x_2=2+3=5=-(-5)/1;\qquad x_1x_2=2\times3=6=6/10",
+        prefix + r"x_1+x_2=2+3=5=-\frac{5}{1};\qquad x_1x_2=2\times3=6=\frac61",
+        prefix + r"x_1+x_2=2+3=5=-\frac{-5}{2};\qquad x_1x_2=2\times3=6=\frac61",
+        prefix + r"x_1+x_2=2+3=5=-\frac{-5}{1};\qquad x_1x_2=2\times3=6=\frac61+1",
         prefix + r"x_1+x_2=2+3=5=-(-5)/1",
         prefix.replace(r"3^2-5\times3+6=0", r"3^2+5\times3+6=0") + r"x_1+x_2=2+3=5=-(-5)/1;\qquad x_1x_2=2\times3=6=6/1",
     ]
@@ -226,9 +438,9 @@ def test_viete_chains_full_boundary_with_tex_spacing_and_negative_controls():
     assert wrong_row["reason"] == "MISSING_SUBPART_OR_EXPRESSION_TOKENS"
     assert "x1+x2=2+3=5=-(-5)/1" in wrong_row["missing_tokens"]
 
-    # Unsupported formatting on the exact chain still fails closed with a format-specific reason.
-    frac_only = prefix + r"\[x_1+x_2=2+3=5=-\frac{-5}{1};\qquad x_1x_2=2\times3=6=\frac61.\]"
-    fmt_row = audit_obligations(plan, [_page("p1", "ch_q", frac_only)])["rows"][0]
+    # Nested square roots remain unsupported, even though integer TeX fractions are now recognized.
+    unsupported = prefix + r"\[x_1+x_2=2+3=5=-\frac{-\sqrt{25}}{1};\qquad x_1x_2=2\times3=6=\frac61.\]"
+    fmt_row = audit_obligations(plan, [_page("p1", "ch_q", unsupported)])["rows"][0]
     assert fmt_row["status"] == "PARTIAL"
     assert fmt_row["reason"] == "UNSUPPORTED_EXPRESSION_FORMAT"
     assert "x1+x2=2+3=5=-(-5)/1" in fmt_row["missing_tokens"]
