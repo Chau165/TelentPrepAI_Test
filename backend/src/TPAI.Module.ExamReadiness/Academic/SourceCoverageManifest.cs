@@ -190,7 +190,7 @@ public sealed class SourceCoverageManifest
                 var text = line.Text.Trim();
                 if (text.Length == 0) continue;
                 var type = ClassifyLine(text);
-                var isHeading = (IsOperationalMetadataHeading(text) || IsHeadingLine(text, type)) && !(type == "EQUATION" && current.Count == 1 &&
+                var isHeading = (IsOperationalMetadataHeading(text) || IsSectionMetadataOrFooter(text) || IsHeadingLine(text, type)) && !(type == "EQUATION" && current.Count == 1 &&
                     !current[0].Text.Contains('=') &&
                     currentType is "EXAMPLE" or "EXERCISE" or "ANSWER");
                 if (isHeading)
@@ -202,6 +202,12 @@ public sealed class SourceCoverageManifest
                 }
                 if (current.Count == 0)
                 {
+                    currentType = type;
+                    current.Add(line);
+                }
+                else if (currentType == "EQUATION" && type == "CONCEPT" && IsNonEquationBreak(text))
+                {
+                    Flush();
                     currentType = type;
                     current.Add(line);
                 }
@@ -259,7 +265,7 @@ public sealed class SourceCoverageManifest
         // Keep their text in the manifest as CONCEPT instead of deleting source content.
         if (Regex.IsMatch(trimmed, @"^(?:Bài tập(?:\s*\([^)]*\))?|Đáp án(?:\s+kèm\s+lập\s+luận)?|Lời giải|Exercises?|Answers?)\s*:?$", RegexOptions.IgnoreCase)) return "CONCEPT";
         if (Regex.IsMatch(trimmed, @"^Bài\s+(?:[A-Z]|\d+)\s*:", RegexOptions.IgnoreCase)) return "ANSWER";
-        if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective|Skill\s+\d+)\b", RegexOptions.IgnoreCase)) return "OBJECTIVE";
+        if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective)\b|^Skill\s+\d+\s*[:–—-]", RegexOptions.IgnoreCase)) return "OBJECTIVE";
         if (Regex.IsMatch(trimmed, @"^(?:Định nghĩa|Khái niệm|Definition|Concept)\b", RegexOptions.IgnoreCase)) return "DEFINITION";
         if (Regex.IsMatch(trimmed, @"^(?:Định lý|Tính chất|Hệ quả|Theorem|Property|Corollary)\b", RegexOptions.IgnoreCase)) return "THEOREM";
         if (Regex.IsMatch(trimmed, @"^(?:Ví dụ|Example)\b", RegexOptions.IgnoreCase)) return "EXAMPLE";
@@ -277,7 +283,15 @@ public sealed class SourceCoverageManifest
     private static bool IsOperationalMetadataHeading(string text) =>
         Regex.IsMatch(text, @"^Kết quả mong đợi khi kiểm thử(?:\s|$)", RegexOptions.IgnoreCase) ||
         (!Regex.IsMatch(text, @"[0-9=<>]") &&
-         Regex.IsMatch(text, @"^Ví dụ\s+toán\s*,\s*bài tập\s*,\s*tình huống\b.*\bdo\s+tác giả\b.*\bbiên soạn\b", RegexOptions.IgnoreCase));
+         Regex.IsMatch(text, @"^Ví dụ(?:\s+toán)?\s*,\s*bài tập\s*,\s*(?:tình huống|đáp án)\b.*\b(?:do\s+tác giả|tự\s+biên\s+soạn|kiểm\s+tra)\b", RegexOptions.IgnoreCase));
+
+    private static bool IsSectionMetadataOrFooter(string text) =>
+        Regex.IsMatch(text, @"^(?:Dữ liệu nguồn và phạm vi sử dụng|Cách học đề xuất|Nguồn thực tế và giới hạn sử dụng|Tài liệu tham khảo|Hướng dẫn sử dụng|Phạm vi sử dụng)\b", RegexOptions.IgnoreCase) ||
+        Regex.IsMatch(text, @"\|\s*(?:Trang|Page)\s+\d+\s*$", RegexOptions.IgnoreCase);
+
+    private static bool IsNonEquationBreak(string text) =>
+        IsSectionMetadataOrFooter(text) ||
+        Regex.IsMatch(text, @"^(?:Bước\s+[A-Z]\.|Khi cần kiểm tra\b)", RegexOptions.IgnoreCase);
 
     private static bool IsHeadingLine(string text, string type) => type != "CONCEPT" ||
         Regex.IsMatch(text, @"^(?:Mục tiêu|Ghi chú|Chú ý|Lưu ý|Tóm tắt)\b", RegexOptions.IgnoreCase);

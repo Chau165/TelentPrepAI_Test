@@ -27,6 +27,57 @@ from .base import BlockContext, BlockGenerator, GenerationFailure
 logger = logging.getLogger(__name__)
 
 
+_ALLOWED_SVG_TAGS = {
+    "svg", "g", "line", "rect", "circle", "ellipse", "polyline", "polygon", "path", "text", "title"
+}
+_ALLOWED_SVG_ATTRS = {
+    "xmlns", "viewBox", "width", "height", "x", "y", "x1", "x2", "y1", "y2",
+    "cx", "cy", "r", "rx", "ry", "points", "d", "fill", "stroke", "stroke-width",
+    "font-size", "text-anchor", "opacity",
+}
+
+
+def _safe_static_svg_error(svg_code: str) -> str:
+    """Reject SVG features blocked by TalentPrep's strict safe static SVG allowlist."""
+    import xml.etree.ElementTree as ET
+
+    if "<!" in svg_code or "<?" in svg_code or "&" in svg_code:
+        return (
+            "Static book SVG must not contain XML/HTML entities (&gt;, &lt;, &amp;), "
+            "declarations, or processing instructions; use literal '>' or Vietnamese words."
+        )
+    try:
+        root = ET.fromstring(svg_code)
+    except ET.ParseError as exc:
+        return f"SVG is not well-formed XML: {exc}"
+    root_tag = root.tag.split("}")[-1]
+    if root_tag != "svg":
+        return f"Root element must be <svg>, found <{root_tag}>."
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag not in _ALLOWED_SVG_TAGS:
+            return (
+                f"Static book SVG must NOT use <{tag}> (e.g. <defs>, <marker>, <style>, <foreignObject>); "
+                "use inline fill/stroke/stroke-width attributes and plain <path>/<polygon> arrows."
+            )
+        for attr, val in el.attrib.items():
+            name = attr.split("}")[-1]
+            if name == "xmlns":
+                continue
+            if tag == "svg" and name == "data-quadratic" and re.fullmatch(r"-?\d+(?:\.\d+)?(?:,\s*-?\d+(?:\.\d+)?){4}", str(val)):
+                continue
+            if tag == "path" and name == "data-role" and str(val) in {"axes", "quadratic-curve"}:
+                continue
+            if name not in _ALLOWED_SVG_ATTRS:
+                return (
+                    f"Static book SVG must NOT use attribute '{name}' (e.g. class, id, marker-end); "
+                    f"allowed attributes: {', '.join(sorted(_ALLOWED_SVG_ATTRS - {'xmlns'}))}."
+                )
+            if not re.fullmatch(r"[\w#.,+\s%-]+", str(val)):
+                return f"Static book SVG attribute '{name}' contains unsupported characters."
+    return ""
+
+
 def _parabola_table(focus: str) -> str | None:
     """Plot only an explicit y=ax² and a symmetric, consecutive integer table."""
     text = focus.replace("−", "-")
@@ -75,6 +126,102 @@ def _parabola_table(focus: str) -> str | None:
     return "".join(elements) + "</g></svg>"
 
 
+def _symbolic_parabola_table(orig_svg: str) -> str | None:
+    """Rebuild an unsafe symbolic y=ax² table+parabola SVG with exact quadratic Bezier geometry."""
+    decoded = orig_svg.replace("&gt;", ">").replace("&lt;", "<").replace("−", "-")
+    if not re.search(r"y\s*=\s*ax(?:²|\^2)", decoded, re.I):
+        return None
+    if not (re.search(r"\b4a\b", decoded) and re.search(r"O\s*\(\s*0\s*[;,]\s*0\s*\)", decoded) and re.search(r"-2", decoded)):
+        return None
+    pos = bool(re.search(r"\ba\s*>\s*0\b", decoded))
+    neg = bool(re.search(r"\ba\s*<\s*0\b", decoded))
+    if pos == neg:
+        return None
+    if pos:
+        cond = "y = ax², a > 0"
+        oy, end_y, ctrl_y, y1_pt = 290, 150, 430, 255
+        y_axis_d, x_axis_y = "M550 310V78", 290
+        y_arrow = "546,84 550,74 554,84"
+        x_arrow = "692,286 702,290 692,294"
+        y_lbl_y, x_lbl_y, o_lbl_y = 78, 280, 308
+        formula_lbl_y, vertex_lbl_y = 112, 330
+        pt_lbl_dy, pt1_lbl_dy = -12, -11
+    else:
+        cond = "y = ax², a nhỏ hơn 0"
+        oy, end_y, ctrl_y, y1_pt = 110, 250, -30, 145
+        y_axis_d, x_axis_y = "M550 78V310", 110
+        y_arrow = "546,84 550,74 554,84"
+        x_arrow = "692,106 702,110 692,114"
+        y_lbl_y, x_lbl_y, o_lbl_y = 78, 100, 128
+        formula_lbl_y, vertex_lbl_y = 292, 92
+        pt_lbl_dy, pt1_lbl_dy = 22, 21
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360">'
+        '<g fill="#1f2937" font-size="16">'
+        '<text x="40" y="34">Bảng giá trị</text>'
+        f'<text x="40" y="58" font-size="13" fill="#4b5563">{cond}</text>'
+        '</g>'
+        '<g fill="none" stroke="#9ca3af" stroke-width="1">'
+        '<rect x="40" y="82" width="300" height="48" rx="8" fill="#f8fafc"/>'
+        '<rect x="40" y="130" width="300" height="48" rx="8" fill="#ffffff"/>'
+        '<path d="M100 82V178 M160 82V178 M220 82V178 M280 82V178"/>'
+        '<path d="M40 130H340"/>'
+        '</g>'
+        '<g fill="#1f2937" font-size="14" text-anchor="middle">'
+        '<text x="70" y="111">x</text>'
+        '<text x="130" y="111">−2</text>'
+        '<text x="190" y="111">−1</text>'
+        '<text x="250" y="111">0</text>'
+        '<text x="310" y="111">1, 2</text>'
+        '<text x="70" y="159">y</text>'
+        '</g>'
+        '<g fill="#6d28d9" font-size="14" text-anchor="middle">'
+        '<text x="130" y="159">4a</text>'
+        '<text x="190" y="159">a</text>'
+        '<text x="250" y="159">0</text>'
+        '<text x="310" y="159">a, 4a</text>'
+        '</g>'
+        '<text x="40" y="212" font-size="13" fill="#4b5563">x đối nhau cho y bằng nhau</text>'
+        '<text x="400" y="34" font-size="16" fill="#1f2937">Đồ thị parabol</text>'
+        '<text x="400" y="58" font-size="13" fill="#4b5563">Đối xứng qua trục Oy</text>'
+        '<g stroke="#6b7280" stroke-width="1.5" fill="none">'
+        f'<path d="{y_axis_d}"/>'
+        f'<path d="M410 {x_axis_y}H696"/>'
+        '</g>'
+        '<g fill="#6b7280">'
+        f'<polygon points="{y_arrow}"/>'
+        f'<polygon points="{x_arrow}"/>'
+        f'<text x="560" y="{y_lbl_y}" font-size="14">y</text>'
+        f'<text x="690" y="{x_lbl_y}" font-size="14">x</text>'
+        f'<text x="536" y="{o_lbl_y}" font-size="14">O</text>'
+        '</g>'
+        f'<path d="M440 {end_y} Q550 {ctrl_y} 660 {end_y}" fill="none" stroke="#0f766e" stroke-width="3"/>'
+        f'<text x="607" y="{formula_lbl_y}" font-size="14" fill="#0f766e">y = ax²</text>'
+        '<g fill="#6d28d9" font-size="13">'
+        f'<circle cx="440" cy="{end_y}" r="5"/>'
+        f'<circle cx="660" cy="{end_y}" r="5"/>'
+        f'<circle cx="495" cy="{y1_pt}" r="5"/>'
+        f'<circle cx="605" cy="{y1_pt}" r="5"/>'
+        f'<text x="408" y="{end_y + pt_lbl_dy}">(−2; 4a)</text>'
+        f'<text x="640" y="{end_y + pt_lbl_dy}">(2; 4a)</text>'
+        f'<text x="442" y="{y1_pt + pt1_lbl_dy}">(−1; a)</text>'
+        f'<text x="614" y="{y1_pt + pt1_lbl_dy}">(1; a)</text>'
+        '</g>'
+        f'<circle cx="550" cy="{oy}" r="5" fill="#6b7280"/>'
+        f'<text x="506" y="{vertex_lbl_y}" font-size="13" fill="#6b7280">Đỉnh O(0; 0)</text>'
+        '</svg>'
+    )
+
+
+def _strip_outer_fence(text: str) -> str:
+    stripped = (text or "").strip()
+    if stripped.startswith("```") and stripped.endswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 2:
+            return "\n".join(lines[1:-1]).strip()
+    return stripped
+
+
 class FigureGenerator(BlockGenerator):
     block_type = BlockType.FIGURE
 
@@ -87,6 +234,16 @@ class FigureGenerator(BlockGenerator):
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
         variant = str(params.get("variant") or "diagram")
         focus = str(params.get("focus") or "")
+        recovery_hint = str(ctx.recovery_hint or params.get("_recovery_hint") or "").strip()
+        original_payload = ctx.recovery_original_payload
+        if (
+            recovery_hint
+            and isinstance(original_payload, dict)
+            and str(original_payload.get("render_type") or "") == "svg"
+            and isinstance(original_payload.get("code"), dict)
+            and str(original_payload["code"].get("content") or "").strip()
+        ):
+            return await self._repair_preserving(ctx, original_payload, recovery_hint)
         plot = _parabola_table(focus)
         if plot:
             from ..parabola_integrity import check_parabola_svg
@@ -154,6 +311,10 @@ class FigureGenerator(BlockGenerator):
                 analysis=analysis,
             )
             ok, validation_error = validate_visualization(code, analysis.render_type)
+            if ok and analysis.render_type == "svg":
+                svg_error = _safe_static_svg_error(code)
+                if svg_error:
+                    ok, validation_error = False, svg_error
             if ok:
                 review = ReviewResult(
                     optimized_code=code,
@@ -174,6 +335,10 @@ class FigureGenerator(BlockGenerator):
         final_code = review.optimized_code or code
         render_type = analysis.render_type
         final_ok, residual_error = validate_visualization(final_code, render_type)
+        if final_ok and render_type == "svg":
+            svg_error = _safe_static_svg_error(final_code)
+            if svg_error:
+                final_ok, residual_error = False, svg_error
         if not final_ok:
             raise GenerationFailure(f"figure failed validation after repair: {residual_error}")
 
@@ -203,6 +368,77 @@ class FigureGenerator(BlockGenerator):
                 "academic_status": "NEEDS_REVIEW",
             },
         )
+
+    async def _repair_preserving(
+        self,
+        ctx: BlockContext,
+        original_payload: dict[str, Any],
+        recovery_hint: str,
+    ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
+        """Perform a surgical repair on an existing SVG figure to meet strict safe static rendering."""
+        import copy
+        import json
+
+        from deeptutor.agents.visualize.utils import validate_visualization
+
+        from ..integrity import interactive_safety
+        from ._llm_writer import llm_json
+
+        orig_svg = str((original_payload.get("code") or {}).get("content") or "")
+        deterministic_svg = _symbolic_parabola_table(orig_svg)
+        if deterministic_svg is not None:
+            new_svg = deterministic_svg
+        else:
+            orig_json = json.dumps(
+                {"svg": orig_svg, "description": str(original_payload.get("description") or "")},
+                ensure_ascii=False,
+            )
+            system_prompt = (
+                "You are performing a surgical static SVG repair for a textbook figure. "
+                "Output STRICT JSON: {\"svg\": string}. "
+                "RULES:\n"
+                "1. Keep ONLY these SVG elements: svg, g, line, rect, circle, ellipse, polyline, polygon, path, text, title.\n"
+                "2. Keep ONLY these attributes: xmlns, viewBox, width, height, x, y, x1, x2, y1, y2, cx, cy, r, rx, ry, "
+                "points, d, fill, stroke, stroke-width, font-size, text-anchor, opacity.\n"
+                "3. NO <defs>, <marker>, <style>, <foreignObject>, NO class/id/marker-end/marker-start/font-weight, "
+                "NO XML entities (&gt;, &lt;, &amp;). Draw arrowheads as small plain <polygon> triangles. "
+                "Use literal '>' or words instead of entities.\n"
+                "4. Preserve ALL educational content, table cells, axis labels, vertex labels, and coordinates verbatim.\n"
+                "5. For a parabola y = ax² through vertex (ox, oy) and symmetric endpoints (ox - 2*sx, oy - h) and "
+                "(ox + 2*sx, oy - h), use ONE quadratic Bezier curve: M (ox-2*sx) (oy-h) Q ox (oy+h) (ox+2*sx) (oy-h) "
+                "so the curve passes EXACTLY through (ox, oy) and (ox ± sx, oy - h/4)."
+            )
+            user_prompt = (
+                f"[Recovery constraint]\n{recovery_hint}\n\n"
+                f"[Authoritative original SVG JSON]\n{orig_json}\n\n"
+                "Return the repaired safe static SVG JSON only."
+            )
+            data = await llm_json(
+                user_prompt=user_prompt,
+                system_prompt=system_prompt,
+                max_tokens=min(4000, max(1600, int(len(orig_json) * 1.5))),
+                temperature=0.0,
+                language=ctx.language,
+                expected_key="svg",
+                reasoning_effort="none",
+            )
+            new_svg = _strip_outer_fence(str((data or {}).get("svg") or "")) if isinstance(data, dict) else ""
+        if not new_svg:
+            raise GenerationFailure("LLM returned empty SVG during localized figure repair.")
+        ok, err = validate_visualization(new_svg, "svg")
+        if ok:
+            svg_err = _safe_static_svg_error(new_svg)
+            if svg_err:
+                ok, err = False, svg_err
+        if ok:
+            safe, reasons = interactive_safety(new_svg, "svg")
+            if not safe:
+                ok, err = False, "; ".join(reasons[:3])
+        if not ok:
+            raise GenerationFailure(f"Localized SVG repair failed validation: {err}")
+        merged = copy.deepcopy(original_payload)
+        merged["code"] = {"language": "svg", "content": new_svg}
+        return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
 
 __all__ = ["FigureGenerator"]

@@ -104,6 +104,10 @@ class BlockContext:
     # BookEngine v2 — fed in by ``BookCompiler`` so generators can reuse the
     # exploration sweep instead of re-issuing RAG calls.
     exploration: ExplorationReport | None = None
+    # Transient academic recovery inputs (never persisted in block.params or
+    # request fingerprints) so generators can edit the original block locally.
+    recovery_original_payload: dict[str, Any] | None = None
+    recovery_hint: str = ""
 
     @property
     def primary_kb(self) -> str | None:

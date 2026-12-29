@@ -243,3 +243,40 @@ it('không thực thi mã HTML hay tự tải tài nguyên ngoài', () => {
   expect(view.querySelector('iframe,img,script')).toBeNull();
   expect(view).toHaveTextContent('đã tắt');
 });
+
+it('dựng an toàn flowchart khai báo node riêng, nhãn ống và chuỗi mũi tên nhiều bước', () => {
+  const pipeChart = `flowchart TD
+    equation["ax² + bx + c = 0"] --> check{"a ≠ 0?"}
+    check -->|Có| delta["Tính Δ = b² − 4ac"]
+    check -->|Không| invalid["Không phải phương trình bậc hai"]
+    classDef neutral fill:#f3f4f6,stroke:#6b7280,color:#111827
+    class equation,delta,invalid neutral`;
+  const pipeView = preview('figure', { render_type: 'mermaid', code: { content: pipeChart } });
+  expect(pipeView.querySelectorAll('ol[aria-label="Sơ đồ"] li')).toHaveLength(3);
+  expect(pipeView).toHaveTextContent('(Có)');
+  expect(pipeView).toHaveTextContent('(Không)');
+
+  const standaloneChart = `flowchart TB
+    equation["Phương trình: ax² + bx + c = 0, a ≠ 0"]
+    roots["Hai nghiệm: x₁ và x₂"]
+    sum["Tổng: x₁ + x₂ = −b/a"]
+    equation --> roots
+    roots --> sum`;
+  const standaloneView = preview('figure', { render_type: 'mermaid', code: { content: standaloneChart } });
+  expect(standaloneView.querySelectorAll('ol[aria-label="Sơ đồ"] li')).toHaveLength(2);
+  expect(standaloneView).toHaveTextContent('Phương trình: ax² + bx + c = 0, a ≠ 0 → Hai nghiệm: x₁ và x₂');
+
+  const chainedChart = `flowchart TD
+    read[Đọc dữ kiện]
+    unknown[Đặt hai ẩn]
+    solve[Giải hệ]
+    read --> unknown --> solve`;
+  const chainedView = preview('figure', { render_type: 'mermaid', code: { content: chainedChart } });
+  expect(chainedView.querySelectorAll('ol[aria-label="Sơ đồ"] li')).toHaveLength(2);
+  expect(chainedView).toHaveTextContent('Đọc dữ kiện → Đặt hai ẩn');
+  expect(chainedView).toHaveTextContent('Đặt hai ẩn → Giải hệ');
+
+  const unsafeSvg = '<svg viewBox="0 0 100 100"><defs><marker id="a"></marker></defs><path class="arr" marker-end="url(#a)" d="M0 0L10 10"/><text>a &gt; 0</text></svg>';
+  expect(preview('figure', { render_type: 'svg', code: { content: unsafeSvg } })).toHaveTextContent('Không thể hiển thị hình an toàn');
+  expect(preview('figure', { render_type: 'mermaid', code: { content: chainedChart + '\nclick read "javascript:alert(1)"' } })).toHaveTextContent('Không thể hiển thị hình an toàn');
+});

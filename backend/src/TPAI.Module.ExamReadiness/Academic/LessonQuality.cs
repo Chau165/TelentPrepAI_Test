@@ -22,9 +22,10 @@ public static class LessonQuality
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     public static QualityReport Review(BlueprintLesson row, bool provenanceV2 = true)
     {
+        var skillProposals = BlueprintBook.SkillsForLesson(row);
         var report = Check(row.Body, row.Blocks, row.GradeNineMath, row.Kb,
-            BlueprintBook.SkillsForLesson(row).Select(s => s.Name).ToArray(), row.Matches, row.Coverage,
-            row.Domain, row.Topic);
+            skillProposals.Select(s => s.Name).ToArray(), row.Matches, row.Coverage,
+            row.Domain, row.Topic, skillProposals, BlueprintBook.ClaimsForReview(row));
         var conflated = BlueprintBook.SkillsForLesson(row)
             .Where(skill => skill.Objectives is { Length: 1 } objectives &&
                 string.Equals(NormalizedLabel(skill.Name), NormalizedLabel(objectives[0]), StringComparison.OrdinalIgnoreCase))
@@ -147,7 +148,8 @@ public static class LessonQuality
     }
 
     public static QualityReport Check(string body, LessonBlock[] blocks, bool math, string? kb = null,
-        string[]? skills = null, SourceMatch[]? matches = null, CoverageItem[]? coverage = null, string? domain = null, string? topic = null)
+        string[]? skills = null, SourceMatch[]? matches = null, CoverageItem[]? coverage = null, string? domain = null, string? topic = null,
+        BlueprintSkillProposal[]? skillProposals = null, BlueprintClaimEvidence[]? claimEvidence = null)
     {
         var issues = new List<QualityIssue>();
         var claims = new List<BlockReview>();
@@ -171,16 +173,17 @@ public static class LessonQuality
             if (!math) return;
             if (Regex.IsMatch(text, @"(?i)\b(this is|this section unpacks|hold on to the definition|worked example|we (?:can|have)|the (?:equation|solution)|let us|therefore|for example)\b"))
                 Add("LANGUAGE","Kiểm tra lời giảng tiếng Anh","REVIEW");
-            if (Regex.IsMatch(text, @"(?i)vi[- ]?(?:è|é|e)t(?:e)?\b|x[₁1]\s*\+\s*x[₂2]\s*=\s*-b/a") &&
-                (!Regex.IsMatch(text, @"a\s*(?:≠|!=|\\ne[q]?|khác)\s*0") ||
-                 !Regex.IsMatch(text, @"(?i)(?:Δ|\\delta)\s*(?:≥|>=|\\ge[q]?)\s*0|(?:có|hai)\s+nghiệm")))
+            if (HasMissingVieteConditions(text))
                 Add("VIETE_CONDITIONS","Kiểm tra a khác 0 và điều kiện có nghiệm thực","REVIEW");
             if (Regex.IsMatch(text, @"(?i)điểm chuẩn|chỉ tiêu tuyển sinh|quy chế tuyển sinh"))
                 Add("OFFICIAL_SOURCE","Cần văn bản chính thức","REVIEW");
             if (Regex.IsMatch(text, @"(?i)(sai rồi|đính chính|sửa lại|thực ra|đáp án sai)"))
                 Add("CONTRADICTION","Đọc lại phần lời giải và đính chính", "REVIEW");
-            if (Regex.IsMatch(text, @"(?i)(?:nghìn|ngàn)\s*đồng.{0,120}\b\d{1,3} đồng\b"))
+            if (Regex.IsMatch(text, @"(?i)(?:nghìn|ngàn)\s*đồng.{0,120}(?<![.,\d])\d{1,3}\s*đồng\b"))
                 Add("UNITS","Kiểm tra hệ số nghìn đồng","REVIEW");
+            var foreignMatch = Regex.Match(text, @"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0A80-\u0AFF\u0E00-\u0E7F\u4E00-\u9FFF\uAC00-\uD7AF]+");
+            if (foreignMatch.Success)
+                Add("FOREIGN_SCRIPT", $"Ký tự ngoài tiếng Việt/ký hiệu toán: {foreignMatch.Value}", "REVIEW");
             try
             {
                 foreach (var (code, claim) in GradeNineMath.Errors(text))
@@ -200,7 +203,7 @@ public static class LessonQuality
             if (Regex.IsMatch(skill, @"(?i)\b(metadata|siêu dữ liệu|lập chỉ mục|prompt|deepTutor|ghi nguồn|trích dẫn tài liệu)\b"))
                 Add("SKILL",skill);
             else if (math && !Regex.IsMatch(skill, @"(?i)^(xác định|mô tả|giải|tính|vẽ|chứng minh|lập|kiểm tra|so sánh|nhận biết|vận dụng|phân tích|tìm|áp dụng|biểu diễn)\b"))
-                Add("AMBIGUOUS_SKILL",skill,"REVIEW");
+                Add("AMBIGUOUS_SKILL", skill, IsSkillNamingConventionOnly(skill, skillProposals) ? "INFO" : "REVIEW");
         }
         if (blocks.Length == 0) Prose(body);
         if (math && blocks.Length > 1 && body.Length <= 100000)
@@ -234,8 +237,9 @@ public static class LessonQuality
             var origin = evidence.Length > 0 ? "SOURCE_DERIVED" :
                 text.Contains("AI_ENRICHMENT",StringComparison.Ordinal) ? "AI_ENRICHMENT" : "UNSUPPORTED";
             claims.Add(new(id,origin,evidence));
-            if (evidence.Length == 0) Add("NO_EVIDENCE","Không có đoạn đối chiếu chính xác trong tài liệu","REVIEW");
-            else if (!evidence.Any(m => m.Snippet.Trim() == text.Trim()))
+            if (evidence.Length == 0 && block.Type is not ("interactive" or "figure"))
+                Add("NO_EVIDENCE","Không có đoạn đối chiếu chính xác trong tài liệu","REVIEW");
+            else if (evidence.Length > 0 && !evidence.Any(m => m.Snippet.Trim() == text.Trim()))
                 Add("PARTIAL_SUPPORT","Đoạn trích chỉ chứng minh phần trùng khớp","REVIEW");
             var p = block.Payload;
             switch (block.Type)
@@ -254,11 +258,17 @@ public static class LessonQuality
                     if (text.Length == 0) Add("EMPTY","Khối trống");
                     Prose(text);
                     break;
-                case "interactive": Add("DISABLED","Đã vô hiệu HTML tương tác","INFO"); break;
+                case "interactive":
+                    Add("DISABLED","Đã vô hiệu HTML tương tác","INFO");
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("required", out var reqProp) && reqProp.ValueKind == JsonValueKind.True)
+                        Add("INTERACTIVE_REQUIRED_DISABLED","Nội dung tương tác bắt buộc đang bị vô hiệu hóa vì chính sách bảo mật HTML/JS.","BLOCKER");
+                    break;
                 case "code": Add("CODE","Chỉ đọc mã","INFO"); break;
                 case "figure":
                     var format = Field(p,"render_type");
                     var content = block.EditedFigureContent ?? (p.TryGetProperty("code",out var c) ? Field(c,"content") : "");
+                    var figureVerified = claimEvidence?.FirstOrDefault(cl => cl.BlockId == id) is { } fc &&
+                        AcademicAutoValidator.ValidRecord(fc);
                     if (content == "" || format is not ("chartjs" or "svg" or "mermaid")) Add("FIGURE","Thiếu hoặc sai định dạng hình");
                     else if (format == "chartjs")
                     {
@@ -271,12 +281,19 @@ public static class LessonQuality
                                 Add("CHART_RENDER_LIMIT", string.Join(" ", chart.Chart.RenderLimitations), "REVIEW");
                             Add("VISUAL", chart.Chart.SemanticMode == ChartNormalizer.ModeQuadraticFunction
                                 ? "Đối chiếu đồ thị hàm số bậc hai và bảng mẫu với tài liệu gốc"
-                                : "Đối chiếu hình với dữ liệu", "REVIEW");
+                                : "Đối chiếu hình với dữ liệu", figureVerified || evidence.Length > 0 ? "INFO" : "REVIEW");
                         }
                     }
                     else if (Regex.IsMatch(content,@"(?i)<script|on\w+\s*=|javascript:|href\s*=|foreignObject|%%\{|click\s"))
                         Add("UNSAFE_FIGURE","Hình có nội dung chủ động");
-                    else Add("VISUAL","Đối chiếu hình với dữ liệu","REVIEW");
+                    else if (format == "svg" && !AcademicAutoValidator.IsSafeStaticSvg(content))
+                        Add("FIGURE_RENDER_UNSUPPORTED","Hình SVG chứa thẻ hoặc thuộc tính ngoài danh sách an toàn của trình hiển thị.","REVIEW");
+                    else if (evidence.Length > 0)
+                        Add("VISUAL","Hình khớp đoạn nguồn; kiểm tra trực quan khi duyệt.","INFO");
+                    else if (figureVerified)
+                        Add("VISUAL","Hình minh họa nội bộ đã được kiểm định độc lập với nội dung bài học.","INFO");
+                    else
+                        Add("VISUAL","Hình minh họa nội bộ do AI tạo (không trích nguyên văn từ PDF). Cần rà soát trực quan để xác nhận nội dung học thuật khớp bài học.","REVIEW");
                     break;
                 default: Add("UNKNOWN","Chưa hỗ trợ loại khối này","REVIEW"); break;
             }
@@ -284,6 +301,48 @@ public static class LessonQuality
         var state = issues.Any(i => i.Severity == "BLOCKER") ? "BLOCKED" :
             issues.Any(i => i.Severity == "REVIEW") ? "NEEDS_REVIEW" : "PASS";
         return new(state,issues.ToArray(),claims.ToArray());
+    }
+
+    private static bool HasMissingVieteConditions(string text)
+    {
+        var clean = Regex.Replace(text, @"\\[\(\)\[\]]|\$", " ");
+        if (!Regex.IsMatch(clean, @"(?i)vi[- ]?(?:è|é|e)t(?:e)?\b|x[₁1]\s*\+\s*x[₂2]\s*=\s*-b/a|x[₁1]\s*[·×*]?\s*x[₂2]\s*=\s*c/a"))
+            return false;
+        var statesGeneralFormula = Regex.IsMatch(clean,
+            @"(?i)(?<![\p{L}])a\s*x(?:\^\{?2\}?|²)\s*\+\s*bx\s*\+\s*c\s*=\s*0|x[₁1]\s*\+\s*x[₂2]\s*=\s*-?b(?:/a)?|x[₁1]\s*[·×*]?\s*x[₂2]\s*=\s*c(?:/a)?|tổng\s+hai\s+nghiệm\s+bằng\s+-b");
+        // Procedural advice that explicitly tells learners to solve for roots first
+        // and then check sum/product via Viète does not omit general theorem assumptions.
+        if (!statesGeneralFormula && Regex.IsMatch(clean,
+                @"(?i)(?:tìm\s+nghiệm|giải\s+phương\s+trình).{0,50}(?:vi[- ]?(?:è|é|e)t(?:e)?)"))
+            return false;
+        var hasExplicitNonZeroA = Regex.IsMatch(clean,
+            @"(?i)(?<![\p{L}])a\s*(?:≠|!=|\\ne[q]?|khác)\s*0|(?<![\p{L}])a\s*=\s*-?(?:[1-9]\d*(?:[.,]\d+)?|0[.,]\d*[1-9]\d*)(?![\d.,])");
+        var hasConcreteQuadratic = Regex.IsMatch(clean,
+            @"(?<![\p{L}\d])(?:[1-9]\d*(?:[.,]\d+)?\s*)?x(?:\^\{?2\}?|²)\s*[+-]\s*\d+\s*x\s*[+-]\s*\d+\s*=\s*0");
+        var hasGeneralQuadratic = Regex.IsMatch(clean, @"(?i)(?<![\p{L}])a\s*x(?:\^\{?2\}?|²)");
+        var hasNonZeroA = hasExplicitNonZeroA || (hasConcreteQuadratic && !hasGeneralQuadratic);
+        var hasRealRoots = Regex.IsMatch(clean,
+            @"(?i)(?:Δ|\\delta)\s*(?:≥|>=|\\ge[q]?)\s*0|(?:Δ|\\delta)\s*=\s*(?:0|[1-9]\d*(?:[.,]\d+)?)\s*(?:>|≥|>=)|(?<!(?:vô|không)\s)(?<!chưa\s+biết\s+có\s)\bcó\s+(?:hai\s+|2\s+|đúng\s+hai\s+)?nghiệm(?:\s+thực)?\b|\bhai\s+nghiệm\s+(?:là|phân\s+biệt|thực)\b|\bvậy\s+x\s*=\s*-?\d+(?:[.,]\d+)?\s*(?:hoặc|và|,|;)\s*x\s*=\s*-?\d+|\bx[₁1]\s*=\s*-?\d+(?:[.,]\d+)?\s*(?:,|;|và)\s*x[₂2]\s*=\s*-?\d+");
+        return !hasNonZeroA || !hasRealRoots;
+    }
+
+    private static bool IsSkillNamingConventionOnly(string skill, BlueprintSkillProposal[]? skillProposals)
+    {
+        var trimmed = NormalizedLabel(skill);
+        if (trimmed.Length < 4) return false;
+        if (Regex.IsMatch(trimmed, @"(?i)^(?:kỹ\s+năng|bài\s+học|nội\s+dung|tổng\s+hợp|khác|chung|todo|skill|phần)\b(?:\s*\d+)?$"))
+            return false;
+        if (skillProposals is null) return false;
+        var proposal = skillProposals.FirstOrDefault(p =>
+            string.Equals(NormalizedLabel(p.Name), trimmed, StringComparison.OrdinalIgnoreCase));
+        if (proposal?.Objectives is not { Length: > 0 } objectives) return false;
+        return objectives.Any(obj =>
+        {
+            var normObj = NormalizedLabel(obj);
+            return normObj.Length >= 10 &&
+                !string.Equals(normObj, trimmed, StringComparison.OrdinalIgnoreCase) &&
+                Regex.IsMatch(normObj, @"(?i)\b(xác định|mô tả|giải|tính|vẽ|chứng minh|lập|kiểm tra|so sánh|nhận biết|nhận dạng|vận dụng|phân tích|tìm|áp dụng|biểu diễn|dùng)\b");
+        });
     }
 
     public static void ValidateLegacy(string json)

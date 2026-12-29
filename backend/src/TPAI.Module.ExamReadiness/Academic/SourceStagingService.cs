@@ -313,6 +313,7 @@ public sealed class GenerationJobManifest
     public int? AcademicValidationResultRevision { get; set; }
     public string? AcademicValidationHistoryHash { get; set; }
     public string? AcademicValidationResultHistoryHash { get; set; }
+    public AcademicBlockRecoveryCheckpoint? AcademicRecoveryCheckpoint { get; set; }
     public string? KnowledgeBaseName { get; set; }
     public string? ExternalBookId { get; set; }
     public string Stage { get; set; } = "QUEUED"; // QUEUED|BOOK_CREATED|PROPOSAL_CONFIRMED|SPINE_CONFIRMED|CONTENT_RETRIEVED|PERSISTED|COMPLETED|FAILED|BLOCKED|PARTIAL

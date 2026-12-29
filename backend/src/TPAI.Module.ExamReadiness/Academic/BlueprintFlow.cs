@@ -361,7 +361,33 @@ public static class BlueprintFlow
                 return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể kiểm định lại.");
 
             var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History);
-            var job = await staging.CreateJobAsync(id, actor, key, ct, blueprint: true);
+            var existingJobs = await staging.ListJobsAsync(ct, requireComplete: true);
+            var priorJob = existingJobs.FirstOrDefault(j =>
+                j.CreatedBy == actor &&
+                (j.Blueprint == null || j.Blueprint == true) &&
+                j.IdempotencyKey == key &&
+                j.CurriculumVersionId == id);
+            if (priorJob is null)
+            {
+                if (active.Revision != body.Revision || active.Revision < 1)
+                    return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+                var preHistory = BlueprintHistory.Read(active.History, active.Revision);
+                if (preHistory.Length < active.Revision) return Validation("Lịch sử bản thiết kế không hợp lệ.");
+                var preLessons = preHistory[^1].Lessons ?? [];
+                var track = await db.ExamTracks.SingleAsync(t => t.Id == active.TrackId, ct);
+                var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
+                var school = await db.Schools.SingleAsync(s => s.Id == active.SchoolId, ct);
+                var ruleEvidence = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
+                    rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
+                    rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
+                    rule.BlueprintSourceReviewNote);
+                var reviewLessons = IncludePendingValidationDiagnostics(preLessons, existingJobs, id, actor, active.Revision, active.History);
+                var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
+                    active.AcademicYear, staging.ProvenanceV2);
+                if (!review.CanResumeValidation)
+                    return Conflict(review.ResumeValidationReason ?? "Không còn tác vụ kiểm định tự động hữu ích; các mục còn lại cần Quản lý học thuật quyết định.");
+            }
+            var job = priorJob ?? await staging.CreateJobAsync(id, actor, key, ct, blueprint: true);
             if (job.CurriculumVersionId != id || job.CreatedBy != actor || job.Blueprint != true)
                 return Conflict("Tác vụ kiểm định không khớp hồ sơ.");
             var existing = job.AcademicValidationBaseRevision is not null;
@@ -370,7 +396,8 @@ public static class BlueprintFlow
             if (existing && job.Status == "COMPLETED" && job.AcademicValidationResultRevision is int completedRevision)
             {
                 var replayTechnical = job.AcademicValidationCheckpointLessons?
-                    .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct().Count() ?? 0;
+                    .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct()
+                    .Count(BlueprintReviewPolicy.IsTechnicalDiagnostic) ?? 0;
                 return AcademicValidationOutcome(id, job, completedRevision, replayTechnical, replay: true);
             }
             if (existing && active.Revision == body.Revision + 1 && active.Revision >= 1)
@@ -385,9 +412,11 @@ public static class BlueprintFlow
                     job.Stage = "CONTENT_RETRIEVED";
                     job.AcademicValidationResultRevision = active.Revision;
                     job.BlueprintRevision = active.Revision;
+                    job.AcademicRecoveryCheckpoint = null;
                     await staging.SaveJobAsync(job, CancellationToken.None);
                     var replayTechnical = job.AcademicValidationCheckpointLessons!
-                        .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct().Count();
+                        .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct()
+                        .Count(BlueprintReviewPolicy.IsTechnicalDiagnostic);
                     return AcademicValidationOutcome(id, job, active.Revision, replayTechnical, replay: true);
                 }
             }
@@ -435,6 +464,18 @@ public static class BlueprintFlow
                         job.AcademicValidationCheckpointLessons = snapshot;
                         try { await staging.SaveJobAsync(job, CancellationToken.None); }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+                    },
+                    recoveryCheckpoint: job.AcademicRecoveryCheckpoint,
+                    mutationCheckpoint: async (intent, _) =>
+                    {
+                        var previous = job.AcademicRecoveryCheckpoint;
+                        job.AcademicRecoveryCheckpoint = intent;
+                        try { await staging.SaveJobAsync(job, CancellationToken.None); }
+                        catch
+                        {
+                            job.AcademicRecoveryCheckpoint = previous;
+                            throw;
+                        }
                     });
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -473,9 +514,25 @@ public static class BlueprintFlow
                 throw;
             }
 
-            var technicalCount = validated.SelectMany(l => l.AutomaticValidationDiagnostics).Distinct().Count();
-            history.Add(new BlueprintRevision("Kiểm định học thuật tự động (tiếp tục)", validated));
-            var json = BlueprintHistory.Write(history);
+            int technicalCount;
+            string json;
+            try
+            {
+                technicalCount = validated.SelectMany(l => l.AutomaticValidationDiagnostics).Distinct()
+                    .Count(BlueprintReviewPolicy.IsTechnicalDiagnostic);
+                history.Add(new BlueprintRevision("Kiểm định học thuật tự động (tiếp tục)", validated));
+                json = BlueprintHistory.Write(history);
+            }
+            catch (Exception ex)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = ex is AcademicValidationException v
+                    ? v.Message
+                    : "Lỗi lưu kết quả kiểm định; có thể tiếp tục mà không tải lại PDF.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                throw;
+            }
             job.AcademicValidationCheckpointLessons = validated;
             job.AcademicValidationStatus = technicalCount > 0 ? "TECHNICAL_PENDING" : "ATTEMPTED";
             job.AcademicValidationResultHistoryHash = AcademicAutoValidator.Hash(json);
@@ -497,6 +554,7 @@ public static class BlueprintFlow
             job.BlueprintRevision = body.Revision + 1;
             job.AcademicValidationResultRevision = body.Revision + 1;
             job.CreatedDraftUnits = validated.Length;
+            job.AcademicRecoveryCheckpoint = null;
             await staging.SaveJobAsync(job, CancellationToken.None);
             await AuditQuietlyAsync(auth, actor, "BLUEPRINT_ACADEMIC_VALIDATION_RESUMED", "academic_flows", id,
                 new { BaseRevision = body.Revision, ResultRevision = body.Revision + 1, TechnicalFailureCount = technicalCount }, ct);

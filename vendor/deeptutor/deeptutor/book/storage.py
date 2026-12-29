@@ -258,6 +258,40 @@ class BookStorage:
         data = _read_json(self._source_manifest_path(book_id))
         return data if isinstance(data, list) else []
 
+    # ── TalentPrep academic recovery operations ─────────────────────────
+
+    def _academic_recovery_dir(self, book_id: str) -> Path:
+        return self.path_service.workspace_root / "academic-recovery" / _safe_book_id(book_id)
+
+    def _academic_recovery_path(self, book_id: str, operation_id: str) -> Path:
+        operation_id = _safe_book_id(operation_id)
+        return self._academic_recovery_dir(book_id) / f"{operation_id}.json"
+
+    def save_academic_recovery_operation(self, book_id: str, operation: dict[str, Any]) -> None:
+        """Persist an idempotent cross-service mutation record before page writes."""
+        operation_id = str(operation.get("operation_id") or "")
+        path = self._academic_recovery_path(book_id, operation_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(path, operation)
+
+    def load_academic_recovery_operation(
+        self, book_id: str, operation_id: str
+    ) -> dict[str, Any] | None:
+        data = _read_json(self._academic_recovery_path(book_id, operation_id))
+        return data if isinstance(data, dict) else None
+
+    def list_academic_recovery_operations(self, book_id: str) -> list[dict[str, Any]]:
+        root = self._academic_recovery_dir(book_id)
+        if not root.is_dir():
+            return []
+        operations: list[dict[str, Any]] = []
+        for path in sorted(root.glob("*.json")):
+            data = _read_json(path)
+            if not isinstance(data, dict):
+                raise ValueError(f"Invalid academic recovery operation record: {path.name}")
+            operations.append(data)
+        return operations
+
     def export_book_zip(self, book_id: str, out_path: Path) -> list[str]:
         """ZIP thuần một sách: chỉ thư mục book_<id>, không lẫn sách khác."""
         from .export import write_book_zip

@@ -809,3 +809,84 @@ it('claim bị chặn không thể phê duyệt và không có nút chấp nhậ
   await user.click(screen.getByRole('button', { name: 'Phê duyệt chương trình' }));
   expect(screen.getByRole('button', { name: 'Phê duyệt và lưu bản nháp' })).toBeDisabled();
 });
+
+it('phân tách ngoại lệ học thuật đã thử tự sửa, hạn chế bảo mật, khuyến nghị tùy chọn, metadata stale và ẩn nút tiếp tục khi hết bước tự động', async () => {
+  const user = userEvent.setup();
+  const lesson: any = {
+    id: 'exc-lesson', domain: 'Đại số', topic: 'Phương trình bậc hai', skill: 'Phương trình bậc hai',
+    objective: 'Tính biệt thức Δ và xét số nghiệm thực.', title: 'Phương trình bậc hai và biệt thức', chapter: 'Chương I',
+    body: 'Cẩn thận dấu của Δ.', requires: [], page: 'pg_fda0a8caa5', file: 'Toán9.pdf',
+    sourceId: 'source-1', citation: 'Toán9.pdf', locked: false,
+    blocks: [{ id: 'blk_708', type: 'callout', status: 'ready', payload: { body: 'Cẩn thận dấu của Δ.' }, text: 'Cẩn thận dấu của Δ.' }],
+    claimEvidence: [{
+      blockId: 'blk_708', claimText: 'Cẩn thận dấu của Δ.', machineResult: 'INCONCLUSIVE', machineOutcome: 'partial',
+      machineRationale: 'PDF nguồn hỗ trợ Δ = b² - 4ac nhưng không nêu công thức nghiệm tổng quát và dấu ±.',
+      reviewerDecision: 'UNREVIEWED', origin: 'SOURCE_DERIVED', verificationStatus: 'UNREVIEWED', sourceId: 'source-1',
+      sourceReference: null, sourcePage: null, sourceExcerpt: null, reviewedBy: null, reviewedAt: null, note: null,
+      evidencePointers: [{ kind: 'PDF_PAGE', reference: 'src-657', pdfPage: 4, blockId: 'blk_708' }]
+    }]
+  };
+  const exc = {
+    kind: 'CLAIM', lessonId: 'exc-lesson', lessonTitle: lesson.title, reference: 'blk_708', category: 'NEEDS_REVIEW',
+    reason: 'Chưa đủ bằng chứng nguồn. Đã thử sửa cục bộ nhưng ứng viên không đạt kiểm định lại.',
+    blockId: 'blk_708', sourceFile: 'Toán9.pdf', pdfPage: 4, claimText: 'Cẩn thận dấu của Δ.',
+    disposition: 'ACADEMIC_DECISION', exhaustedRecovery: true,
+    evidenceNote: 'Bằng chứng đã gắn thực tế có Kiểm tra: 2²-5×2+6 = 0; vẫn giữ INCONCLUSIVE vì thiếu công thức nghiệm tổng quát.',
+    candidateRejection: {
+      raw: 'blk_708: rejected', blockId: 'blk_708', kind: 'INSUFFICIENT_EVIDENCE',
+      operationId: 'op-123', stage: 'candidate_claim_revalidation', machineResult: 'INCONCLUSIVE', machineOutcome: 'partial',
+      evidence: 'src-a293@p4', rationale: 'Thiếu dấu ± trong PDF nguồn.'
+    }
+  };
+  const flow: any = {
+    id: 'p4-flow', school: 'Trường A', exam: 'Học liệu Toán 9', subject: 'Toán', grade: 9, academicYear: 2027,
+    sourceReference: '', revision: 11, approvedAt: null, publishedAt: null, history: Array.from({ length: 11 }, () => ({ lessons: [lesson] })),
+    review: {
+      lessonCount: 5, skillCount: 20, uniqueReferenceCount: 1,
+      claimTotal: 32, claimAutoChecked: 31, claimResolved: 0, claimNeedsReview: 1, claimBlocking: 0,
+      citationTotal: 5, citationAutoChecked: 5, citationResolved: 0, citationAccepted: 0, citationNeedsReview: 0, citationBlocking: 0,
+      nonSourceCount: 0, unresolvedExceptionCount: 1, blockingCount: 0,
+      regulationApplicable: false, regulationSatisfied: true, canApprove: false, canPublish: false,
+      requiredHumanDecisionCount: 1, requiredHumanDecisionGroupCount: 1, advisoryCount: 0,
+      exceptions: [exc], exceptionGroups: [exc], technicalFailures: [],
+      canResumeValidation: false,
+      resumeValidationReason: 'Không còn tác vụ kiểm định tự động hữu ích; các mục còn lại cần Quản lý học thuật quyết định.',
+      functionalRestrictions: [{
+        kind: 'SECURITY_RESTRICTION', code: 'DISABLED', lessonId: 'exc-lesson', lessonTitle: lesson.title,
+        reference: 'blk_int/DISABLED', message: 'Widget HTML tương tác đã tắt để bảo vệ phiên làm việc.', blocking: false
+      }],
+      optionalRecommendations: [{
+        kind: 'NAMING_RECOMMENDATION', code: 'AMBIGUOUS_SKILL', lessonId: 'exc-lesson', lessonTitle: lesson.title,
+        reference: 'lesson/AMBIGUOUS_SKILL', message: 'Kỹ năng là cụm danh từ rõ nghĩa và đã có mục tiêu đo lường được.'
+      }],
+      metadataNotices: [{
+        kind: 'STALE_NON_REQUIRED_BINDING', code: 'EQUATION', lessonId: '', lessonTitle: '',
+        reference: 'src-c866', pdfPage: 2, message: 'Liên kết kiểm định cũ đã hết hiệu lực (stale).'
+      }]
+    }
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = url.split('/flow/')[1];
+    const data = path === '' ? [flow] : path === 'p4-flow' ? flow : [];
+    return new Response(JSON.stringify(data), { status: 200 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+  await screen.findByRole('option', { name: /Trường A/ });
+  await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'p4-flow');
+  await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
+
+  expect(screen.queryByRole('button', { name: 'Tiếp tục kiểm định tự động' })).toBeNull();
+  expect(await screen.findByText(/Không còn tác vụ kiểm định tự động hữu ích/)).toBeVisible();
+  expect(screen.getByText(/Lỗi kỹ thuật 0/)).toBeVisible();
+  expect(screen.getByText('Hạn chế chức năng và bảo mật (1)')).toBeVisible();
+  expect(screen.getByText('Khuyến nghị tùy chọn (1)')).toBeVisible();
+  expect(screen.getByText('Metadata nguồn và liên kết cũ hết hiệu lực (1)')).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: /blk_708/ }));
+  expect(screen.getByText(/Kiểm tra: 2²-5×2\+6 = 0/)).toBeVisible();
+  expect(screen.getByText(/Vì sao không thể tự động sửa/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Phê duyệt chương trình' }));
+  expect(screen.getByText(/Chưa thể phê duyệt vì:/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Phê duyệt và lưu bản nháp' })).toBeDisabled();
+});

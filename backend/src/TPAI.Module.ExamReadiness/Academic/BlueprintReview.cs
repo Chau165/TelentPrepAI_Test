@@ -30,6 +30,41 @@ public static class BlueprintReviewCategories
     public const string NonSource = "NON_SOURCE";
 }
 
+public static class ValidationDiagnosticKinds
+{
+    public const string Technical = "TECHNICAL";
+    public const string InsufficientEvidence = "INSUFFICIENT_EVIDENCE";
+    public const string AcademicRejected = "ACADEMIC_REJECTED";
+    public const string PreservationRejected = "PRESERVATION_REJECTED";
+    public const string CoverageRegression = "COVERAGE_REGRESSION";
+}
+
+public sealed record ClassifiedDiagnostic(
+    string Raw,
+    string? BlockId,
+    string Kind,
+    string? OperationId = null,
+    string? Stage = null,
+    string? MachineResult = null,
+    string? MachineOutcome = null,
+    string? Evidence = null,
+    string? Rationale = null)
+{
+    public bool IsTechnical => Kind == ValidationDiagnosticKinds.Technical;
+}
+
+public sealed record ReviewNoteItem(
+    string Kind,
+    string Code,
+    Guid LessonId,
+    string LessonTitle,
+    string Reference,
+    string Message,
+    string? BlockId = null,
+    int? PdfPage = null,
+    bool Blocking = false,
+    string? Provenance = null);
+
 public sealed record ReviewExceptionItem(
     string Kind,
     Guid LessonId,
@@ -47,6 +82,11 @@ public sealed record ReviewExceptionItem(
     public string[] RelatedChecks { get; init; } = [];
     public Guid? SourceId { get; init; }
     public string[] CandidateBlockIds { get; init; } = [];
+    public string? Disposition { get; init; }
+    public string? Provenance { get; init; }
+    public bool ExhaustedRecovery { get; init; }
+    public ClassifiedDiagnostic? CandidateRejection { get; init; }
+    public string? EvidenceNote { get; init; }
 }
 
 public sealed record BlueprintReviewSummary(
@@ -77,6 +117,12 @@ public sealed record BlueprintReviewSummary(
 {
     public ReviewExceptionItem[] ExceptionGroups { get; init; } = [];
     public string[] TechnicalFailures { get; init; } = [];
+    public ClassifiedDiagnostic[] CandidateRejections { get; init; } = [];
+    public ReviewNoteItem[] OptionalRecommendations { get; init; } = [];
+    public ReviewNoteItem[] FunctionalRestrictions { get; init; } = [];
+    public ReviewNoteItem[] MetadataNotices { get; init; } = [];
+    public bool CanResumeValidation { get; init; }
+    public string? ResumeValidationReason { get; init; }
     public int RawFindingCount { get; init; }
     public int AutomaticallyResolvedClaimCount { get; init; }
     public int RequiredHumanDecisionGroupCount { get; init; }
@@ -255,6 +301,86 @@ public static partial class BlueprintReviewPolicy
         catch (AcademicValidationException) { return false; }
     }
 
+    [GeneratedRegex(@"^([^:\s]+):\s*(.+)$", RegexOptions.Singleline)]
+    private static partial Regex DiagnosticPrefixRegex();
+
+    [GeneratedRegex(@"\[(?:op=(?<op>[0-9a-fA-F-]+);\s*)?stage=(?<stage>[^;\]]+);\s*classification=(?<cls>[^;\]]+)(?:;\s*result=(?<res>[^;\]]+))?(?:;\s*outcome=(?<out>[^;\]]+))?(?:;\s*evidence=(?<ev>[^;\]]+))?(?:;\s*rationale=(?<rat>.*))?\]\s*$", RegexOptions.Singleline)]
+    private static partial Regex StructuredDiagnosticRegex();
+
+    [GeneratedRegex(@"(?i)(?:thay\s+(?:từng\s+)?nghiệm|substitution).{0,80}(?:không\s+(?:được\s+)?(?:nêu|minh\s+họa)|not\s+(?:stated|shown|illustrated|mentioned))")]
+    private static partial Regex MissingSubstitutionClaimRegex();
+
+    [GeneratedRegex(@"(?i)kiểm\s+tra\s*:\s*[^\r\n.]+=\s*0[^\r\n]*")]
+    private static partial Regex SubstitutionCheckSnippetRegex();
+
+    [GeneratedRegex(@"(?i)(?:nguồn\s+thực\s+tế\s+và\s+giới\s+hạn\s+sử\s+dụng|tài\s+liệu\s+tham\s+khảo|nguồn\s+tham\s+khảo|giới\s+hạn\s+sử\s+dụng)")]
+    private static partial Regex SourceMetadataHeadingRegex();
+
+    public static ClassifiedDiagnostic ClassifyDiagnostic(string raw)
+    {
+        var text = raw ?? "";
+        string? blockId = null;
+        var message = text;
+        var prefix = DiagnosticPrefixRegex().Match(text);
+        if (prefix.Success)
+        {
+            blockId = prefix.Groups[1].Value;
+            message = prefix.Groups[2].Value;
+        }
+        var structured = StructuredDiagnosticRegex().Match(text);
+        if (structured.Success)
+        {
+            var cls = structured.Groups["cls"].Value.Trim();
+            var kind = cls switch
+            {
+                "insufficient_evidence" => ValidationDiagnosticKinds.InsufficientEvidence,
+                "academic" => ValidationDiagnosticKinds.AcademicRejected,
+                "preservation_rejected" => ValidationDiagnosticKinds.PreservationRejected,
+                "coverage_regression" => ValidationDiagnosticKinds.CoverageRegression,
+                _ => ValidationDiagnosticKinds.Technical
+            };
+            return new ClassifiedDiagnostic(
+                Raw: text,
+                BlockId: blockId,
+                Kind: kind,
+                OperationId: NullIfEmpty(structured.Groups["op"].Value),
+                Stage: NullIfEmpty(structured.Groups["stage"].Value),
+                MachineResult: NullIfEmpty(structured.Groups["res"].Value),
+                MachineOutcome: NullIfEmpty(structured.Groups["out"].Value),
+                Evidence: NullIfEmpty(structured.Groups["ev"].Value),
+                Rationale: NullIfEmpty(structured.Groups["rat"].Value));
+        }
+        // Narrow backward-compatibility for exact pre-Phase-4 preservation/coverage rejections.
+        if (message.Equals("localized partial candidate rejected because it did not preserve original teaching; original block remains authoritative", StringComparison.Ordinal))
+            return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.PreservationRejected, Stage: "candidate_preservation");
+        if (message.Equals("localized candidate invalidated a dependent source-coverage record; original block remains authoritative", StringComparison.Ordinal))
+            return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.CoverageRegression, Stage: "candidate_coverage_regression");
+        if (message.Equals("figure candidate rejected because SVG failed safe static allowlist or content preservation; original block remains authoritative", StringComparison.Ordinal))
+            return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.PreservationRejected, Stage: "figure_candidate_safety");
+        return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.Technical);
+    }
+
+    public static bool IsTechnicalDiagnostic(string raw) => ClassifyDiagnostic(raw).IsTechnical;
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? BuildCandidateEvidenceNote(BlueprintClaimEvidence claim, ClassifiedDiagnostic? rejection)
+    {
+        if (rejection?.Rationale is not { Length: > 0 } rationale) return null;
+        if (!MissingSubstitutionClaimRegex().IsMatch(rationale)) return null;
+        foreach (var pointer in claim.EvidencePointers.Where(p => p.Kind == "PDF_PAGE" && p.PdfPage is > 0 && !string.IsNullOrWhiteSpace(p.Quote)))
+        {
+            var check = SubstitutionCheckSnippetRegex().Match(pointer.Quote!);
+            if (check.Success)
+            {
+                return $"Lưu ý đối chiếu bằng chứng: lý do từ chối ứng viên cho rằng PDF nguồn không minh họa bước thay nghiệm kiểm tra, " +
+                       $"nhưng bằng chứng đã gắn ({pointer.Reference}, trang PDF {pointer.PdfPage}) thực tế có \"{check.Value.Trim()}\". " +
+                       "Nhận định vẫn giữ INCONCLUSIVE vì các ý khác (như công thức nghiệm tổng quát và quy tắc giữ dấu ±) chưa được nêu tường minh trong PDF nguồn.";
+            }
+        }
+        return null;
+    }
+
     public static BlueprintReviewSummary Build(
         BlueprintLesson[] rows,
         BlueprintRuleSourceEvidence? ruleSource,
@@ -264,6 +390,10 @@ public static partial class BlueprintReviewPolicy
         bool provenanceV2 = true)
     {
         var exceptions = new List<ReviewExceptionItem>();
+        var optionalRecommendations = new List<ReviewNoteItem>();
+        var functionalRestrictions = new List<ReviewNoteItem>();
+        var metadataNotices = new List<ReviewNoteItem>();
+        var allClassifiedDiagnostics = new List<ClassifiedDiagnostic>();
         // Legacy coverage targets are stored per lesson but describe one source
         // item; group them by verified identity so the same target is not
         // counted once per lesson.
@@ -272,9 +402,24 @@ public static partial class BlueprintReviewPolicy
         var skills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int claimTotal = 0, claimAuto = 0, claimResolved = 0, claimNeeds = 0, claimBlocking = 0;
         int citationTotal = 0, citationAuto = 0, citationResolved = 0, citationAccepted = 0, citationNeeds = 0, citationBlocking = 0, nonSource = 0;
+        string? resumeReason = null;
 
         foreach (var lesson in rows)
         {
+            var classifiedDiagnostics = lesson.AutomaticValidationDiagnostics
+                .Distinct(StringComparer.Ordinal)
+                .Select(ClassifyDiagnostic)
+                .ToArray();
+            allClassifiedDiagnostics.AddRange(classifiedDiagnostics);
+            var technicalBlockIds = classifiedDiagnostics
+                .Where(d => d.IsTechnical && d.BlockId is { Length: > 0 })
+                .Select(d => d.BlockId!)
+                .ToHashSet(StringComparer.Ordinal);
+            var rejectionByBlock = classifiedDiagnostics
+                .Where(d => !d.IsTechnical && d.BlockId is { Length: > 0 })
+                .GroupBy(d => d.BlockId!, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+
             foreach (var skill in BlueprintBook.SkillsForLesson(lesson))
                 if (!string.IsNullOrWhiteSpace(skill.Name))
                     skills.Add($"{lesson.Domain.Trim()}|{lesson.Topic.Trim()}|{skill.Name.Trim()}");
@@ -296,33 +441,36 @@ public static partial class BlueprintReviewPolicy
             if (structureMissing.Count > 0)
                 exceptions.Add(new("STRUCTURE", lesson.Id, lesson.Title, lesson.Title,
                     BlueprintReviewCategories.Blocking, "Thiếu cấu trúc bắt buộc: " + string.Join(", ", structureMissing) + ".",
-                    SourceFile: lesson.File));
+                    SourceFile: lesson.File) { Disposition = "ACADEMIC_DECISION" });
             else if (lesson.SchemaVersion > 0 && (lesson.TaxonomyStatus != "APPROVED"
                      || lesson.TaxonomyReviewedBy is null || lesson.TaxonomyReviewedAt is null
                      || string.IsNullOrWhiteSpace(lesson.TaxonomyReviewNote)))
                 exceptions.Add(new("TAXONOMY", lesson.Id, lesson.Title, lesson.Title,
                     BlueprintReviewCategories.NeedsReview,
                     "Taxonomy chưa có xác nhận riêng từng bài; quyết định này được bao hàm khi Quản lý học thuật phê duyệt toàn chương trình.",
-                    SourceFile: lesson.File));
+                    SourceFile: lesson.File) { Disposition = "ADVISORY" });
 
             if (lesson.SkillPrerequisiteProposals.Any(p => p.Status != "APPROVED"))
                 exceptions.Add(new("PREREQUISITE", lesson.Id, lesson.Title, lesson.Title,
                     BlueprintReviewCategories.NeedsReview,
                     "Còn đề xuất liên kết tiên quyết giữa kỹ năng chưa được xác nhận riêng; chỉ liên kết đã xác nhận mới được áp dụng khi phê duyệt.",
-                    SourceFile: lesson.File));
+                    SourceFile: lesson.File) { Disposition = "ADVISORY" });
 
             foreach (var item in lesson.Coverage)
             {
                 if (item.State == "COVERED") continue;
                 var category = item.State == "BLOCKED"
                     ? BlueprintReviewCategories.Blocking : BlueprintReviewCategories.NeedsReview;
-                var candidate = new ReviewExceptionItem("COVERAGE", Guid.Empty, "", item.Label,
+                var isMetadata = category != BlueprintReviewCategories.Blocking && SourceMetadataHeadingRegex().IsMatch(item.Label ?? "");
+                var candidate = new ReviewExceptionItem("COVERAGE", Guid.Empty, "", item.Label ?? "",
                     category,
                     category == BlueprintReviewCategories.Blocking
                         ? "Mục độ phủ bị đánh giá mâu thuẫn hoặc sai so với nguồn."
-                        : "Mục độ phủ chưa được đánh giá đầy đủ ba chiều đối chiếu nguồn, giảng dạy và tính đúng học thuật.",
+                        : isMetadata
+                            ? "Thông tin nguồn tham khảo và giới hạn sử dụng (metadata), không bắt buộc đưa vào bài học sinh viên."
+                            : "Mục độ phủ chưa được đánh giá đầy đủ ba chiều đối chiếu nguồn, giảng dạy và tính đúng học thuật.",
                     PdfPage: item.PdfPage, Excerpt: item.Excerpt, SourceFile: lesson.File)
-                    { SourceId = lesson.SourceId, CandidateBlockIds = item.Blocks };
+                    { SourceId = lesson.SourceId, CandidateBlockIds = item.Blocks, Disposition = isMetadata ? "METADATA" : "ADVISORY" };
                 var key = $"{lesson.SourceId}|{item.PdfPage}|{item.Label}|{item.Excerpt}";
                 if (!coverageByKey.TryGetValue(key, out var existing)
                     || existing.Category != BlueprintReviewCategories.Blocking && category == BlueprintReviewCategories.Blocking)
@@ -332,10 +480,19 @@ public static partial class BlueprintReviewPolicy
             foreach (var claim in claimsForLesson)
             {
                 claimTotal++;
+                var block = lesson.Blocks.FirstOrDefault(b => b.Id == claim.BlockId);
                 if (claim.MachineResult != "INCORRECT" && claim.ReviewerDecision != "CONTRADICTED" &&
                     !AcademicAutoValidator.ValidRecord(claim) &&
-                    lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(claim.BlockId + ":", StringComparison.Ordinal)))
-                    continue; // A provider/transport failure is a system diagnostic, not a human academic decision.
+                    technicalBlockIds.Contains(claim.BlockId))
+                    continue; // A provider/transport/persistence failure is a system diagnostic, not a human academic decision.
+                if (resumeReason is null && !technicalBlockIds.Contains(claim.BlockId) &&
+                    !rejectionByBlock.ContainsKey(claim.BlockId))
+                {
+                    if (claim.MachineResult == "NOT_RUN" && claim.ReviewerDecision == "UNREVIEWED")
+                        resumeReason = "Còn nội dung chưa chạy kiểm định tự động.";
+                    else if (AcademicAutoValidator.HasDeterministicAutoRepair(rows, lesson, block, claim))
+                        resumeReason = "Phát hiện nội dung có thể thử sửa cục bộ và kiểm định lại tự động.";
+                }
                 var blockIssues = issuesByBlock.TryGetValue(claim.BlockId, out var found) ? found : null;
                 var (category, reason) = ClassifyClaim(claim, blockIssues);
                 switch (category)
@@ -348,10 +505,20 @@ public static partial class BlueprintReviewPolicy
                 if (category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking)
                 {
                     var pointer = claim.EvidencePointers.FirstOrDefault(p => p.PdfPage is not null);
-                    exceptions.Add(new("CLAIM", lesson.Id, lesson.Title, claim.BlockId, category, reason,
+                    var rejection = rejectionByBlock.TryGetValue(claim.BlockId, out var foundRejection) ? foundRejection : null;
+                    var finalReason = rejection is not null
+                        ? reason + " Đã thử sửa cục bộ nhưng ứng viên không đạt kiểm định lại nên giữ nguyên bản gốc; cần Quản lý học thuật quyết định."
+                        : reason;
+                    exceptions.Add(new("CLAIM", lesson.Id, lesson.Title, claim.BlockId, category, finalReason,
                         BlockId: claim.BlockId, SourceFile: lesson.File, PdfPage: pointer?.PdfPage,
                         Excerpt: pointer?.Quote ?? claim.SourceExcerpt, ClaimText: claim.ClaimText,
-                        SourceReference: claim.SourceReference ?? lesson.File));
+                        SourceReference: claim.SourceReference ?? lesson.File)
+                    {
+                        Disposition = "ACADEMIC_DECISION",
+                        ExhaustedRecovery = rejection is not null,
+                        CandidateRejection = rejection,
+                        EvidenceNote = BuildCandidateEvidenceNote(claim, rejection)
+                    });
                 }
             }
 
@@ -371,7 +538,7 @@ public static partial class BlueprintReviewPolicy
                 }
                 if (category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking)
                     exceptions.Add(new("CITATION", lesson.Id, lesson.Title, citation.Text, category, reason,
-                        SourceFile: lesson.File, Excerpt: citation.Evidence));
+                        SourceFile: lesson.File, Excerpt: citation.Evidence) { Disposition = "ACADEMIC_DECISION" });
             }
 
             // Remaining quality issues: blockers block; review-level issues
@@ -379,7 +546,26 @@ public static partial class BlueprintReviewPolicy
             foreach (var issue in report.Issues)
             {
                 if (SubsumedQualityCodes.Contains(issue.Code)) continue;
-                if (issue.Severity != "BLOCKER" && lesson.AutomaticValidationDiagnostics.Any(d => d.StartsWith(issue.BlockId + ":", StringComparison.Ordinal))) continue;
+                if (issue.Severity == "INFO")
+                {
+                    if (issue.Code == "DISABLED")
+                        functionalRestrictions.Add(new("SECURITY_RESTRICTION", issue.Code, lesson.Id, lesson.Title,
+                            $"{issue.BlockId}/{issue.Code}",
+                            "Widget HTML tương tác đã tắt để bảo vệ phiên làm việc khỏi mã thực thi không tin cậy. Đây không phải lỗi học thuật, nhưng nội dung tương tác chưa được kiểm định chạy thật.",
+                            BlockId: issue.BlockId, Blocking: false));
+                    else if (issue.Code == "AMBIGUOUS_SKILL")
+                        optionalRecommendations.Add(new("NAMING_RECOMMENDATION", issue.Code, lesson.Id, lesson.Title,
+                            $"{issue.BlockId}/{issue.Code}",
+                            $"Kỹ năng \"{issue.Evidence}\" là cụm danh từ rõ nghĩa và đã có mục tiêu đo lường được; chỉ nên cân nhắc thêm động từ nếu muốn đồng nhất quy ước đặt tên.",
+                            BlockId: issue.BlockId));
+                    else if (issue.Code == "VISUAL")
+                        optionalRecommendations.Add(new("FIGURE_NOTE", issue.Code, lesson.Id, lesson.Title,
+                            $"{issue.BlockId}/{issue.Code}", issue.Evidence, BlockId: issue.BlockId,
+                            Provenance: issue.Evidence.Contains("khớp đoạn nguồn", StringComparison.OrdinalIgnoreCase)
+                                ? "SOURCE_FIGURE" : "VERIFIED_INTERNAL_ILLUSTRATION"));
+                    continue;
+                }
+                if (issue.Severity != "BLOCKER" && technicalBlockIds.Contains(issue.BlockId)) continue;
                 // A valid, source-bound semantic verdict resolves only the older
                 // text-match warning for the same block. Keep the underlying
                 // quality report and every independent or blocking issue intact.
@@ -390,12 +576,27 @@ public static partial class BlueprintReviewPolicy
                     AcademicAutoValidator.BoundTo(lesson, lesson.Blocks.FirstOrDefault(b => b.Id == issue.BlockId), verified) &&
                     (!issuesByBlock.TryGetValue(issue.BlockId, out var blockIssues) || blockIssues.All(i => i.Severity != "BLOCKER")))
                     continue;
+                var disposition = issue.Code switch
+                {
+                    "INTERACTIVE_REQUIRED_DISABLED" => "FUNCTIONAL_RESTRICTION",
+                    "UNSAFE_FIGURE" or "FIGURE_RENDER_UNSUPPORTED" or "CHART" or "CHART_UNSAFE" or "CHART_UNSUPPORTED" or "CHART_MATH_MISMATCH" or "CHART_RENDER_LIMIT" => "RENDER_SECURITY_DEFECT",
+                    "VISUAL" => "INTERNAL_ILLUSTRATION",
+                    _ => "ACADEMIC_DECISION"
+                };
+                if (issue.Code == "INTERACTIVE_REQUIRED_DISABLED")
+                    functionalRestrictions.Add(new("FUNCTIONAL_RESTRICTION", issue.Code, lesson.Id, lesson.Title,
+                        $"{issue.BlockId}/{issue.Code}", issue.Evidence, BlockId: issue.BlockId, Blocking: true));
+                if (resumeReason is null && issue.Code == "FIGURE_RENDER_UNSUPPORTED" &&
+                    !technicalBlockIds.Contains(issue.BlockId) && !rejectionByBlock.ContainsKey(issue.BlockId))
+                    resumeReason = "Còn hình SVG chưa đạt danh sách an toàn có thể thử sửa tự động.";
                 if (issue.Severity == "BLOCKER")
                     exceptions.Add(new("QUALITY", lesson.Id, lesson.Title, $"{issue.BlockId}/{issue.Code}",
-                        BlueprintReviewCategories.Blocking, issue.Evidence, BlockId: issue.BlockId, SourceFile: lesson.File));
+                        BlueprintReviewCategories.Blocking, issue.Evidence, BlockId: issue.BlockId, SourceFile: lesson.File)
+                        { Disposition = disposition, Provenance = disposition == "INTERNAL_ILLUSTRATION" ? "INTERNAL_ILLUSTRATION" : null });
                 else if (issue.Severity == "REVIEW" && lesson.Resolution is null)
                     exceptions.Add(new("QUALITY", lesson.Id, lesson.Title, $"{issue.BlockId}/{issue.Code}",
-                        BlueprintReviewCategories.NeedsReview, issue.Evidence, BlockId: issue.BlockId, SourceFile: lesson.File));
+                        BlueprintReviewCategories.NeedsReview, issue.Evidence, BlockId: issue.BlockId, SourceFile: lesson.File)
+                        { Disposition = disposition, Provenance = disposition == "INTERNAL_ILLUSTRATION" ? "INTERNAL_ILLUSTRATION" : null });
             }
         }
 
@@ -403,22 +604,35 @@ public static partial class BlueprintReviewPolicy
         foreach (var source in rows.Where(r => r.SourceManifest is not null).GroupBy(r => r.SourceId))
         {
             var first = source.First();
-            var manifest = first.SourceManifest!.Evaluate(source.ToArray());
-            foreach (var item in manifest.Items.Where(i => i.ContentType is "EXERCISE" or "ANSWER" or "OBJECTIVE" or "EXAMPLE" &&
-                         i.State != SourceCoverageManifest.Covered && i.State != SourceCoverageManifest.IntentionallyExcluded))
+            var cohortLessons = source.ToArray();
+            var manifest = first.SourceManifest!.Evaluate(cohortLessons);
+            foreach (var item in manifest.Items)
             {
-                // Candidate text matches do not establish which lesson owns an obligation.
-                // A unique, independently bound claim pointer can establish a relation;
-                // otherwise keep the finding at document level.
-                var related = source.Where(lesson => BlueprintBook.ClaimsForReview(lesson).Any(claim =>
-                    AcademicAutoValidator.ValidRecord(claim) &&
-                    AcademicAutoValidator.BoundTo(lesson, lesson.Blocks.FirstOrDefault(b => b.Id == claim.BlockId), claim) &&
-                    claim.EvidencePointers.Any(p => p.Reference == item.ItemId && p.PdfPage == item.PdfPage))).ToArray();
-                var owner = related.Length == 1 ? related[0] : null;
-                exceptions.Add(new("SOURCE_COVERAGE", owner?.Id ?? Guid.Empty, owner?.Title ?? "", item.ItemId,
-                    BlueprintReviewCategories.NeedsReview, $"Nghĩa vụ {item.ContentType}: {item.State}. Chưa xác lập đầy đủ độ phủ giảng dạy và tính đúng.",
-                    SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText)
-                    { SourceId = source.Key, CandidateBlockIds = item.CoveredByBlockIds });
+                var isRequiredObligation = item.ContentType is "EXERCISE" or "ANSWER" or "OBJECTIVE" or "EXAMPLE";
+                if (isRequiredObligation &&
+                    item.State != SourceCoverageManifest.Covered && item.State != SourceCoverageManifest.IntentionallyExcluded)
+                {
+                    // Candidate text matches do not establish which lesson owns an obligation.
+                    // A unique, independently bound claim pointer can establish a relation;
+                    // otherwise keep the finding at document level.
+                    var related = cohortLessons.Where(lesson => BlueprintBook.ClaimsForReview(lesson).Any(claim =>
+                        AcademicAutoValidator.ValidRecord(claim) &&
+                        AcademicAutoValidator.BoundTo(lesson, lesson.Blocks.FirstOrDefault(b => b.Id == claim.BlockId), claim) &&
+                        claim.EvidencePointers.Any(p => p.Reference == item.ItemId && p.PdfPage == item.PdfPage))).ToArray();
+                    var owner = related.Length == 1 ? related[0] : null;
+                    exceptions.Add(new("SOURCE_COVERAGE", owner?.Id ?? Guid.Empty, owner?.Title ?? "", item.ItemId,
+                        BlueprintReviewCategories.NeedsReview, $"Nghĩa vụ {item.ContentType}: {item.State}. Chưa xác lập đầy đủ độ phủ giảng dạy và tính đúng.",
+                        SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText)
+                        { SourceId = source.Key, CandidateBlockIds = item.CoveredByBlockIds, Disposition = "ACADEMIC_DECISION" });
+                }
+                else if (!isRequiredObligation && item.MachineVerification is { } staleMv &&
+                         !staleMv.Valid(item.RawText, cohortLessons))
+                {
+                    metadataNotices.Add(new("STALE_NON_REQUIRED_BINDING", item.ContentType, Guid.Empty, "",
+                        item.ItemId,
+                        $"Mục nguồn không bắt buộc ({item.ContentType}, trang PDF {item.PdfPage}) có liên kết kiểm định cũ đã hết hiệu lực (stale) do khối liên quan thay đổi. Bằng chứng cũ vẫn bị coi là không hợp lệ và không làm giả xác minh.",
+                        PdfPage: item.PdfPage, Provenance: "SOURCE_METADATA"));
+                }
             }
         }
 
@@ -428,7 +642,8 @@ public static partial class BlueprintReviewPolicy
         if (applicable && !satisfied)
             exceptions.Add(new("REGULATION", Guid.Empty, "", "Nguồn quy chế",
                 BlueprintReviewCategories.Blocking,
-                "Chương trình có căn cứ quy chế áp dụng nhưng chưa có rà soát nguồn quy chế hợp lệ."));
+                "Chương trình có căn cứ quy chế áp dụng nhưng chưa có rà soát nguồn quy chế hợp lệ.")
+                { Disposition = "ACADEMIC_DECISION" });
 
         var unresolved = exceptions.Where(e => e.Category is BlueprintReviewCategories.NeedsReview or BlueprintReviewCategories.Blocking).ToList();
         var blocking = unresolved.Where(e => e.Category == BlueprintReviewCategories.Blocking).ToList();
@@ -439,7 +654,13 @@ public static partial class BlueprintReviewPolicy
         var approvalBlockingExceptions = unresolved.Where(e =>
             e.Category == BlueprintReviewCategories.Blocking
             || (e.Category == BlueprintReviewCategories.NeedsReview && !approvalAdvisory.Contains(e.Kind))).ToList();
-        var technical = rows.SelectMany(r => r.AutomaticValidationDiagnostics).Distinct().ToArray();
+        var distinctDiagnostics = allClassifiedDiagnostics.DistinctBy(d => d.Raw).ToArray();
+        var technical = distinctDiagnostics.Where(d => d.IsTechnical).Select(d => d.Raw).ToArray();
+        var candidateRejections = distinctDiagnostics.Where(d => !d.IsTechnical).ToArray();
+        var canResume = rows.Length > 0 && (technical.Length > 0 || resumeReason is not null);
+        var effectiveResumeReason = technical.Length > 0
+            ? "Còn lỗi kỹ thuật kiểm định có thể tiếp tục chạy lại an toàn."
+            : resumeReason ?? "Không còn tác vụ kiểm định tự động hữu ích; các mục còn lại cần Quản lý học thuật quyết định.";
         var groups = unresolved.GroupBy(e => e.BlockId is { Length: > 0 }
             ? $"block:{e.LessonId}/{e.BlockId}" : $"{e.Kind}:{e.SourceFile}:{e.PdfPage}:{e.Reference}")
             .Select(g =>
@@ -477,9 +698,20 @@ public static partial class BlueprintReviewPolicy
             AdvisoryCount: unresolved.Count(e =>
                 e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
             Exceptions: unresolved)
-        { ExceptionGroups = groups, TechnicalFailures = technical, RawFindingCount = unresolved.Count,
-            AutomaticallyResolvedClaimCount = claimAuto, RequiredHumanDecisionGroupCount = groups.Count(e =>
-                e.Category == BlueprintReviewCategories.Blocking || !approvalAdvisory.Contains(e.Kind)) };
+        {
+            ExceptionGroups = groups,
+            TechnicalFailures = technical,
+            CandidateRejections = candidateRejections,
+            OptionalRecommendations = optionalRecommendations.ToArray(),
+            FunctionalRestrictions = functionalRestrictions.ToArray(),
+            MetadataNotices = metadataNotices.ToArray(),
+            CanResumeValidation = canResume,
+            ResumeValidationReason = effectiveResumeReason,
+            RawFindingCount = unresolved.Count,
+            AutomaticallyResolvedClaimCount = claimAuto,
+            RequiredHumanDecisionGroupCount = groups.Count(e =>
+                e.Category == BlueprintReviewCategories.Blocking || !approvalAdvisory.Contains(e.Kind))
+        };
     }
 
     /// <summary>Authoritative server gate for program approval / publication.</summary>

@@ -77,6 +77,8 @@ type ClaimEvidence = {
   blockId: string;
   claimText: string;
   machineResult: string;
+  machineOutcome?: string | null;
+  machineRationale?: string | null;
   reviewerDecision: string;
   sourceId: string;
   sourceReference: string | null;
@@ -95,6 +97,30 @@ type ClaimEvidence = {
   evidencePointers?: { kind: string; reference: string; pdfPage?: number | null; blockId?: string | null }[];
   reviewHistory?: { reviewedAt: string; reviewer?: string | null; decision: string; note?: string | null; origin: string; verificationStatus: string }[];
 };
+type ClassifiedDiagnostic = {
+  raw: string;
+  blockId?: string | null;
+  kind: string;
+  operationId?: string | null;
+  stage?: string | null;
+  machineResult?: string | null;
+  machineOutcome?: string | null;
+  evidence?: string | null;
+  rationale?: string | null;
+  isTechnical?: boolean;
+};
+type ReviewNoteItem = {
+  kind: string;
+  code: string;
+  lessonId: string;
+  lessonTitle: string;
+  reference: string;
+  message: string;
+  blockId?: string | null;
+  pdfPage?: number | null;
+  blocking?: boolean;
+  provenance?: string | null;
+};
 type ReviewExceptionItem = {
   kind: string;
   lessonId: string;
@@ -111,6 +137,11 @@ type ReviewExceptionItem = {
   relatedChecks?: string[];
   sourceId?: string | null;
   candidateBlockIds?: string[];
+  disposition?: string | null;
+  provenance?: string | null;
+  exhaustedRecovery?: boolean;
+  candidateRejection?: ClassifiedDiagnostic | null;
+  evidenceNote?: string | null;
 };
 type ReviewSummaryData = {
   lessonCount: number;
@@ -140,6 +171,12 @@ type ReviewSummaryData = {
   exceptions: ReviewExceptionItem[];
   exceptionGroups?: ReviewExceptionItem[];
   technicalFailures?: string[];
+  candidateRejections?: ClassifiedDiagnostic[];
+  optionalRecommendations?: ReviewNoteItem[];
+  functionalRestrictions?: ReviewNoteItem[];
+  metadataNotices?: ReviewNoteItem[];
+  canResumeValidation?: boolean;
+  resumeValidationReason?: string | null;
 };
 type Summary = {
   id: string;
@@ -442,8 +479,25 @@ function ReviewWorkspace(props: {
   });
   const kindLabel = (kind: string) => ({
     TAXONOMY: 'Taxonomy', COVERAGE: 'Độ phủ', PREREQUISITE: 'Tiên quyết', CLAIM: 'Nội dung',
-    CITATION: 'Trích dẫn', QUALITY: 'Kiểm định', STRUCTURE: 'Cấu trúc', REGULATION: 'Quy chế'
+    CITATION: 'Trích dẫn', QUALITY: 'Kiểm định', STRUCTURE: 'Cấu trúc', REGULATION: 'Quy chế',
+    SOURCE_COVERAGE: 'Nghĩa vụ nguồn'
   }[kind] ?? kind);
+  const dispositionLabel = (item: ReviewExceptionItem) => ({
+    INTERNAL_ILLUSTRATION: 'Hình minh họa nội bộ',
+    RENDER_SECURITY_DEFECT: 'Lỗi hiển thị / bảo mật',
+    FUNCTIONAL_RESTRICTION: 'Hạn chế chức năng bắt buộc',
+    METADATA: 'Metadata nguồn',
+    ADVISORY: 'Lưu ý bao hàm'
+  }[item.disposition ?? ''] ?? (item.exhaustedRecovery ? 'Đã thử tự sửa — chờ quyết định' : ''));
+  const functionalRestrictions = review.functionalRestrictions ?? [];
+  const optionalRecommendations = review.optionalRecommendations ?? [];
+  const metadataNotices = review.metadataNotices ?? [];
+  const canResumeFromBackend = review.canResumeValidation;
+  const shouldShowHeaderResume = !review.technicalFailures?.length && !flow.approvedAt && !flow.publishedAt && (
+    canResumeFromBackend !== undefined
+      ? canResumeFromBackend
+      : (review.claimNeedsReview > 0 || review.exceptions.some((e) => e.kind === 'QUALITY' && e.reference.endsWith('/FOREIGN_SCRIPT')))
+  );
   const selected = sorted.find((item) => keyOf(item) === props.exceptionKey);
   const selectedLesson = selected ? rows.find((r) => r.id === selected.lessonId) : undefined;
   const documentSource = selected?.sourceId ? rows.find((r) => r.sourceId === selected.sourceId) : undefined;
@@ -497,16 +551,27 @@ function ReviewWorkspace(props: {
           <small>Phiên bản {flow.revision} · {status(flow)}</small>
         </div>
         <div className="bp-actions">
+          {shouldShowHeaderResume && (
+              <Button variant="secondary" disabled={props.resumePending}
+                onClick={() => props.resumeValidation()}>Tiếp tục kiểm định tự động</Button>
+          )}
           <Button variant="secondary" onClick={() => props.setTab('materials')}>Xem học liệu</Button>
           <Button onClick={props.goApprove}>Phê duyệt chương trình</Button>
         </div>
       </div>
+      {canResumeFromBackend === false && !flow.approvedAt && !flow.publishedAt && review.resumeValidationReason && (
+        <p className="bp-muted-note" role="note">{review.resumeValidationReason}</p>
+      )}
       <p>
         {review.lessonCount} bài học · {review.skillCount} kỹ năng · {review.uniqueReferenceCount} tham chiếu duy nhất ·{' '}
         Nội dung tự kiểm định {review.claimAutoChecked} · Trích dẫn khớp nguồn {review.citationAutoChecked} · Cần rà soát {review.claimNeedsReview + review.citationNeedsReview} ·{' '}
+        Lỗi kỹ thuật {review.technicalFailures?.length ?? 0} ·{' '}
         Lỗi chặn {review.exceptions.filter((e) => e.category === 'BLOCKING').length} ·{' '}
         Đã xử lý thủ công {review.claimResolved + review.citationResolved + review.citationAccepted} ·{' '}
         Quyết định bắt buộc của bạn: {requiredDecisions} · Lưu ý bao hàm khi phê duyệt: {advisoryCount}
+        {(functionalRestrictions.length > 0 || optionalRecommendations.length > 0 || metadataNotices.length > 0) && (
+          <> · Hạn chế bảo mật/chức năng: {functionalRestrictions.length} · Khuyến nghị tùy chọn: {optionalRecommendations.length} · Metadata nguồn/liên kết cũ: {metadataNotices.length}</>
+        )}
       </p>
       <div className="bp-progress-track" role="progressbar" aria-label="Tiến độ kiểm định nội dung" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="bp-progress-fill" style={{ width: `${percent}%` }} />
@@ -594,6 +659,7 @@ function ReviewWorkspace(props: {
                       onClick={() => props.selectException(item)}
                     >
                       <strong>{categoryLabel(item.category)}</strong> · {item.lessonTitle || 'Chương trình'} · {item.reference}
+                      {dispositionLabel(item) && <span className="bp-chip">{dispositionLabel(item)}</span>}
                       <br /><small>{item.reason}</small>
                     </button>
                   </div>
@@ -664,14 +730,35 @@ function ReviewWorkspace(props: {
                     <p>{selected.reference}</p>
                   )}
                   <p><small>Lý do xếp ngoại lệ: {selected.reason}</small></p>
+                  {selected.evidenceNote && (
+                    <p role="note" className="bp-info-note">{selected.evidenceNote}</p>
+                  )}
                   {(selected.relatedChecks?.length ?? 0) > 1 && <details><summary>Các kiểm tra trong nhóm ({selected.relatedChecks!.length})</summary>
                     {selected.relatedChecks!.map((check, i) => <p key={i}>{check}</p>)}
                   </details>}
                   {selectedClaim && (
                     <p><small>
-                      Kiểm tra máy: {selectedClaim.machineResult} · Nguồn gốc: {selectedClaim.origin} · Xác minh: {selectedClaim.verificationStatus || 'UNREVIEWED'}
+                      Kiểm tra máy: {selectedClaim.machineResult}{selectedClaim.machineOutcome ? ` (${selectedClaim.machineOutcome})` : ''} · Nguồn gốc: {selectedClaim.origin} · Xác minh: {selectedClaim.verificationStatus || 'UNREVIEWED'}
                       {(selectedClaim.evidencePointers ?? []).length > 0 ? ` · Bằng chứng: ${selectedClaim.evidencePointers!.map((p) => `${p.kind} ${p.reference}${p.pdfPage ? ` (PDF trang ${p.pdfPage})` : ''}`).join('; ')}` : ''}
                     </small></p>
+                  )}
+                  {selectedClaim?.machineRationale && (
+                    <details open><summary>Nhận định của bộ kiểm định độc lập</summary>
+                      <p>{selectedClaim.machineRationale}</p>
+                    </details>
+                  )}
+                  {selected.candidateRejection && (
+                    <details><summary>Vì sao không thể tự động sửa (lần thử trước)</summary>
+                      <p><small>
+                        Phân loại: {selected.candidateRejection.kind}
+                        {selected.candidateRejection.stage ? ` · Giai đoạn: ${selected.candidateRejection.stage}` : ''}
+                        {selected.candidateRejection.operationId ? ` · Mã thao tác: ${selected.candidateRejection.operationId}` : ''}
+                        {selected.candidateRejection.machineResult ? ` · Kết quả ứng viên: ${selected.candidateRejection.machineResult}` : ''}
+                        {selected.candidateRejection.machineOutcome ? ` (${selected.candidateRejection.machineOutcome})` : ''}
+                      </small></p>
+                      {selected.candidateRejection.evidence && <p><small>Bằng chứng ứng viên: {selected.candidateRejection.evidence}</small></p>}
+                      {selected.candidateRejection.rationale && <p>{selected.candidateRejection.rationale}</p>}
+                    </details>
                   )}
                 </div>
               </div>
@@ -732,6 +819,39 @@ function ReviewWorkspace(props: {
                 <p role="alert">Mục này bị chặn học thuật: ghi chú không thể biến nó thành đạt. Hãy sửa nội dung, tạo lại khối/bài liên quan, hoặc bổ sung bằng chứng nguồn thật rồi rà soát lại.</p>
               )}
             </section>
+          )}
+          {functionalRestrictions.length > 0 && (
+            <details>
+              <summary>Hạn chế chức năng và bảo mật ({functionalRestrictions.length})</summary>
+              <p>Các hạn chế bảo mật tùy chọn không phải lỗi học thuật và không tự động bật thực thi mã HTML/JS.</p>
+              <ul>{functionalRestrictions.map((note, i) => (
+                <li key={`${note.reference}-${i}`}>
+                  <strong>{note.blocking ? 'Chặn chức năng' : 'Tùy chọn / đã tắt bảo mật'}</strong> · {note.lessonTitle} · {note.reference}: {note.message}
+                </li>
+              ))}</ul>
+            </details>
+          )}
+          {optionalRecommendations.length > 0 && (
+            <details>
+              <summary>Khuyến nghị tùy chọn ({optionalRecommendations.length})</summary>
+              <p>Các gợi ý này không chặn phê duyệt và được giữ riêng khỏi hàng đợi quyết định bắt buộc.</p>
+              <ul>{optionalRecommendations.map((note, i) => (
+                <li key={`${note.reference}-${i}`}>
+                  {note.lessonTitle} · {note.reference}: {note.message}
+                </li>
+              ))}</ul>
+            </details>
+          )}
+          {metadataNotices.length > 0 && (
+            <details>
+              <summary>Metadata nguồn và liên kết cũ hết hiệu lực ({metadataNotices.length})</summary>
+              <p>Các mục nguồn không bắt buộc; bằng chứng cũ đã stale vẫn bị coi là không hợp lệ và không làm giả xác minh.</p>
+              <ul>{metadataNotices.map((note, i) => (
+                <li key={`${note.reference}-${i}`}>
+                  {note.code}{note.pdfPage != null ? ` · PDF trang ${note.pdfPage}` : ''} · {note.reference}: {note.message}
+                </li>
+              ))}</ul>
+            </details>
           )}
           <section>
             <button className="bp-result" aria-expanded={props.showResolved} onClick={() => props.setShowResolved(!props.showResolved)}>
@@ -1898,7 +2018,24 @@ export function BlueprintPage() {
                   />
                 </label>
                 {!canApproveProgram && effectiveReview && (
-                  <p role="alert">Chưa thể phê duyệt: còn lỗi chặn hoặc ngoại lệ cần rà soát chưa xử lý ở trên{(effectiveReview.regulationApplicable && !effectiveReview.regulationSatisfied) ? ' hoặc chưa hoàn tất rà soát nguồn quy chế' : ''}.</p>
+                  <div role="alert">
+                    <p><strong>Chưa thể phê duyệt vì:</strong></p>
+                    <ul>
+                      {(effectiveReview.technicalFailures?.length ?? 0) > 0 && (
+                        <li>Còn {effectiveReview.technicalFailures!.length} lỗi kỹ thuật hệ thống cần xử lý.</li>
+                      )}
+                      {effectiveReview.exceptions.filter((e) => e.category === 'BLOCKING').length > 0 && (
+                        <li>Còn {effectiveReview.exceptions.filter((e) => e.category === 'BLOCKING').length} lỗi chặn học thuật hoặc chức năng bắt buộc.</li>
+                      )}
+                      {effectiveReview.exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && !['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind)).length > 0 && (
+                        <li>Còn {effectiveReview.exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && !['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind)).length} phát hiện bắt buộc cần Quản lý học thuật rà soát.</li>
+                      )}
+                      {effectiveReview.regulationApplicable && !effectiveReview.regulationSatisfied && (
+                        <li>Chưa hoàn tất rà soát nguồn quy chế áp dụng.</li>
+                      )}
+                    </ul>
+                    <p><small>Các khuyến nghị tùy chọn và widget tương tác tùy chọn đã tắt vì bảo mật không tự động chặn phê duyệt.</small></p>
+                  </div>
                 )}
                 <p>Phê duyệt chương trình ở phiên bản hiện tại sẽ bao hàm các xác nhận cấu trúc/taxonomy của toàn bộ chương trình, liên kết tài liệu và lưu bài ở dạng nháp đã duyệt. Nội dung đã kiểm tra tự động đạt không cần xác nhận riêng từng mục.</p>
                 <Button

@@ -44,12 +44,45 @@ public interface IAcademicContentGenerationPort
         throw new AcademicValidationException("Adapter không hỗ trợ sửa cục bộ.");
 }
 
+public sealed record AcademicBlockRecoveryResult(
+    Guid OperationId,
+    string Status,
+    int BookRevision,
+    string OriginalBlockHash,
+    string CandidateHash,
+    JsonElement CandidateBlock);
+
+public sealed record AcademicBlockRecoveryCheckpoint(
+    Guid OperationId,
+    string BookId,
+    string PageId,
+    string BlockId,
+    int ExpectedRevision,
+    string OriginalPayloadHash,
+    string Reason,
+    string Status,
+    string? OriginalBlockHash = null,
+    string? CandidateHash = null,
+    BlueprintLesson[]? ValidatedLessons = null);
+
+/// <summary>
+/// Revision-bound two-step recovery. Proposing never changes the authoritative
+/// book; committing replays one durable operation idempotently.
+/// </summary>
+public interface IAcademicSafeContentRecoveryPort
+{
+    Task<AcademicBlockRecoveryResult> ProposeBlockRegenerationCandidateAsync(
+        string bookId, string pageId, string blockId, string reason, int revision, Guid operationId, CancellationToken ct);
+    Task<AcademicBlockRecoveryResult> CommitBlockRegenerationCandidateAsync(
+        string bookId, Guid operationId, int expectedRevision, string originalBlockHash, string candidateHash, CancellationToken ct);
+}
+
 /// <summary>
 /// Real HTTP adapter for the pinned DeepTutor build (commit 1961fbe95a16f03c9e0b79834c4b9344454e42a0, v1.7.7).
 /// Routes verified in upstream manifests/routers: /api/auth/login, /api/knowledge-bases/*, /api/books/*.
 /// TalentPrep never gives DeepTutor SQL access; the 9Router key never transits this client (DeepTutor holds its own provider config).
 /// </summary>
-public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicContentGenerationPort
+public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicContentGenerationPort, IAcademicSafeContentRecoveryPort
 {
     private readonly HttpClient http;
     private readonly DeepTutorOptions options;
@@ -246,6 +279,66 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
             params_override = new { _recovery_hint = "Automatic academic verification found: " + reason } };
         using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/regenerate-block", ct, generation: true);
         return await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block", ct);
+    }
+
+    public async Task<AcademicBlockRecoveryResult> ProposeBlockRegenerationCandidateAsync(
+        string bookId, string pageId, string blockId, string reason, int revision, Guid operationId, CancellationToken ct)
+    {
+        var payload = new
+        {
+            book_id = bookId,
+            page_id = pageId,
+            block_id = blockId,
+            expected_revision = revision,
+            operation_id = operationId,
+            params_override = new { _recovery_hint = "Automatic academic verification found: " + reason }
+        };
+        using var response = await SendAsync(
+            () => JsonContent.Create(payload),
+            HttpMethod.Post,
+            "/api/books/regenerate-block/propose",
+            ct,
+            generation: true);
+        return ParseAcademicBlockRecovery(
+            await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block/propose", ct));
+    }
+
+    public async Task<AcademicBlockRecoveryResult> CommitBlockRegenerationCandidateAsync(
+        string bookId, Guid operationId, int expectedRevision, string originalBlockHash, string candidateHash,
+        CancellationToken ct)
+    {
+        var payload = new
+        {
+            book_id = bookId,
+            operation_id = operationId,
+            expected_revision = expectedRevision,
+            original_block_hash = originalBlockHash,
+            candidate_hash = candidateHash
+        };
+        using var response = await SendAsync(
+            () => JsonContent.Create(payload),
+            HttpMethod.Post,
+            "/api/books/regenerate-block/commit",
+            ct,
+            generation: true);
+        return ParseAcademicBlockRecovery(
+            await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block/commit", ct));
+    }
+
+    private static AcademicBlockRecoveryResult ParseAcademicBlockRecovery(JsonElement root)
+    {
+        if (!root.TryGetProperty("operation_id", out var operationId) ||
+            !operationId.TryGetGuid(out var parsedOperationId) ||
+            !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String ||
+            status.GetString() is not { Length: > 0 } state ||
+            !root.TryGetProperty("book_revision", out var revision) || !revision.TryGetInt32(out var bookRevision) ||
+            !root.TryGetProperty("original_block_hash", out var originalHash) || originalHash.ValueKind != JsonValueKind.String ||
+            originalHash.GetString() is not { Length: 64 } original ||
+            !root.TryGetProperty("candidate_hash", out var candidateHash) || candidateHash.ValueKind != JsonValueKind.String ||
+            candidateHash.GetString() is not { Length: 64 } candidate ||
+            !root.TryGetProperty("candidate", out var block) || block.ValueKind != JsonValueKind.Object)
+            throw new JsonException("DeepTutor academic recovery response invalid");
+        return new AcademicBlockRecoveryResult(parsedOperationId, state, bookRevision, original, candidate, block.Clone());
     }
 
     public async Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct)

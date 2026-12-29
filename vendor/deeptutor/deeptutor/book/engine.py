@@ -1876,6 +1876,84 @@ class BookEngine:
     # ── Block-level controls (Phase 1: regenerate single block) ─────────
 
     @_with_book_sources
+    async def propose_block_regeneration(
+        self,
+        *,
+        book_id: str,
+        page_id: str,
+        block_id: str,
+        params_override: dict[str, Any] | None = None,
+    ) -> Block | None:
+        """Generate a localized candidate on a detached page without saving it."""
+        import copy
+
+        book = self.storage.load_book(book_id)
+        spine = self.storage.load_spine(book_id)
+        stored_page = self.storage.load_page(book_id, page_id)
+        if book is None or spine is None or stored_page is None:
+            return None
+        self._require_generation_allowed(book_id, book)
+        page = stored_page.model_copy(deep=True)
+        chapter = spine.chapter_by_id(page.chapter_id)
+        if chapter is None:
+            return None
+        block = page.block_by_id(block_id)
+        if block is None:
+            return None
+        original_payload = copy.deepcopy(block.payload) if isinstance(block.payload, dict) else None
+        original_bridge = str(original_payload.get("bridge_text") or "").strip() if original_payload else ""
+        recovery_hint = str((params_override or {}).get("_recovery_hint") or "").strip()
+        if params_override:
+            block.params = {**block.params, **params_override}
+
+        from .blocks.base import BlockContext, get_block_registry
+        from .models import ExplorationReport
+
+        generator = get_block_registry().get(block.type)
+        if generator is None:
+            block.error = f"No generator for {block.type.value}"
+            block.status = BlockStatus.ERROR
+            return block
+
+        exploration = self.storage.load_exploration(book_id)
+        source_manifests = self.storage.load_source_manifest(book_id)
+        if exploration is None and source_manifests:
+            exploration = ExplorationReport(book_id=book_id, source_manifests=source_manifests)
+        elif exploration is not None and not getattr(exploration, "source_manifests", None) and source_manifests:
+            exploration = exploration.model_copy(update={"source_manifests": source_manifests})
+
+        context = BlockContext(
+            book_id=book_id,
+            chapter=chapter,
+            page=page,
+            block=block,
+            language=book.language,
+            knowledge_bases=book.knowledge_bases,
+            exploration=exploration,
+            recovery_original_payload=original_payload,
+            recovery_hint=recovery_hint,
+        )
+        previous: Block | None = None
+        for candidate in page.blocks:
+            if candidate.id == block.id:
+                break
+            previous = candidate
+
+        await generator.generate(context)
+        if block.status == BlockStatus.READY:
+            new_bridge = str(block.payload.get("bridge_text") or "").strip() if isinstance(block.payload, dict) else ""
+            if original_bridge and isinstance(block.payload, dict) and not new_bridge:
+                block.payload = {**block.payload, "bridge_text": original_bridge}
+            elif not new_bridge:
+                await self.compiler.attach_bridge_text(
+                    block,
+                    chapter=chapter,
+                    previous_block=previous,
+                    language=book.language,
+                )
+        return block
+
+    @_with_book_sources
     async def regenerate_block(
         self,
         *,

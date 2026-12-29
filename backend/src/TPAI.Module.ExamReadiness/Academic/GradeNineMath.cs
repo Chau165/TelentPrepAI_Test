@@ -32,8 +32,16 @@ internal static class GradeNineMath
             if (sides[0].Length == 0) sides = sides[1..];
             if (sides.Length < 2) continue;
             if (m.Index > 0 && (!char.IsWhiteSpace(m.Value[0]) || expr[0] is '+' or '-' or '*' or '/') &&
-                (char.IsLetter(input[m.Index-1]) || input[m.Index-1] is '_' or '}' or '\\')
-                && !expr.StartsWith('=')) continue;
+                IsSymbolicPrefixChar(input[m.Index - 1])
+                && !expr.StartsWith('='))
+            {
+                // e.g. "(x₁ - x₂)² = 9" matches ")² = 9" because x₂ is outside the numeric run.
+                // Skip pure symbolic fragments, or drop only the trailing unbalanced fragment when a numeric chain follows.
+                if (sides.Length >= 3 && HasUnmatchedClosingParen(sides[0]))
+                    sides = sides[1..];
+                else
+                    continue;
+            }
             var end = m.Index + m.Length;
             if (end < input.Length && !char.IsWhiteSpace(m.Value[^1]) &&
                 (char.IsLetter(input[end]) || input[end] is '_' or '{')) continue;
@@ -43,6 +51,21 @@ internal static class GradeNineMath
             else if (values.Distinct().Count() > 1)
                 yield return ("ARITHMETIC", expr);
         }
+    }
+
+    static bool IsSymbolicPrefixChar(char ch) =>
+        char.IsLetter(ch) || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.OtherNumber ||
+        ch is '_' or '}' or '\\';
+
+    static bool HasUnmatchedClosingParen(string fragment)
+    {
+        var depth = 0;
+        foreach (var ch in fragment)
+        {
+            if (ch == '(') depth++;
+            else if (ch == ')' && --depth < 0) return true;
+        }
+        return false;
     }
 
     static bool TryNumber(string side, out decimal value)

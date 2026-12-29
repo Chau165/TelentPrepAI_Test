@@ -349,19 +349,41 @@ function diagram(content: string) {
   if (!edges.length || edges.length > 40) return null;
   const names = new Map<string, string>();
   const node = '(\\w+)(?:\\[("[^"\\[\\]]*"|[^\\[\\]"]*)\\]|\\{([^{}]*)\\})?';
-  const expression = new RegExp(`^${node}\\s*(?:-->|--\\s+(.{1,80}?)\\s+-->|-\\.\\s*(.{1,80}?)\\s*\\.->)\\s*${node}$`, 'u');
+  const nodeOnly = new RegExp(`^${node}$`, 'u');
+  const stepEdge = new RegExp(`^(?:-->\\s*\\|([^|\\n]{1,80}?)\\|\\s*|-->\\s*|--\\s+(.{1,80}?)\\s+-->\\s*|-\\.\\s*(.{1,80}?)\\s*\\.->\\s*)${node}`, 'u');
+  const startNode = new RegExp(`^${node}\\s*`, 'u');
   const clean = (value: string) => {
     const text = value.replace(/^"|"$/g, '').replace(/<br\s*\/?>/gi, ' · ').trim();
     if (text.length > 500 || !/^[\p{L}\p{M}\p{N}\s.,:;?!()=+\-−×÷/<>√±≠·]*$/u.test(text)) throw Error();
     return text;
   };
-  const pairs = edges.map((edge) => {
-    const m = expression.exec(edge);
-    if (!m) throw Error();
-    if (m[2] || m[3]) names.set(m[1], clean(m[2] || m[3]));
-    if (m[7] || m[8]) names.set(m[6], clean(m[7] || m[8]));
-    return [m[1], m[6], clean(m[4] || m[5] || '')];
-  });
+  const registerNode = (id: string, squareLabel?: string, braceLabel?: string) => {
+    if (squareLabel || braceLabel) names.set(id, clean(squareLabel || braceLabel || ''));
+  };
+  const pairs: Array<[string, string, string]> = [];
+  for (const line of edges) {
+    const standalone = nodeOnly.exec(line);
+    if (standalone) {
+      registerNode(standalone[1], standalone[2], standalone[3]);
+      continue;
+    }
+    const first = startNode.exec(line);
+    if (!first) throw Error();
+    registerNode(first[1], first[2], first[3]);
+    let from = first[1];
+    let rest = line.slice(first[0].length);
+    if (!rest) throw Error();
+    while (rest.length > 0) {
+      const m = stepEdge.exec(rest);
+      if (!m) throw Error();
+      registerNode(m[4], m[5], m[6]);
+      pairs.push([from, m[4], clean(m[1] || m[2] || m[3] || '')]);
+      if (pairs.length > 40) throw Error();
+      from = m[4];
+      rest = rest.slice(m[0].length).trimStart();
+    }
+  }
+  if (!pairs.length) return null;
   return <ol aria-label="Sơ đồ">{pairs.map(([a, b, label], i) => <li key={i}>{names.get(a) || a} → {names.get(b) || b}{label ? ` (${label})` : ''}</li>)}</ol>;
 }
 

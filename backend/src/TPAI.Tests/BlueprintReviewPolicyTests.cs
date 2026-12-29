@@ -354,4 +354,138 @@ public sealed class BlueprintReviewPolicyTests
         Assert.Throws<AcademicValidationException>(() =>
             BlueprintReviewPolicy.RequireReady([lesson], NoRegulation(), "Trường A", "01", 2027, publish: true));
     }
+
+    [Fact]
+    public void Insufficient_evidence_candidate_rejection_is_an_academic_exception_not_a_technical_failure()
+    {
+        const string source = "Phương trình bậc hai ax² + bx + c = 0 (a ≠ 0). Ví dụ x² - 5x + 6 = 0. Kiểm tra: 2²-5×2+6 = 0; 3²-5×3+6 = 0.";
+        const string text = "Cẩn thận dấu của Δ: tính đúng Δ = b² − 4ac. Giữ nguyên dấu ±; thay từng nghiệm để kiểm tra.";
+        var block = TextBlock("b1", text);
+        var template = Lesson([block]);
+        var manifest = SourceCoverageManifest.BuildFromPages([source], template.Hash,
+            sourceId: template.SourceId.ToString("D"), bookId: template.Book);
+        var item = manifest.Items.First();
+        var claim = AcademicAutoValidator.Apply(template with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash },
+            Assert.Single(BlueprintBook.ClaimsForReview(template)), block,
+            new("partial", "SOURCE_DERIVED", "Công thức nghiệm tổng quát và dấu ± không có trong nguồn.", [new(item.ItemId, item.PdfPage, source)]),
+            "fixture");
+        var opId = Guid.NewGuid();
+        var diag = $"b1: localized candidate did not pass complete source revalidation; original block remains authoritative " +
+                   $"[op={opId:D}; stage=candidate_claim_revalidation; classification=insufficient_evidence; result=INCONCLUSIVE; outcome=partial; " +
+                   $"evidence={item.ItemId}@p{item.PdfPage}; rationale=Lời nhắc giữ dấu ± và thay từng nghiệm để kiểm tra không được nêu hoặc minh họa trong PDF_SOURCE.]";
+        var lesson = template with
+        {
+            SourceManifest = manifest,
+            SourceCoverageManifestHash = manifest.ManifestHash,
+            ClaimEvidence = [claim],
+            AutomaticValidationDiagnostics = [diag]
+        };
+
+        var summary = BlueprintReviewPolicy.Build([lesson], NoRegulation(), "Trường A", "01", 2027);
+        Assert.Empty(summary.TechnicalFailures);
+        Assert.Single(summary.CandidateRejections);
+        Assert.Equal(ValidationDiagnosticKinds.InsufficientEvidence, summary.CandidateRejections[0].Kind);
+        Assert.Equal(1, summary.ClaimNeedsReview);
+        Assert.False(summary.CanResumeValidation);
+        Assert.False(summary.CanApprove);
+        Assert.False(summary.CanPublish);
+
+        var claimGroup = Assert.Single(summary.ExceptionGroups, g => g.Kind == "CLAIM" && g.BlockId == "b1");
+        Assert.True(claimGroup.ExhaustedRecovery);
+        Assert.Equal("ACADEMIC_DECISION", claimGroup.Disposition);
+        Assert.NotNull(claimGroup.EvidenceNote);
+        Assert.Contains("2²-5×2+6 = 0", claimGroup.EvidenceNote);
+        Assert.Contains("INCONCLUSIVE", claimGroup.EvidenceNote);
+    }
+
+    [Theory]
+    [InlineData("b1: verifier unavailable or invalid result (verifier timed out)", ValidationDiagnosticKinds.Technical, true)]
+    [InlineData("b1: verifier unavailable or invalid result (invalid or incomplete verifier JSON)", ValidationDiagnosticKinds.Technical, true)]
+    [InlineData("system: pending academic recovery requires resume/reconciliation", ValidationDiagnosticKinds.Technical, true)]
+    [InlineData("b1: localized candidate did not pass complete source revalidation; original block remains authoritative [op=11111111-1111-1111-1111-111111111111; stage=candidate_claim_revalidation; classification=technical; result=INCONCLUSIVE; outcome=partial]", ValidationDiagnosticKinds.Technical, true)]
+    [InlineData("b1: localized candidate did not pass complete source revalidation; original block remains authoritative [op=11111111-1111-1111-1111-111111111111; stage=candidate_claim_revalidation; classification=academic; result=INCORRECT; outcome=contradicted]", ValidationDiagnosticKinds.AcademicRejected, false)]
+    [InlineData("b1: localized partial candidate rejected because it did not preserve original teaching; original block remains authoritative", ValidationDiagnosticKinds.PreservationRejected, false)]
+    [InlineData("b1: localized candidate invalidated a dependent source-coverage record; original block remains authoritative", ValidationDiagnosticKinds.CoverageRegression, false)]
+    public void Diagnostic_classifier_separates_technical_failures_from_academic_and_preservation_rejections(
+        string raw, string expectedKind, bool expectedTechnical)
+    {
+        var classified = BlueprintReviewPolicy.ClassifyDiagnostic(raw);
+        Assert.Equal(expectedKind, classified.Kind);
+        Assert.Equal(expectedTechnical, classified.IsTechnical);
+    }
+
+    [Fact]
+    public void Mixed_technical_and_academic_diagnostics_stay_distinct_and_enable_retry()
+    {
+        var b1 = TextBlock("b1", "Nội dung một cần rà soát học thuật.");
+        var b2 = TextBlock("b2", "Nội dung hai bị timeout.");
+        var lesson = Lesson([b1, b2]) with
+        {
+            AutomaticValidationDiagnostics =
+            [
+                "b1: localized candidate did not pass complete source revalidation; original block remains authoritative [op=11111111-1111-1111-1111-111111111111; stage=candidate_claim_revalidation; classification=insufficient_evidence; result=INCONCLUSIVE; outcome=partial]",
+                "b2: verifier unavailable or invalid result (verifier timed out)"
+            ]
+        };
+        var summary = BlueprintReviewPolicy.Build([lesson], NoRegulation(), "Trường A", "01", 2027);
+        Assert.Single(summary.TechnicalFailures);
+        Assert.Single(summary.CandidateRejections);
+        Assert.Contains(summary.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b1");
+        Assert.DoesNotContain(summary.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b2");
+        Assert.True(summary.CanResumeValidation);
+        Assert.False(summary.CanApprove);
+    }
+
+    [Fact]
+    public void Optional_interactive_and_skill_naming_note_do_not_block_approval_while_required_interactive_blocks()
+    {
+        const string exact = "Hàm số bậc hai có dạng y = ax² với a ≠ 0 được dùng làm ví dụ.";
+        var textBlock = TextBlock("t1", exact);
+        var optionalInteractive = new LessonBlock("i1", "interactive", "ready", "",
+            JsonSerializer.SerializeToElement(new { render_type = "html", code = new { content = "<div>ok</div>" } }), [], "", null);
+        var baseLesson = Lesson([textBlock, optionalInteractive], matches: [new SourceMatch("t1", 1, exact)], citation: exact) with
+        {
+            GradeNineMath = true,
+            Skill = "Hàm số y = ax²",
+            SkillProposals = [new BlueprintSkillProposal("Hàm số y = ax²", ["Tính giá trị hàm số y = ax² tại các giá trị x cho trước."])]
+        };
+        var optionalSummary = BlueprintReviewPolicy.Build([baseLesson], NoRegulation(), "Trường A", "01", 2027);
+        Assert.True(optionalSummary.CanApprove);
+        Assert.Single(optionalSummary.FunctionalRestrictions, r => !r.Blocking);
+        Assert.Single(optionalSummary.OptionalRecommendations, r => r.Code == "AMBIGUOUS_SKILL");
+        Assert.DoesNotContain(optionalSummary.Exceptions, e => e.BlockId == "i1");
+
+        var requiredInteractive = optionalInteractive with
+        {
+            Payload = JsonSerializer.SerializeToElement(new { render_type = "html", required = true, code = new { content = "<div>req</div>" } })
+        };
+        var requiredSummary = BlueprintReviewPolicy.Build([baseLesson with { Blocks = [textBlock, requiredInteractive] }],
+            NoRegulation(), "Trường A", "01", 2027);
+        Assert.False(requiredSummary.CanApprove);
+        Assert.Contains(requiredSummary.FunctionalRestrictions, r => r.Blocking);
+        Assert.Contains(requiredSummary.Exceptions, e => e.Disposition == "FUNCTIONAL_RESTRICTION" && e.Category == BlueprintReviewCategories.Blocking);
+    }
+
+    [Fact]
+    public void Stale_non_required_manifest_binding_is_reported_as_metadata_notice_and_never_treated_as_valid()
+    {
+        const string text = "Hàm số bậc hai có dạng y = ax² với a ≠ 0 được dùng làm ví dụ.";
+        var block = TextBlock("t1", text);
+        var template = Lesson([block], matches: [new SourceMatch("t1", 1, text)], citation: text);
+        var manifest = SourceCoverageManifest.BuildFromPages(["y = ax² là công thức bậc hai."], template.Hash,
+            sourceId: template.SourceId.ToString("D"), bookId: template.Book);
+        var eqItem = Assert.Single(manifest.Items);
+        Assert.Equal("EQUATION", eqItem.ContentType);
+        manifest.Items = [eqItem with
+        {
+            MachineVerification = new MachineCoverageVerification(template.SourceId, template.Hash,
+                new string('0', 64), [$"{template.Page}/t1"], "stale-v1", "old rationale", DateTime.UtcNow.AddDays(-1))
+        }];
+        manifest.Seal();
+        var lesson = template with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash };
+        var summary = BlueprintReviewPolicy.Build([lesson], NoRegulation(), "Trường A", "01", 2027);
+        var notice = Assert.Single(summary.MetadataNotices);
+        Assert.Equal("STALE_NON_REQUIRED_BINDING", notice.Kind);
+        Assert.Equal(eqItem.ItemId, notice.Reference);
+    }
 }

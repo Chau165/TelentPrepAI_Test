@@ -8,6 +8,8 @@ Prompts live in ``deeptutor/book/prompts/{en,zh}/flash_cards.yaml``.
 
 from __future__ import annotations
 
+import copy
+import json
 from typing import Any
 
 from ..models import BlockType, SourceAnchor
@@ -36,7 +38,15 @@ class FlashCardsGenerator(BlockGenerator):
             chapter_summary=chapter_summary or none_label,
             objectives_inline="; ".join(objectives) or none_label,
         )
-        recovery_hint = str(params.get("_recovery_hint") or "").strip()
+        recovery_hint = str(ctx.recovery_hint or params.get("_recovery_hint") or "").strip()
+        original_payload = ctx.recovery_original_payload
+        if (
+            recovery_hint
+            and isinstance(original_payload, dict)
+            and isinstance(original_payload.get("cards"), list)
+            and original_payload.get("cards")
+        ):
+            return await self._repair_preserving(ctx, original_payload, recovery_hint)
         if recovery_hint:
             user_prompt = f"{user_prompt}\n\n[Recovery constraint] {recovery_hint}"
         data = await llm_json(
@@ -72,6 +82,62 @@ class FlashCardsGenerator(BlockGenerator):
             [],
             data.get("_metadata") if isinstance(data.get("_metadata"), dict) else {},
         )
+
+    async def _repair_preserving(
+        self,
+        ctx: BlockContext,
+        original_payload: dict[str, Any],
+        recovery_hint: str,
+    ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
+        """Perform a single localized, content-preserving repair on existing flashcards."""
+        orig_cards = [c for c in (original_payload.get("cards") or []) if isinstance(c, dict)]
+        orig_json = json.dumps({"cards": orig_cards}, ensure_ascii=False)
+        system_prompt = (
+            "You are performing a surgical academic repair on existing flashcards. "
+            "Output STRICT JSON: {\"cards\": [{\"front\": string, \"back\": string, \"hint\": string}]}. "
+            "RULES:\n"
+            "1. Make the SMALLEST localized addition or correction needed to satisfy the recovery constraint.\n"
+            "2. Preserve EVERY existing valid card, formula, number, example, hint, and order VERBATIM. "
+            "Do NOT paraphrase, rewrite, shorten, or delete existing valid cards.\n"
+            "3. Only replace text if the recovery constraint explicitly identifies a mathematical error or typo.\n"
+            "4. If the existing cards already satisfy the recovery constraint, return them unchanged."
+        )
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n\n"
+            f"[Authoritative original flashcards JSON]\n{orig_json}\n\n"
+            "Return the minimally updated JSON only."
+        )
+        data = await llm_json(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=min(4000, max(1200, int(len(orig_json) * 1.6))),
+            temperature=0.0,
+            language=ctx.language,
+            expected_key="cards",
+            reasoning_effort="none",
+        )
+        cards_raw = data.get("cards") if isinstance(data, dict) else None
+        if not isinstance(cards_raw, list) or not cards_raw:
+            raise GenerationFailure("LLM returned invalid localized flashcard repair.")
+        merged_cards: list[dict[str, Any]] = []
+        for idx, item in enumerate(cards_raw):
+            if not isinstance(item, dict):
+                continue
+            front = str(item.get("front") or "").strip()
+            back = str(item.get("back") or "").strip()
+            if not front or not back:
+                continue
+            entry = copy.deepcopy(orig_cards[idx]) if idx < len(orig_cards) else {}
+            entry["front"] = front
+            entry["back"] = back
+            if isinstance(item.get("hint"), str) and item["hint"].strip():
+                entry["hint"] = item["hint"].strip()
+            merged_cards.append(entry)
+        if not merged_cards:
+            raise GenerationFailure("LLM returned no flashcards during localized repair.")
+        merged = copy.deepcopy(original_payload)
+        merged["cards"] = merged_cards
+        return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
 
 __all__ = ["FlashCardsGenerator"]

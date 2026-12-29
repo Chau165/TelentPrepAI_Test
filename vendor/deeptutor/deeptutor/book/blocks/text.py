@@ -40,6 +40,15 @@ class TextGenerator(BlockGenerator):
         role: str = str(params.get("role") or "explanation")
         previous_block_summary: str = str(params.get("previous_block_summary") or "")
 
+        recovery_hint = str(ctx.recovery_hint or params.get("_recovery_hint") or "").strip()
+        original_payload = ctx.recovery_original_payload
+        if (
+            recovery_hint
+            and isinstance(original_payload, dict)
+            and str(original_payload.get("body") or "").strip()
+        ):
+            return await self._repair_preserving(ctx, original_payload, recovery_hint)
+
         rag = await optional_rag_lookup(
             query=f"{chapter_title}: {role}. Objectives: {'; '.join(objectives)}",
             ctx=ctx,
@@ -81,6 +90,56 @@ class TextGenerator(BlockGenerator):
             rag.anchors,
             {"used_rag": rag.used, "kb": ctx.primary_kb},
         )
+
+    async def _repair_preserving(
+        self,
+        ctx: BlockContext,
+        original_payload: dict[str, Any],
+        recovery_hint: str,
+    ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
+        """Perform a single localized, content-preserving repair on a text block."""
+        import copy
+        import json
+
+        from ._llm_writer import llm_json
+
+        orig_body = str(original_payload.get("body") or "")
+        orig_bridge = str(original_payload.get("bridge_text") or "")
+        orig_json = json.dumps({"body": orig_body, "bridge_text": orig_bridge}, ensure_ascii=False)
+        system_prompt = (
+            "You are performing a surgical academic repair on an existing textbook text block. "
+            "Output STRICT JSON: {\"body\": string, \"bridge_text\": string}. "
+            "RULES:\n"
+            "1. Make the SMALLEST localized correction needed to satisfy the recovery constraint.\n"
+            "2. If the recovery constraint targets bridge_text only, keep body VERBATIM character-for-character.\n"
+            "3. Preserve every valid formula, table, number, condition, and sentence VERBATIM. "
+            "Do NOT paraphrase, shorten, or delete valid teaching content.\n"
+            "4. Never claim an internal diagram proves mathematical correctness or is an original PDF figure.\n"
+            "5. If the block already satisfies the recovery constraint, return it unchanged."
+        )
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n\n"
+            f"[Authoritative original text block JSON]\n{orig_json}\n\n"
+            "Return the minimally updated JSON only."
+        )
+        data = await llm_json(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=min(4000, max(1200, int(len(orig_json) * 1.5))),
+            temperature=0.0,
+            language=ctx.language,
+            expected_key="body",
+            reasoning_effort="none",
+        )
+        if not isinstance(data, dict) or not str(data.get("body") or "").strip():
+            raise GenerationFailure("LLM returned invalid localized text repair.")
+        merged = copy.deepcopy(original_payload)
+        merged["body"] = str(data["body"]).strip()
+        if isinstance(data.get("bridge_text"), str) and data["bridge_text"].strip():
+            merged["bridge_text"] = data["bridge_text"].strip()
+        elif orig_bridge:
+            merged["bridge_text"] = orig_bridge
+        return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
 
 async def generate_bridge_text(

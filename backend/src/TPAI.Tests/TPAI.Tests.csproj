@@ -11,6 +11,9 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\TPAI.Api\appsettings.json" Link="TPAI.Api.appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup Condition="'$(IncludeInternalSqlServerCatalog)' == 'true'">
     <None Include="..\..\..\docs\internal\sqlserver-schema-parity.tsv" Link="sqlserver-schema-parity.tsv" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\docs\internal\sqlserver-constraints.tsv" Link="sqlserver-constraints.tsv" CopyToOutputDirectory="PreserveNewest" />
