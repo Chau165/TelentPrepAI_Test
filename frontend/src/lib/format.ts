@@ -169,11 +169,17 @@ export function jobStageLabel(stage: string): string {
   } as Record<string, string>)[stage] ?? stage;
 }
 
-export function jobStatusLabel(job: Pick<GenerationJob, 'status' | 'stage'>): string {
+export function jobStatusLabel(job: Pick<GenerationJob, 'status' | 'stage' | 'isBlueprintManaged' | 'academicValidationStatus'>): string {
   switch (job.status) {
     case 'QUEUED': return 'Đang xếp hàng';
     case 'RUNNING': return jobStageLabel(job.stage || 'QUEUED');
-    case 'COMPLETED': return 'Hoàn tất – bản nháp đã sẵn sàng';
+    case 'COMPLETED':
+      if (job.isBlueprintManaged) {
+        if (job.academicValidationStatus === 'TECHNICAL_PENDING') return 'Đã sinh học liệu · kiểm định chờ xử lý kỹ thuật';
+        if (job.academicValidationStatus === 'ATTEMPTED') return 'Đã sinh học liệu · đã chạy kiểm định, xem kết quả rà soát';
+        return 'Đã sinh học liệu · trạng thái kiểm định chưa hoàn tất hoặc chưa rõ';
+      }
+      return 'Hoàn tất – bản nháp đã sẵn sàng';
     case 'PARTIAL': return 'Hoàn tất một phần';
     case 'BLOCKED': return 'Bị chặn';
     case 'FAILED': return 'Thất bại';
@@ -181,9 +187,11 @@ export function jobStatusLabel(job: Pick<GenerationJob, 'status' | 'stage'>): st
   }
 }
 
-export function jobStatusTone(job: Pick<GenerationJob, 'status'>): BadgeTone {
+export function jobStatusTone(job: Pick<GenerationJob, 'status' | 'isBlueprintManaged' | 'academicValidationStatus'>): BadgeTone {
   switch (job.status) {
-    case 'COMPLETED': return 'success';
+    case 'COMPLETED': return job.isBlueprintManaged
+      ? job.academicValidationStatus === 'ATTEMPTED' ? 'info' : 'warning'
+      : 'success';
     case 'RUNNING':
     case 'QUEUED': return 'info';
     case 'PARTIAL':

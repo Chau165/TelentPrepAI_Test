@@ -14,6 +14,7 @@ public record CoverageItem(int? PdfPage, string Label, string Excerpt, string St
     public Guid? ReviewedBy { get; init; }
     public DateTime? ReviewedAt { get; init; }
     public string? ReviewNote { get; init; }
+    public MachineCoverageVerification? MachineVerification { get; init; }
 }
 public record SourceMatch(string BlockId, int PdfPage, string Snippet);
 
@@ -25,6 +26,10 @@ public sealed class SourceCoverage(string[] pages)
         "không", "chưa", "chẳng", "not", "never", "no", "without", "cannot"
     };
     readonly string[] index = pages.Select(Compact).ToArray();
+
+    public static bool IsHeadingOnlyTarget(CoverageItem item) =>
+        !string.IsNullOrWhiteSpace(item.Excerpt) &&
+        string.Equals(item.Excerpt.Trim(), item.Label.Trim(), StringComparison.OrdinalIgnoreCase);
 
     public static SourceCoverage Read(string file, CancellationToken ct)
     {
@@ -78,6 +83,10 @@ public sealed class SourceCoverage(string[] pages)
                 if (!Regex.IsMatch(lines[j], @"^(Bài\s+(?:[A-Z]|\d+)\s*[—–-]|Ví dụ\s*\d+|Mục tiêu\b|\d{2}\s*/)", RegexOptions.IgnoreCase)) continue;
                 var excerpt = string.Join(" ", lines.Skip(j).Take(4).TakeWhile((s,k) =>
                     k == 0 || !Regex.IsMatch(s, @"^(Bài |Ví dụ |Đáp án|Lời giải|Bước |Kết quả)")));
+                // A section heading followed immediately by an answer/solution marker is
+                // metadata, not an instructional obligation. Sending it to the coverage
+                // verifier creates a false technical failure with no teachable content.
+                if (string.Equals(excerpt.Trim(), lines[j].Trim(), StringComparison.OrdinalIgnoreCase)) continue;
                 rows.Add(new(i+1, lines[j][..Math.Min(80,lines[j].Length)], excerpt[..Math.Min(450,excerpt.Length)], "NEEDS_REVIEW", []));
                 if (rows.Count >= 80) return [.. rows, new(null,"Vượt giới hạn đối chiếu", "", "NOT_VERIFIABLE", [])];
             }
@@ -87,13 +96,17 @@ public sealed class SourceCoverage(string[] pages)
 
     public static CoverageItem[] Evaluate(CoverageItem[] targets, IEnumerable<BlueprintLesson> lessons)
     {
-        var blocks = lessons.SelectMany(l => l.Blocks.Select(b =>
+        var allLessons = lessons.ToArray();
+        var blocks = allLessons.SelectMany(l => l.Blocks.Select(b =>
         {
             var text = (b.EditedText ?? b.Text).Normalize().ToLowerInvariant();
             return (Id: $"{l.Page}/{b.Id}", RawText: text, Text: Compact(text));
         })).ToArray();
         return targets.Select(t =>
         {
+            if (t.MachineVerification is { } machine && machine.Valid(t.Excerpt, allLessons))
+                return t with { State = "COVERED", SourceAlignment = "SUPPORTED", InstructionalCoverage = "COVERED",
+                    AcademicCorrectness = "CORRECT", Blocks = machine.BlockIds };
             if (t.Excerpt == "") return t with { State = "NOT_VERIFIABLE", TextMatch = "NONE", Blocks = [] };
             var excerpt = Compact(t.Excerpt);
             var exact = blocks.Where(b => ContainsUnnegated(b.RawText, b.Text, excerpt)).Select(b => b.Id).ToArray();

@@ -6,6 +6,296 @@ namespace TPAI.Tests;
 
 public sealed class GenerationJobDraftsTests
 {
+    [Fact]
+    public void Legacy_job_without_validation_status_is_unknown_not_assumed_not_run()
+    {
+        var job = System.Text.Json.JsonSerializer.Deserialize<GenerationJobManifest>("{}")!;
+        Assert.Equal("UNKNOWN", job.AcademicValidationStatus);
+    }
+
+    [Fact]
+    public void Academic_validation_resume_key_and_checkpoint_matching_are_revision_bound()
+    {
+        var flowId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var supplied = BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, " manager-action-1 ", "history-a");
+        Assert.Equal(supplied, BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, "manager-action-1", "history-b"));
+        Assert.NotEqual(
+            BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, null, "history-a"),
+            BlueprintFlow.AcademicValidationResumeKey(flowId, ownerId, 3, null, "history-b"));
+
+        var block = new LessonBlock("b1", "text", "ready", "", JsonSerializer.SerializeToElement(new { body = "Base" }), [], "Base", null);
+        var current = MakeLesson("pg_1", "Bài kiểm định lại") with { Blocks = [block] };
+        var checkpoint = current with { AutomaticValidationDiagnostics = ["b1: pending"] };
+        Assert.True(BlueprintFlow.AcademicValidationCheckpointMatches([current], [checkpoint]));
+        var changed = current with { Blocks = [block with { EditedText = "Changed" }] };
+        Assert.False(BlueprintFlow.AcademicValidationCheckpointMatches([current], [changed]));
+    }
+
+    [Fact]
+    public void Resume_helpers_recognize_persisted_checkpoint_and_augment_unpersisted_diagnostics()
+    {
+        var flowId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var block = new LessonBlock("b1", "text", "ready", "", JsonSerializer.SerializeToElement(new { body = "Base" }), [], "Base", null);
+        var current = MakeLesson("pg_1", "Bài tiếp tục kiểm định") with { Blocks = [block] };
+        var checkpoint = current with { AutomaticValidationDiagnostics = ["b1: verifier timed out"] };
+        var history = BlueprintHistory.Write([new BlueprintRevision("base", [current])]);
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flowId,
+            CreatedBy = ownerId,
+            Blueprint = true,
+            Status = "RUNNING",
+            AcademicValidationStatus = "RUNNING",
+            AcademicValidationBaseRevision = 1,
+            AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history),
+            AcademicValidationCheckpointLessons = [checkpoint]
+        };
+
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, [current]));
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 1, [current]));
+        var changedCurrent = current with { Blocks = [block with { EditedText = "Changed" }] };
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, [changedCurrent]));
+
+        var summary = BlueprintReviewPolicy.Build([current], null, "", null, 2027);
+        Assert.Empty(summary.TechnicalFailures);
+        var rows = BlueprintFlow.IncludePendingValidationDiagnostics([current], [job], flowId, ownerId, 1, history);
+        var augmented = BlueprintReviewPolicy.Build(rows, null, "", null, 2027);
+        Assert.Contains("b1: verifier timed out", augmented.TechnicalFailures);
+        Assert.False(augmented.CanApprove);
+        Assert.False(augmented.CanPublish);
+        var appendedHistory = BlueprintHistory.Write([
+            new BlueprintRevision("base", [current]), new BlueprintRevision("validated", [checkpoint])
+        ]);
+        var appendedRows = BlueprintHistory.Read(appendedHistory, 2)[1].Lessons;
+        var augmentedAfterAppend = BlueprintReviewPolicy.Build(
+            BlueprintFlow.IncludePendingValidationDiagnostics(appendedRows, [job], flowId, ownerId, 2, appendedHistory),
+            null, "", null, 2027);
+        Assert.Contains("b1: verifier timed out", augmentedAfterAppend.TechnicalFailures);
+    }
+
+    [Fact]
+    public void Resume_does_not_treat_an_unproven_revision_as_a_persisted_checkpoint()
+    {
+        var block = new LessonBlock("b1", "text", "ready", "",
+            JsonSerializer.SerializeToElement(new { body = "Base" }), [], "Base", null);
+        var current = MakeLesson("pg_1", "Current") with { Blocks = [block] };
+        var checkpoint = current with { Title = "Different revision", AutomaticValidationDiagnostics = ["b1: verifier timed out"] };
+        var job = new GenerationJobManifest
+        {
+            AcademicValidationBaseRevision = 1,
+            AcademicValidationCheckpointLessons = [checkpoint]
+        };
+
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, [current]));
+    }
+
+    [Fact]
+    public void Resume_recognizes_only_the_exact_persisted_result_and_checkpoint()
+    {
+        var block = new LessonBlock("b1", "text", "ready", "",
+            JsonSerializer.SerializeToElement(new { body = "Base" }), [], "Base", null);
+        var before = MakeLesson("pg_1", "Before") with { Blocks = [block] };
+        var checkpoint = before with { AutomaticValidationDiagnostics = ["b1: verifier timed out"] };
+        var history = BlueprintHistory.Write([
+            new BlueprintRevision("base", [before]),
+            new BlueprintRevision("Kiểm định học thuật tự động (tiếp tục)", [checkpoint])
+        ]);
+        var current = BlueprintHistory.Read(history, 2)[1].Lessons;
+        var job = new GenerationJobManifest
+        {
+            AcademicValidationBaseRevision = 1,
+            AcademicValidationCheckpointLessons = [checkpoint],
+            AcademicValidationResultHistoryHash = AcademicAutoValidator.Hash(history)
+        };
+
+        Assert.True(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, current, history));
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var restored = JsonSerializer.Deserialize<GenerationJobManifest>(JsonSerializer.Serialize(job, options), options)!;
+        Assert.True(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(restored, 1, 2, current, history));
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, current, history + " "));
+        var changedCheckpoint = checkpoint with { AutomaticValidationDiagnostics = [] };
+        job.AcademicValidationCheckpointLessons = [changedCheckpoint];
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, current, history));
+        job.AcademicValidationCheckpointLessons = [checkpoint];
+        job.AcademicValidationResultHistoryHash = null;
+        Assert.False(BlueprintFlow.TryRecognizePersistedAcademicValidationResume(job, 1, 2, current, history));
+    }
+
+    [Fact]
+    public void Checkpoint_technical_failure_does_not_create_a_human_claim_decision()
+    {
+        var flowId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        const string text = "A statement whose academic verification was interrupted.";
+        var block = new LessonBlock("b1", "text", "ready", "",
+            JsonSerializer.SerializeToElement(new { body = text }), [], text, null);
+        var current = MakeLesson("pg_1", "Current") with { Blocks = [block] };
+        var history = BlueprintHistory.Write([new BlueprintRevision("base", [current])]);
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flowId,
+            CreatedBy = ownerId,
+            Blueprint = true,
+            Status = "FAILED",
+            AcademicValidationBaseRevision = 1,
+            AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history),
+            AcademicValidationCheckpointLessons = [current with { AutomaticValidationDiagnostics = ["b1: verifier timed out"] }]
+        };
+        var summary = BlueprintReviewPolicy.Build([current], null, "", null, 2027);
+        Assert.Contains(summary.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b1");
+
+        var rows = BlueprintFlow.IncludePendingValidationDiagnostics([current], [job], flowId, ownerId, 1, history);
+        var effective = BlueprintReviewPolicy.Build(rows, null, "", null, 2027);
+
+        Assert.Contains("b1: verifier timed out", effective.TechnicalFailures);
+        Assert.DoesNotContain(effective.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b1");
+        Assert.DoesNotContain(effective.Exceptions, e => e.Kind == "QUALITY" && e.BlockId == "b1" && e.Category == BlueprintReviewCategories.NeedsReview);
+        Assert.Empty(current.AutomaticValidationDiagnostics);
+        var stale = BlueprintFlow.IncludePendingValidationDiagnostics([current], [job], flowId, ownerId, 1, history + " ");
+        Assert.Empty(Assert.Single(stale).AutomaticValidationDiagnostics);
+        var otherOwner = BlueprintFlow.IncludePendingValidationDiagnostics([current], [job], flowId, Guid.NewGuid(), 1, history);
+        Assert.Empty(Assert.Single(otherOwner).AutomaticValidationDiagnostics);
+        job.Status = "COMPLETED";
+        var completed = BlueprintFlow.IncludePendingValidationDiagnostics([current], [job], flowId, ownerId, 1, history);
+        Assert.Empty(Assert.Single(completed).AutomaticValidationDiagnostics);
+    }
+
+    [Theory]
+    [InlineData("RUNNING", "RUNNING")]
+    [InlineData("FAILED", "INTERRUPTED")]
+    public void Unfinished_validation_without_a_checkpoint_remains_system_pending(string jobStatus, string validationStatus)
+    {
+        var flow = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        const string text = "A claim awaiting the independent verifier.";
+        var block = new LessonBlock("b1", "text", "ready", "",
+            JsonSerializer.SerializeToElement(new { body = text }), [], text, null);
+        var lesson = MakeLesson("pg_1", "Current") with { Blocks = [block] };
+        var history = BlueprintHistory.Write([new BlueprintRevision("base", [lesson])]);
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flow, CreatedBy = owner, Blueprint = true, Status = jobStatus,
+            AcademicValidationStatus = validationStatus, AcademicValidationBaseRevision = 1,
+            AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history)
+        };
+
+        var effective = BlueprintReviewPolicy.Build(
+            BlueprintFlow.IncludePendingValidationDiagnostics([lesson], [job], flow, owner, 1, history),
+            null, "", null, 2027);
+
+        Assert.NotEmpty(effective.TechnicalFailures);
+        Assert.DoesNotContain(effective.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b1");
+        Assert.False(effective.CanApprove);
+        Assert.False(effective.CanPublish);
+        Assert.Empty(lesson.AutomaticValidationDiagnostics);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void System_pending_does_not_hide_a_confirmed_incorrect_claim(bool machineIncorrect)
+    {
+        var flow = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var block = new LessonBlock("b1", "text", "ready", "",
+            JsonSerializer.SerializeToElement(new { body = "Incorrect statement." }), [], "Incorrect statement.", null);
+        var lesson = MakeLesson("pg_1", "Current") with { Blocks = [block] };
+        var incorrect = Assert.Single(BlueprintBook.ClaimsForReview(lesson)) with
+        {
+            MachineResult = machineIncorrect ? "INCORRECT" : "NOT_RUN",
+            ReviewerDecision = machineIncorrect ? "UNREVIEWED" : "CONTRADICTED"
+        };
+        lesson = lesson with { ClaimEvidence = [incorrect] };
+        var history = BlueprintHistory.Write([new BlueprintRevision("base", [lesson])]);
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flow, CreatedBy = owner, Blueprint = true, Status = "RUNNING",
+            AcademicValidationStatus = "RUNNING", AcademicValidationBaseRevision = 1,
+            AcademicValidationHistoryHash = AcademicAutoValidator.Hash(history),
+            AcademicValidationCheckpointLessons = [lesson with { AutomaticValidationDiagnostics = ["b1: verifier timed out"] }]
+        };
+
+        var effective = BlueprintReviewPolicy.Build(
+            BlueprintFlow.IncludePendingValidationDiagnostics([lesson], [job], flow, owner, 1, history),
+            null, "", null, 2027);
+
+        Assert.NotEmpty(effective.TechnicalFailures);
+        Assert.Contains(effective.Exceptions, e => e.Kind == "CLAIM" && e.BlockId == "b1" &&
+            e.Category == BlueprintReviewCategories.Blocking);
+    }
+
+    [Fact]
+    public void Approval_and_validation_share_a_nonblocking_flow_gate()
+    {
+        var first = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var second = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        using var held = BlueprintFlow.AcquireAcademicValidationGates([second], CancellationToken.None);
+
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintFlow.AcquireAcademicValidationGates([first, second], CancellationToken.None));
+        using (BlueprintFlow.AcquireAcademicValidationGates([first], CancellationToken.None)) { }
+        Assert.Throws<AcademicValidationException>(() =>
+            BlueprintFlow.AcquireAcademicValidationGates([second], CancellationToken.None));
+
+        held.Dispose();
+        using (BlueprintFlow.AcquireAcademicValidationGates([first, second], CancellationToken.None)) { }
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            BlueprintFlow.AcquireAcademicValidationGates([first], cancelled.Token));
+    }
+
+    [Fact]
+    public async Task Corrupt_job_manifest_cannot_make_readiness_appear_complete()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var job = await staging.CreateJobAsync(Guid.NewGuid(), Guid.NewGuid(), "pending", default, blueprint: true);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "generation-jobs", $"{job.Id:N}.json"), "{");
+
+            Assert.Empty(await staging.ListJobsAsync(default));
+            await Assert.ThrowsAsync<AcademicValidationException>(() => staging.ListJobsAsync(default, requireComplete: true));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Academic_validation_checkpoint_lessons_survive_job_manifest_reload()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flowId = Guid.NewGuid();
+            var ownerId = Guid.NewGuid();
+            var lesson = MakeLesson("pg_1", "Checkpoint") with
+            {
+                AutomaticValidationDiagnostics = ["b1: verifier timed out"]
+            };
+            var job = await staging.CreateJobAsync(flowId, ownerId, "academic-validation:test", CancellationToken.None, blueprint: true);
+            job.Status = "RUNNING";
+            job.Stage = "VALIDATING_ACADEMIC";
+            job.AcademicValidationStatus = "RUNNING";
+            job.AcademicValidationBaseRevision = 3;
+            job.AcademicValidationHistoryHash = "history-hash";
+            job.AcademicValidationResultHistoryHash = "result-history-hash";
+            job.AcademicValidationCheckpointLessons = [lesson];
+            await staging.SaveJobAsync(job, CancellationToken.None);
+
+            var restored = await staging.GetJobAsync(job.Id, CancellationToken.None);
+            Assert.NotNull(restored);
+            Assert.Equal(3, restored!.AcademicValidationBaseRevision);
+            Assert.Equal("history-hash", restored.AcademicValidationHistoryHash);
+            Assert.Equal("result-history-hash", restored.AcademicValidationResultHistoryHash);
+            Assert.Equal(["b1: verifier timed out"], Assert.Single(restored.AcademicValidationCheckpointLessons!).AutomaticValidationDiagnostics);
+        }
+        finally { root.Delete(true); }
+    }
+
     private static BlueprintLesson MakeLesson(string page, string title, string book = "bk_1", string citationStatus = "UNVERIFIED") =>
         new(
             Guid.NewGuid(),

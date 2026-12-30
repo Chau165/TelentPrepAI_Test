@@ -123,6 +123,7 @@ public static class BlueprintPublicationPolicy
 
     public static void ValidateClaimForPublication(BlueprintClaimEvidence claim)
     {
+        if (AcademicAutoValidator.ValidRecord(claim)) return;
         ValidateClaimReview(claim);
         if (claim.MachineResult == "INCORRECT")
             throw new AcademicValidationException("Không thể xuất bản claim đã bị xác minh máy đánh dấu INCORRECT.");
@@ -143,7 +144,7 @@ public static class BlueprintPublicationPolicy
             var manifest = first.SourceManifest;
             if (manifest == null || manifest.Truncated || manifest.Items.Length == 0 ||
                 manifest.SourceId != first.SourceId.ToString("D") || manifest.BookId != first.Book ||
-                manifest.ManifestVersion != SourceCoverageManifest.CurrentVersion ||
+                !SourceCoverageManifest.IsSupportedVersion(manifest.ManifestVersion) ||
                 !string.Equals(manifest.SourceHash, first.Hash, StringComparison.OrdinalIgnoreCase) ||
                 manifest.ManifestHash != SourceCoverageManifest.ComputeManifestHash(
                     manifest.ManifestVersion, manifest.SourceHash, manifest.Items) ||
@@ -163,13 +164,18 @@ public static class BlueprintPublicationPolicy
     /// chặn học thuật (thiếu nội dung nguồn bắt buộc, tiên quyết đảo ngược,
     /// câu hỏi hỏng...) không được đưa vào luồng duyệt của TalentPrep.
     /// </summary>
-    public static void RequireBookGateNotBlocked(string? academicStatus, string? academicGate)
+    public static void RequireBookGateNotBlocked(string? academicStatus, string? academicGate, string? blocker = null)
     {
         if (string.Equals(academicStatus, "BLOCKED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(academicStatus, "ACADEMIC_BLOCKED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(academicGate, "ACADEMIC_BLOCKED", StringComparison.OrdinalIgnoreCase))
+        {
+            var detail = blocker is { Length: > 0 and <= 160 } &&
+                blocker.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '_' or '-' or '.')
+                ? $" Mã lỗi: {blocker}." : "";
             throw new AcademicValidationException(
-                "Sách DeepTutor đã bị chặn học thuật (ACADEMIC_BLOCKED): còn nội dung bắt buộc thiếu, tiên quyết sai hoặc câu hỏi chưa đạt. Không nạp vào TalentPrep cho đến khi sinh lại và kiểm định đạt.");
+                $"Sách DeepTutor đã bị chặn học thuật (ACADEMIC_BLOCKED).{detail} Không nạp vào TalentPrep cho đến khi kiểm định đạt.");
+        }
     }
 
     private static bool Has(string? value, int max) => !string.IsNullOrWhiteSpace(value) && value.Trim().Length <= max;

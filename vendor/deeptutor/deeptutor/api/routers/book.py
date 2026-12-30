@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import time
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -23,7 +25,10 @@ from deeptutor.book.authoring import BookEdit
 from deeptutor.book.errors import BookPausedError
 from deeptutor.book.export import export_filename, render_book_markdown
 from deeptutor.book.models import (
+    Block,
+    BlockStatus,
     BlockType,
+    AcademicTaxonomyProposal,
     BookProposal,
     ContentType,
     LearningCapture,
@@ -46,6 +51,8 @@ from deeptutor.runtime.stream_bus import StreamBus
 router = APIRouter()
 ws_router = APIRouter()
 logger = logging.getLogger(__name__)
+_ACADEMIC_RECOVERY_LOCKS: dict[str, asyncio.Lock] = {}
+_ACADEMIC_RECOVERY_BOOK_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def get_book_engine():
@@ -111,6 +118,23 @@ class RegenerateBlockRequest(BaseModel):
     expected_revision: int | None = Field(default=None, ge=1)
 
 
+class ProposeAcademicBlockRecoveryRequest(BaseModel):
+    book_id: str
+    page_id: str
+    block_id: str
+    params_override: dict[str, Any] | None = None
+    expected_revision: int = Field(ge=1)
+    operation_id: UUID
+
+
+class CommitAcademicBlockRecoveryRequest(BaseModel):
+    book_id: str
+    operation_id: UUID
+    expected_revision: int = Field(ge=1)
+    original_block_hash: str = Field(min_length=64, max_length=64)
+    candidate_hash: str = Field(min_length=64, max_length=64)
+
+
 class InsertBlockRequest(BaseModel):
     book_id: str
     page_id: str
@@ -167,6 +191,7 @@ class UpdateChapterRequest(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     summary: str | None = None
     learning_objectives: list[str] | None = None
+    taxonomy: AcademicTaxonomyProposal | None = None
     expected_revision: int | None = Field(default=None, ge=1)
 
 
@@ -263,6 +288,10 @@ class RebuildBookRequest(BaseModel):
     expected_revision: int | None = Field(default=None, ge=1)
 
 
+class AcademicRecheckRequest(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
 class ResumeBookRequest(BaseModel):
     book_id: str
     expected_revision: int | None = Field(default=None, ge=1)
@@ -345,6 +374,7 @@ def _claim_content_mutation(
     action: str,
     *,
     extra: dict[str, Any] | None = None,
+    operation_id: str | None = None,
     strict: bool = True,
 ) -> int:
     """Reserve the next canonical revision before a content mutation.
@@ -367,6 +397,24 @@ def _claim_content_mutation(
     book = resolved.engine.load_book(book_id)
     if book is None:
         raise HTTPException(status_code=404, detail="Book not found")
+    storage = getattr(resolved.engine, "storage", None) or get_book_storage()
+    try:
+        pending = [
+            operation
+            for operation in storage.list_academic_recovery_operations(book_id)
+            if operation.get("status") == "COMMIT_PENDING"
+            and operation.get("operation_id") != operation_id
+        ]
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "academic_recovery_state_unavailable", "message": "Book recovery state must be reconciled."},
+        ) from exc
+    if pending:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "academic_recovery_pending", "message": "A prior academic recovery must be reconciled first."},
+        )
     current = max(1, int(book.revision or 1))
     if strict and resolved.is_shared and expected_revision is None:
         raise HTTPException(
@@ -397,7 +445,12 @@ def _claim_content_mutation(
 
     book.revision = current + 1
     book.updated_at = time.time()
-    storage = getattr(resolved.engine, "storage", None)
+    if operation_id is not None:
+        book.metadata = {
+            **(book.metadata or {}),
+            "academic_recovery_operation_id": operation_id,
+            "academic_recovery_operation_revision": book.revision,
+        }
     if storage is None:
         # Lightweight embedded engines used by SDK hosts may not expose their
         # persistence object; they are single-user and have no shared writes.
@@ -979,6 +1032,244 @@ async def compile_page(req: CompilePageRequest) -> dict[str, Any]:
     return {"page": page.model_dump(mode="json"), "book_revision": revision}
 
 
+def _academic_recovery_hash(value: Any) -> str:
+    if isinstance(value, Block):
+        payload = value.model_dump(mode="json")
+        metadata = dict(payload.get("metadata") or {})
+        metadata.pop("academic_recovery_operation_id", None)
+        payload["metadata"] = metadata
+    else:
+        payload = value
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _academic_recovery_response(operation: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "operation_id": operation["operation_id"],
+        "status": operation["status"],
+        "candidate": operation["candidate"],
+        "original_block_hash": operation["original_block_hash"],
+        "candidate_hash": operation["candidate_hash"],
+        "book_revision": operation.get("committed_revision", operation["expected_revision"]),
+    }
+
+
+@router.post("/books/regenerate-block/propose")
+async def propose_academic_block_recovery(
+    req: ProposeAcademicBlockRecoveryRequest,
+) -> dict[str, Any]:
+    resolved = _resolve_book_or_404(req.book_id, edit=True)
+    engine = resolved.engine
+    storage = getattr(engine, "storage", None) or get_book_storage()
+    operation_id = str(req.operation_id)
+    lock = _ACADEMIC_RECOVERY_LOCKS.setdefault(f"{req.book_id}:{operation_id}", asyncio.Lock())
+    async with lock:
+        request_fingerprint = _academic_recovery_hash(
+            {
+                "book_id": req.book_id,
+                "page_id": req.page_id,
+                "block_id": req.block_id,
+                "params_override": req.params_override or {},
+                "expected_revision": req.expected_revision,
+            }
+        )
+        existing = storage.load_academic_recovery_operation(req.book_id, operation_id)
+        if existing is not None:
+            if existing.get("request_fingerprint") != request_fingerprint:
+                raise HTTPException(status_code=409, detail={"code": "academic_recovery_key_reused"})
+            return _academic_recovery_response(existing)
+
+        book = engine.load_book(req.book_id)
+        page = storage.load_page(req.book_id, req.page_id)
+        if book is None or page is None:
+            raise HTTPException(status_code=404, detail="Book or page not found")
+        current_revision = max(1, int(book.revision or 1))
+        if current_revision != req.expected_revision:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "book_revision_conflict", "expected_revision": req.expected_revision, "current_revision": current_revision},
+            )
+        if any(
+            operation.get("status") == "COMMIT_PENDING"
+            for operation in storage.list_academic_recovery_operations(req.book_id)
+        ):
+            raise HTTPException(status_code=409, detail={"code": "academic_recovery_pending"})
+        original = page.block_by_id(req.block_id)
+        if original is None:
+            raise HTTPException(status_code=404, detail="Block not found")
+        try:
+            candidate = await engine.propose_block_regeneration(
+                book_id=req.book_id,
+                page_id=req.page_id,
+                block_id=req.block_id,
+                params_override=req.params_override,
+            )
+        except BookPausedError as exc:
+            raise _book_paused_http(exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("propose academic block recovery failed", exc_info=True)
+            raise HTTPException(status_code=500, detail="Academic recovery proposal failed") from exc
+        if candidate is None:
+            raise HTTPException(status_code=404, detail="Block not found")
+        if candidate.id != original.id or candidate.type != original.type:
+            raise HTTPException(status_code=422, detail="Candidate changed the block identity or type")
+        if candidate.status != BlockStatus.READY or candidate.error:
+            logger.warning(
+                "academic recovery candidate failed: book=%s page=%s block=%s status=%s error=%s",
+                req.book_id,
+                req.page_id,
+                req.block_id,
+                candidate.status,
+                candidate.error,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "academic_recovery_candidate_generation_failed"},
+            )
+
+        operation = {
+            "operation_id": operation_id,
+            "book_id": req.book_id,
+            "page_id": req.page_id,
+            "block_id": req.block_id,
+            "expected_revision": req.expected_revision,
+            "request_fingerprint": request_fingerprint,
+            "original": original.model_dump(mode="json"),
+            "candidate": candidate.model_dump(mode="json"),
+            "original_block_hash": _academic_recovery_hash(original),
+            "candidate_hash": _academic_recovery_hash(candidate),
+            "status": "PROPOSED",
+            "created_at": time.time(),
+        }
+        storage.save_academic_recovery_operation(req.book_id, operation)
+        return _academic_recovery_response(operation)
+
+
+@router.post("/books/regenerate-block/commit")
+async def commit_academic_block_recovery(
+    req: CommitAcademicBlockRecoveryRequest,
+) -> dict[str, Any]:
+    resolved = _resolve_book_or_404(req.book_id, edit=True)
+    engine = resolved.engine
+    storage = getattr(engine, "storage", None) or get_book_storage()
+    operation_id = str(req.operation_id)
+    lock = _ACADEMIC_RECOVERY_BOOK_LOCKS.setdefault(req.book_id, asyncio.Lock())
+    async with lock:
+        operation = storage.load_academic_recovery_operation(req.book_id, operation_id)
+        if operation is None:
+            raise HTTPException(status_code=404, detail="Academic recovery operation not found")
+        expected = (
+            operation.get("book_id") == req.book_id
+            and operation.get("expected_revision") == req.expected_revision
+            and operation.get("original_block_hash") == req.original_block_hash
+            and operation.get("candidate_hash") == req.candidate_hash
+        )
+        if not expected:
+            raise HTTPException(status_code=409, detail={"code": "academic_recovery_operation_mismatch"})
+        if operation.get("status") == "COMMITTED":
+            book = engine.load_book(req.book_id)
+            current_revision = max(1, int(book.revision or 1)) if book is not None else 0
+            if current_revision != operation.get("committed_revision"):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "academic_recovery_result_superseded",
+                        "expected_revision": operation.get("committed_revision"),
+                        "current_revision": current_revision,
+                    },
+                )
+            page = storage.load_page(req.book_id, operation["page_id"])
+            current = page.block_by_id(operation["block_id"]) if page is not None else None
+            if current is None or (current.metadata or {}).get("academic_recovery_operation_id") != operation_id or \
+                _academic_recovery_hash(current) != req.candidate_hash:
+                raise HTTPException(status_code=409, detail={"code": "academic_recovery_result_superseded"})
+            return _academic_recovery_response(operation)
+        if operation.get("status") not in {"PROPOSED", "COMMIT_PENDING"}:
+            raise HTTPException(status_code=409, detail={"code": "academic_recovery_not_committable"})
+
+        book = engine.load_book(req.book_id)
+        if book is None:
+            raise HTTPException(status_code=404, detail="Book not found")
+        current_revision = max(1, int(book.revision or 1))
+        expected_commit_revision = req.expected_revision + 1
+        metadata = dict(book.metadata or {})
+        owns_reserved_revision = (
+            metadata.get("academic_recovery_operation_id") == operation_id
+            and metadata.get("academic_recovery_operation_revision") == expected_commit_revision
+        )
+        if current_revision == expected_commit_revision and not owns_reserved_revision:
+            operation["status"] = "CONFLICTED"
+            operation["conflict_revision"] = current_revision
+            storage.save_academic_recovery_operation(req.book_id, operation)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "book_revision_conflict", "expected_revision": req.expected_revision, "current_revision": current_revision},
+            )
+        if current_revision not in {req.expected_revision, expected_commit_revision}:
+            operation["status"] = "CONFLICTED"
+            operation["conflict_revision"] = current_revision
+            storage.save_academic_recovery_operation(req.book_id, operation)
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "book_revision_conflict", "expected_revision": req.expected_revision, "current_revision": current_revision},
+            )
+
+        if current_revision == req.expected_revision:
+            operation["status"] = "COMMIT_PENDING"
+            operation["committed_revision"] = expected_commit_revision
+            storage.save_academic_recovery_operation(req.book_id, operation)
+            try:
+                _claim_content_mutation(
+                    resolved,
+                    req.book_id,
+                    req.expected_revision,
+                    "academic_recovery_commit",
+                    extra={"page_id": operation["page_id"], "block_id": operation["block_id"], "operation_id": operation_id},
+                    operation_id=operation_id,
+                )
+            except HTTPException:
+                latest_book = engine.load_book(req.book_id)
+                latest_metadata = dict(latest_book.metadata or {}) if latest_book is not None else {}
+                if not (
+                    latest_book is not None
+                    and latest_book.revision == expected_commit_revision
+                    and latest_metadata.get("academic_recovery_operation_id") == operation_id
+                ):
+                    operation["status"] = "CONFLICTED"
+                    operation["conflict_revision"] = max(1, int(latest_book.revision or 1)) if latest_book else None
+                    storage.save_academic_recovery_operation(req.book_id, operation)
+                raise
+
+        page = storage.load_page(req.book_id, operation["page_id"])
+        if page is None:
+            raise HTTPException(status_code=404, detail="Page not found")
+        current = page.block_by_id(operation["block_id"])
+        if current is None:
+            raise HTTPException(status_code=409, detail={"code": "academic_recovery_block_missing"})
+        marker = (current.metadata or {}).get("academic_recovery_operation_id")
+        if marker == operation_id:
+            if _academic_recovery_hash(current) != req.candidate_hash:
+                raise HTTPException(status_code=409, detail={"code": "academic_recovery_result_mismatch"})
+        elif _academic_recovery_hash(current) == req.original_block_hash:
+            candidate = Block.model_validate(operation["candidate"]).model_copy(deep=True)
+            if candidate.id != current.id or candidate.type != current.type:
+                raise HTTPException(status_code=409, detail={"code": "academic_recovery_candidate_identity_mismatch"})
+            candidate.metadata = {**(candidate.metadata or {}), "academic_recovery_operation_id": operation_id}
+            page.blocks = [candidate if block.id == current.id else block for block in page.blocks]
+            storage.save_page(page)
+        else:
+            operation["status"] = "CONFLICTED"
+            operation["conflict_revision"] = current_revision
+            storage.save_academic_recovery_operation(req.book_id, operation)
+            raise HTTPException(status_code=409, detail={"code": "academic_recovery_base_payload_changed"})
+
+        operation["status"] = "COMMITTED"
+        operation["committed_revision"] = expected_commit_revision
+        storage.save_academic_recovery_operation(req.book_id, operation)
+        return _academic_recovery_response(operation)
+
+
 @router.post("/books/regenerate-block")
 async def regenerate_block(req: RegenerateBlockRequest) -> dict[str, Any]:
     resolved = _resolve_book_or_404(req.book_id, edit=True)
@@ -1193,6 +1484,7 @@ async def update_chapter(
             title=req.title.strip() if req.title is not None else None,
             summary=req.summary,
             learning_objectives=req.learning_objectives,
+            taxonomy=req.taxonomy,
         )
     except Exception as exc:  # noqa: BLE001
         logger.error(f"rename_chapter failed: {exc}", exc_info=True)
@@ -1576,6 +1868,27 @@ async def refresh_fingerprints(
     if result is None:
         raise HTTPException(status_code=404, detail="Book not found")
     return {**result, "book_revision": revision}
+
+
+@router.post("/books/{book_id}/academic-recheck")
+async def academic_recheck(book_id: str, req: AcademicRecheckRequest | None = None) -> dict[str, Any]:
+    """Re-run the persisted academic gate without generating page content."""
+    resolved = _resolve_book_or_404(book_id, edit=True)
+    engine = resolved.engine
+    revision = _claim_content_mutation(
+        resolved,
+        book_id,
+        req.expected_revision if req else None,
+        "academic_recheck",
+        strict=False,
+    )
+    try:
+        book = await engine.recheck_academic_gate(book_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if book is None:
+        raise HTTPException(status_code=404, detail="Book not found")
+    return {"book": _book_payload(book, resolved), "book_revision": revision}
 
 
 @router.post("/books/supplement")

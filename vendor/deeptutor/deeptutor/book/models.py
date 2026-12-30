@@ -19,7 +19,7 @@ import time
 from typing import Any
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Enums
@@ -261,6 +261,34 @@ class SourceAnchor(BaseModel):
     origin: str = ""  # SOURCE_EXACT | SOURCE_DERIVED | AI_ADDED | TEACHER_AUTHORED | UNKNOWN
     verification_status: str = ""  # UNVERIFIED | NEEDS_REVIEW | VERIFIED (mặc định chưa kiểm chứng)
     alias_source: str = ""
+    # Empty for legacy records; producer retrieval does not establish support.
+    evidence_role: str = ""
+
+    @model_serializer(mode="wrap")
+    def _serialize_legacy_role(self, handler: Any) -> dict[str, Any]:
+        result = handler(self)
+        if not self.evidence_role:
+            result.pop("evidence_role", None)
+        return result
+
+
+class TaxonomySkillProposal(BaseModel):
+    """Human-readable skill proposal; canonical IDs belong to the consumer."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(default="", max_length=200)
+    objectives: list[str] = Field(default_factory=list, max_length=20)
+
+
+class AcademicTaxonomyProposal(BaseModel):
+    """Source-grounded taxonomy labels proposed by the spine model."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str = Field(default="", max_length=150)
+    topic: str = Field(default="", max_length=150)
+    skills: list[TaxonomySkillProposal] = Field(default_factory=list, max_length=20)
 
 
 class Chapter(BaseModel):
@@ -271,6 +299,7 @@ class Chapter(BaseModel):
     id: str = Field(default_factory=lambda: _new_id("ch"))
     title: str = ""
     learning_objectives: list[str] = Field(default_factory=list)
+    taxonomy: AcademicTaxonomyProposal | None = Field(default=None, exclude_if=lambda value: value is None)
     content_type: ContentType = ContentType.THEORY
     source_anchors: list[SourceAnchor] = Field(default_factory=list)
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
@@ -506,6 +535,7 @@ class Page(BaseModel):
     chapter_id: str = ""
     title: str = ""
     learning_objectives: list[str] = Field(default_factory=list)
+    taxonomy: AcademicTaxonomyProposal | None = Field(default=None, exclude_if=lambda value: value is None)
     content_type: ContentType = ContentType.THEORY
     status: PageStatus = PageStatus.PENDING
     order: int = 0

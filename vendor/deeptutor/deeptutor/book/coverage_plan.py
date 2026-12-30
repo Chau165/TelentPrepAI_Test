@@ -11,12 +11,87 @@ import json
 import re
 from typing import Any, Iterable
 
-from .source_manifest import distinctive_tokens, norm_match
+from .source_manifest import distinctive_tokens, norm_match, required_tokens, instructional_topic, required_topics, teaches_topic
 
 COVERAGE_PLAN_VERSION = "source-coverage-plan-v1"
 
 _SUBPART_SPLIT_RE = re.compile(r"(?=\(\s*[a-d]\s*\))")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-ỸĐ])")
+_FIG_LABEL_END_RE = re.compile(r"(?:^|\s)(?:Hình|Figure)\s+\d+\.$", re.I)
+_FIG_CAPTION_START_RE = re.compile(
+    r"^(?:(?:Hình|Figure)\s+\d+[.:]\s*)?(?:Đồ\s+thị|Hình(?:\s+(?:vẽ|ảnh|minh\s*h[oọ]a))?|Biểu\s+đồ|Sơ\s+đồ|Figure|Diagram|Graph|Illustration)\b",
+    re.I,
+)
+_PROVENANCE_DISCLOSURE_RE = re.compile(
+    r"(?:tự\s+(?:vẽ|dựng|phác\s*h[oọ]a|biên\s+soạn)|được\s+(?:tự\s+)?(?:vẽ|dựng|phác\s*h[oọ]a|tạo)\s+từ|"
+    r"không\s+phải\s+(?:hình|ảnh)\s+chụp|đề\s+thi\s+chính\s+thức|nguồn\s*:|chú\s+thích\s+nguồn|"
+    r"self[- ]?drawn|not\s+(?:a\s+)?(?:photo|screenshot|scan)|official\s+exam|source\s*:|courtesy\s+of|adapted\s+from)",
+    re.I,
+)
+_NON_CAPTION_START_RE = re.compile(
+    r"^(?:\(\s*[a-z]\s*\)|ví\s+dụ|bài|bước|giải|giải\s+thích|chứng\s+minh|ta\s+có|"
+    r"kiểm\s+tra|kết\s+luận|suy\s+ra|vậy|đặt|gọi|hệ\s+thức|lưu\s+ý|chú\s+ý|nhận\s+xét|sai\s+lầm|quy\s+tắc)\b",
+    re.I,
+)
+_EXTRA_MATH_RE = re.compile(
+    r"[=<>≠≤≥±×÷·^²³√Δ]|(?<!\d)\d+(?:[.,]\d+)?\s*(?:Ω|V|A|W|kW|kWh|J|g|mol|%|m|cm|km|s|h|giờ|đồng)\b",
+    re.I,
+)
+_UNSUPPORTED_TEX_MACRO_RE = re.compile(
+    r"\\(?:[dt]?frac|left|right|mathrm|mathbf|operatorname|sqrt|pm|div|overline|underline)\b"
+)
+
+
+def _is_figure_provenance_caption(sentence: str, prev_sentence: str = "") -> bool:
+    """True only for non-instructional figure attribution/provenance disclosures without math content."""
+    s = " ".join(str(sentence or "").split()).strip()
+    if not s or _NON_CAPTION_START_RE.match(s):
+        return False
+    body = re.sub(r"^(?:Hình|Figure)\s+\d+[.:]\s*", "", s, flags=re.I)
+    if not body or _NON_CAPTION_START_RE.match(body):
+        return False
+    if distinctive_tokens(body) or _EXTRA_MATH_RE.search(body):
+        return False
+    if not _PROVENANCE_DISCLOSURE_RE.search(body):
+        return False
+    return bool(_FIG_CAPTION_START_RE.match(s) or _FIG_LABEL_END_RE.search(str(prev_sentence or "").strip()))
+
+
+def _split_subparts_with_provenance(quote: str, kind: str) -> tuple[list[str], list[str]]:
+    """Split an item into mandatory instructional subparts and non-instructional figure provenance captions."""
+    raw = " ".join(str(quote or "").split())
+    if not raw:
+        return [], []
+    if kind == "EXERCISE":
+        # Check explicit (a), (b), (c)... subparts first
+        if re.search(r"\(\s*a\s*\)", raw) and re.search(r"\(\s*b\s*\)", raw):
+            parts = [p.strip() for p in _SUBPART_SPLIT_RE.split(raw) if p.strip()]
+            return (parts if len(parts) >= 2 else [raw]), []
+        # Check multi-output prompt: "Tính X và Y"
+        m = re.search(r"(Tính\s+[^.;?!]+\s+và\s+[^.;?!]+)", raw, re.I)
+        if m:
+            return [raw, m.group(1).strip()], []
+        return [raw], []
+    if kind == "WORKED_EXAMPLE":
+        # Existing v2 manifests may end mid-row of the following process table.
+        # Keep the original span and tokens; the table header isn't a worked assertion.
+        raw = re.split(r"(?<=[.!?])\s+Quy trình mô hình hóa\s+Bước\s+Thao tác\s+1\b", raw, maxsplit=1)[0]
+        # Split distinct worked assertions (e.g. "Điểm M(2;2) ... Điểm N(2;3) ...")
+        sents = [s.strip() for s in _SENTENCE_SPLIT_RE.split(raw) if s.strip()]
+        if len(sents) < 2:
+            return [raw], []
+        mandatory: list[str] = []
+        captions: list[str] = []
+        for idx, sent in enumerate(sents):
+            prev = sents[idx - 1] if idx > 0 else ""
+            if _is_figure_provenance_caption(sent, prev):
+                captions.append(sent)
+            else:
+                mandatory.append(sent)
+        if not mandatory:
+            return [raw], []
+        return mandatory, captions
+    return [raw], []
 
 
 def _chapter_field(ch: Any, name: str, default: Any = None) -> Any:
@@ -31,24 +106,8 @@ def _chapter_field(ch: Any, name: str, default: Any = None) -> Any:
 
 def parse_atomic_subparts(quote: str, kind: str) -> list[str]:
     """Split a multi-part exercise or worked example into atomic verifiable clauses."""
-    raw = " ".join(str(quote or "").split())
-    if not raw:
-        return []
-    if kind == "EXERCISE":
-        # Check explicit (a), (b), (c)... subparts first
-        if re.search(r"\(\s*a\s*\)", raw) and re.search(r"\(\s*b\s*\)", raw):
-            parts = [p.strip() for p in _SUBPART_SPLIT_RE.split(raw) if p.strip()]
-            return parts if len(parts) >= 2 else [raw]
-        # Check multi-output prompt: "Tính X và Y"
-        m = re.search(r"(Tính\s+[^.;?!]+\s+và\s+[^.;?!]+)", raw, re.I)
-        if m:
-            return [raw, m.group(1).strip()]
-        return [raw]
-    if kind == "WORKED_EXAMPLE":
-        # Split distinct worked assertions (e.g. "Điểm M(2;2) ... Điểm N(2;3) ...")
-        sents = [s.strip() for s in _SENTENCE_SPLIT_RE.split(raw) if s.strip()]
-        return sents if len(sents) >= 2 else [raw]
-    return [raw]
+    mandatory, _captions = _split_subparts_with_provenance(quote, kind)
+    return mandatory
 
 
 def _pair_answer_item(item: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any] | None:
@@ -112,6 +171,7 @@ def build_coverage_plan(
     taxonomy_mappings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a deterministic versioned Source Coverage Plan before page generation."""
+    manifests = list(manifests or [])
     ch_list = list(chapters or [])
     ch_by_id = {str(_chapter_field(c, "id", "")): c for c in ch_list}
     item_owners = _build_item_index(ch_list)
@@ -123,6 +183,9 @@ def build_coverage_plan(
 
     obligations: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
+    for topic in sorted(required_topics(manifests)):
+        if not any(teaches_topic(ch, topic) for ch in ch_list):
+            conflicts.append({"code": "MISSING_INSTRUCTION", "topic": topic})
     seen_item_ids: set[str] = set()
 
     for manifest in manifests or []:
@@ -138,6 +201,9 @@ def build_coverage_plan(
             seen_item_ids.add(item_id)
             owners = item_owners.get(item_id) or []
             owner_cid = owners[0] if owners else ""
+            topic = instructional_topic(item)
+            if topic and not teaches_topic(ch_by_id.get(owner_cid, {}), topic):
+                conflicts.append({"code": "WRONG_INSTRUCTIONAL_OWNER", "source_item_id": item_id})
             if len(owners) > 1:
                 conflicts.append({
                     "code": "MULTIPLE_OWNERS",
@@ -153,7 +219,7 @@ def build_coverage_plan(
                 })
 
             answer_item = _pair_answer_item(item, manifest) if kind == "EXERCISE" else None
-            subparts = parse_atomic_subparts(str(item.get("quote") or ""), kind)
+            subparts, provenance_subparts = _split_subparts_with_provenance(str(item.get("quote") or ""), kind)
             quiz_req = kind == "EXERCISE"
             expo_req = True
             tmap = map_by_item.get(item_id) or {}
@@ -172,13 +238,15 @@ def build_coverage_plan(
                 "label": str(item.get("label") or ""),
                 "quote": str(item.get("quote") or ""),
                 "subparts": subparts,
+                **({"provenance_subparts": provenance_subparts} if provenance_subparts else {}),
                 "givens": _extract_givens(item),
                 "requested_outputs": _required_outputs(item, answer_item),
-                "required_tokens": list(item.get("required_tokens") or []),
+                "required_tokens": required_tokens(item),
                 "answer_item_id": str((answer_item or {}).get("id") or ""),
                 "answer_quote": str((answer_item or {}).get("quote") or ""),
                 "owner_chapter_id": owner_cid,
                 "planned_page_id": planned_page_id,
+                **({"instructional_topic": topic} if topic else {}),
                 "skill_candidates": skill_candidates,
                 "skill_mapping_status": mapping_status,
                 "required": bool(item.get("required", kind != "DEFINITION")),
@@ -226,36 +294,382 @@ def _page_field(obj: Any, name: str, default: Any = None) -> Any:
 
 
 def _token_present(token: str, haystack_norm: str) -> bool:
-    t = norm_match(token)
+    t = _canonicalize_chain(token)
     if not t:
         return True
-    if t in haystack_norm:
-        return True
-    # Allow equivalent multiplication symbol normalization (·, *, ×)
-    t_mul = t.replace("×", "*").replace("·", "*")
-    h_mul = haystack_norm.replace("×", "*").replace("·", "*")
-    if t_mul in h_mul:
-        return True
-    # Allow bare decimal/comma equivalence already handled by norm_match
-    return False
+    h = _canonicalize_chain(haystack_norm)
+    return t in h
 
 
 def _filter_need_tokens(tokens: Iterable[str]) -> list[str]:
     cleaned: list[str] = []
     for raw in tokens or []:
         t = str(raw or "").strip()
+        # ``distinctive_tokens`` may retain the numeric ``Ví dụ N:`` marker
+        # when the first assignment is extracted.  It is a source-label
+        # artifact, not a required mathematical assertion.  Strip only this
+        # narrow prefix so genuine ratios/identifiers stay fail-closed.
+        t = re.sub(r"^\d{1,3}[:.](?=[a-z])", "", t)
+        if t.count("=") > 1 and re.search(r",[a-z][a-z0-9_]*=", t):
+            for assignment in re.split(r",(?=[a-z][a-z0-9_]*=)", t):
+                if 2 <= len(assignment) <= 44 and assignment.count("=") == 1:
+                    cleaned.append(assignment)
+            continue
         if 2 <= len(t) <= 44 and t.count("=") <= 1 and ":" not in t:
             cleaned.append(t)
     return list(dict.fromkeys(cleaned))
 
 
-def _check_subpart_tokens(subpart: str, haystack_norm: str) -> tuple[bool, list[str]]:
+def _canonicalize_chain(value: str) -> str:
+    """Canonicalize presentation-only TeX spacing, delimiters, multiplication marks, and safe subscripts."""
+    text = norm_match(value).replace("$", "")
+    return text.replace("×", "*").replace("·", "*")
+
+
+# Reject expression continuations, units, and decimal digits even across closing delimiters.
+_CHAIN_END = r"(?![\w^{*/+=\\-]|\)+[\w^{*/+=\\-]|[)|]+[+*/^={\\-]|\)*,\d)"
+_TEX_INTEGER_FRACTION_RE = re.compile(
+    r"\\[dt]?frac\s*(\{\s*[+-]?\d+\s*\}|[0-9])\s*(\{\s*\d+\s*\}|[0-9])"
+)
+_PLAIN_INTEGER_FRACTION_RE = re.compile(
+    r"(?<![0-9a-z_])(\([+-]?\d+\)|\d+)/(\d+)(?![0-9a-z_.])"
+)
+
+
+def _canonicalize_integer_fractions(value: str) -> str:
+    """Normalize only literal integer fractions; keep both operands and their grouping."""
+    def tex_fraction(match: re.Match[str]) -> str:
+        numerator = re.sub(r"\s+", "", match.group(1).strip("{}"))
+        denominator = re.sub(r"\s+", "", match.group(2).strip("{}"))
+        if not denominator.strip("0"):
+            return match.group(0)
+        return f"({numerator})/({denominator})"
+
+    text = _canonicalize_chain(_TEX_INTEGER_FRACTION_RE.sub(tex_fraction, value))
+
+    def plain_fraction(match: re.Match[str]) -> str:
+        numerator, denominator = match.groups()
+        if not denominator.strip("0"):
+            return match.group(0)
+        if not numerator.startswith("("):
+            numerator = f"({numerator})"
+        return f"{numerator}/({denominator})"
+
+    return _PLAIN_INTEGER_FRACTION_RE.sub(plain_fraction, text)
+
+
+def _mark_math_boundaries(value: str) -> str:
+    # Preserve explicit math delimiters before whitespace normalization joins prose.
+    def mark(match: re.Match[str]) -> str:
+        if match.group(0)[-1] in "([":
+            before = match.start()
+            if before and (value[before - 1].isalnum() or value[before - 1] == "_"):
+                return ""
+            return "|"
+        after = match.end()
+        # A closing math delimiter immediately followed by a TeX word macro
+        # (for example ``\)\text{m}``) still belongs to the same expression;
+        # do not insert a boundary that would let a bare fraction match before
+        # its trailing unit.
+        if after < len(value) and re.match(r"\\(?:text|mathrm|mathbf)\b", value[after:]):
+            return ""
+        if after < len(value) and (value[after].isalnum() or value[after] == "_"):
+            return ""
+        return "|"
+
+    return re.sub(r"\\{1,2}[\[\]()]|[$]", mark, value)
+
+
+def _tex_integer_fraction_chain_present(chain: str, raw_haystack: str) -> bool:
+    """Compare complete chains containing supported numeric TeX fractions, without evaluating math."""
+    if not _TEX_INTEGER_FRACTION_RE.search(raw_haystack):
+        return False
+    expected = _canonicalize_integer_fractions(chain)
+    if expected == _canonicalize_chain(chain):
+        return False
+    actual = _canonicalize_integer_fractions(_mark_math_boundaries(raw_haystack))
+    return bool(re.search(r"(?<!\w)" + re.escape(expected) + _CHAIN_END, actual))
+
+
+def _chain_present(chain: str, haystack_canon: str) -> bool:
+    c = _canonicalize_chain(chain)
+    if not c:
+        return True
+    pat = (r"(?<!\w)" if c[0].isalnum() or c[0] in "([" else "") + re.escape(c) + (_CHAIN_END if c[-1].isdigit() else "")
+    return bool(re.search(pat, haystack_canon))
+
+
+def _split_atomic_chains(tokens: Iterable[str]) -> list[str]:
+    chains: list[str] = []
+    for tok in tokens or []:
+        if tok.count("=") > 1 or (";" in tok and "=" in tok):
+            for part in tok.split(";"):
+                p = part.strip()
+                if "=" in p:
+                    chains.append(p)
+    return list(dict.fromkeys(chains))
+
+
+def _looks_like_unsupported_format(chain: str, raw_haystack: str) -> bool:
+    if not raw_haystack or "=" not in chain:
+        return False
+    parts = chain.split("=")
+    prefix = _canonicalize_chain("=".join(parts[:-1]))
+    if not prefix:
+        return False
+    raw_compact = re.sub(r"[ \t\r]+", "", re.sub(r"_(?:\{([a-zA-Z0-9]+)\}|([a-zA-Z0-9]))", r"\1\2", raw_haystack))
+    raw_compact = raw_compact.replace("₁", "1").replace("₂", "2").replace("₀", "0").casefold()
+    raw_compact = re.sub(r"\\(?:times|cdot)(?![a-zA-Z])", "*", raw_compact).replace("×", "*").replace("·", "*")
+    for match in re.finditer(re.escape(prefix) + r"=", raw_compact):
+        tail = raw_compact[match.end():match.end() + 50]
+        # Stop at the end of the current expression/clause so a later formula cannot mask a wrong number.
+        clause = re.split(r"[,;.\n|$]|\\\)|\\\]", tail, maxsplit=1)[0]
+        if _UNSUPPORTED_TEX_MACRO_RE.search(clause):
+            return True
+    return False
+
+
+def _flatten_payload_text(obj: Any) -> str:
+    if obj is None:
+        return ""
+    if isinstance(obj, str):
+        return obj
+    if isinstance(obj, (int, float, bool)):
+        return str(obj)
+    if isinstance(obj, dict):
+        parts = [_flatten_payload_text(v) for v in obj.values()]
+        return "\n|\n".join(p for p in parts if p)
+    if isinstance(obj, (list, tuple)):
+        parts = [_flatten_payload_text(v) for v in obj]
+        return "\n|\n".join(p for p in parts if p)
+    return str(obj)
+
+
+def _teaching_bodies(payload: Any) -> list[str]:
+    """Keep teaching prose separate from prompts, headings, and other metadata."""
+    if not isinstance(payload, dict):
+        return []
+    bodies = [payload[k] for k in ("body", "markdown", "content", "text") if isinstance(payload.get(k), str)]
+    for subsection in payload.get("subsections") or []:
+        if isinstance(subsection, dict) and isinstance(subsection.get("body"), str):
+            bodies.append(subsection["body"])
+    return bodies
+
+
+# Objective text contains instructional verbs and workflow prose in addition
+# to the domain terms a lesson must actually teach.  Keep this list narrow so
+# the matcher cannot pass on a generic title or a single verb.
+_OBJECTIVE_GENERIC_WORDS = {
+    "skill", "objective", "nhận", "diện", "tính", "đúng", "chọn", "phân", "tích",
+    "áp", "dụng", "kèm", "đơn", "vị", "từ", "hai", "còn", "lại", "chuyển", "đổi",
+    "quan", "hệ", "tiên", "quyết", "có", "thể", "đề", "xuất", "người", "quản", "lý",
+    "kiểm", "tra", "đây", "là", "không", "phải", "quy", "định", "bắt", "buộc", "của",
+    "bộ", "gdđt",
+}
+_OBJECTIVE_SYMBOL_RE = re.compile(
+    r"(?<![A-Za-zÀ-ỹ])(?:kWh|kW|W|J|V|A|Ω|U|I|R|P|E|t|h|s|giờ|giây)(?![A-Za-zÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+
+def _objective_components(value: Any) -> tuple[set[str], set[str]]:
+    """Return conservative domain words and symbols from a source objective."""
+    text = str(value or "")
+    text = re.split(r"(?i)\bquan\s*hệ\s+tiên\s+quyết\b", text, maxsplit=1)[0]
+    text = re.sub(r"(?i)\bskill\s+\d+\s*:\s*|\bobjective\s*:\s*", "", text)
+    words = {
+        token.casefold()
+        for token in re.findall(r"[A-Za-zÀ-ỹĐđ]{2,}", text)
+        if token.casefold() not in _OBJECTIVE_GENERIC_WORDS
+    }
+    symbols = {token.casefold() for token in _OBJECTIVE_SYMBOL_RE.findall(text)}
+    return words, symbols
+
+
+def _audit_learning_objective(ob: dict[str, Any], page_list: list[Any]) -> dict[str, Any]:
+    """Verify an objective from explicit block metadata plus teaching bodies.
+
+    Objectives can intentionally span a small set of lessons (for example the
+    source's series-and-parallel skill).  We therefore select only teaching
+    blocks whose explicit ``params.objectives`` share at least two domain words
+    or two source symbols, then require the same evidence in their bodies.
+    Page titles, chapter titles, summaries, and generated prose outside those
+    bodies are never used as proof.
+    """
+    source_words, source_symbols = _objective_components(ob.get("quote", ""))
+    if not source_words and not source_symbols:
+        return {"status": "UNVERIFIED", "reason": "NO_DETERMINISTIC_OBJECTIVE_TERMS", "pointer": "", "missing_tokens": []}
+
+    selected: list[tuple[str, set[str], set[str], set[str], set[str]]] = []
+    min_word_hits = 1 if len(source_words) <= 1 else 2
+    min_symbol_hits = 1 if len(source_symbols) <= 1 else 2
+    for page in page_list:
+        pid = str(_page_field(page, "id", "") or "")
+        for block in _page_field(page, "blocks", []) or []:
+            bid = str(_page_field(block, "id", "") or "")
+            raw_type = _page_field(block, "type", "")
+            block_type = str(getattr(raw_type, "value", raw_type) or "").casefold()
+            if block_type not in {"section", "text", "example"}:
+                continue
+            params = _page_field(block, "params", {}) or {}
+            explicit = params.get("objectives") if isinstance(params, dict) else None
+            if not isinstance(explicit, list) or not explicit:
+                continue
+            explicit_words: set[str] = set()
+            explicit_symbols: set[str] = set()
+            for objective in explicit:
+                words, symbols = _objective_components(objective)
+                explicit_words.update(words)
+                explicit_symbols.update(symbols)
+            word_hits = len(source_words & explicit_words)
+            symbol_hits = len(source_symbols & explicit_symbols)
+            if word_hits < min_word_hits and symbol_hits < min_symbol_hits:
+                continue
+            payload = _page_field(block, "payload", {}) or {}
+            body_text = "\n".join(_teaching_bodies(payload))
+            body_words, body_symbols = _objective_components(body_text)
+            selected.append((f"{pid}/{bid}", explicit_words, explicit_symbols, body_words, body_symbols))
+
+    if not selected:
+        return {
+            "status": "MISSING",
+            "reason": "OBJECTIVE_METADATA_NOT_BOUND_TO_TEACHING_BLOCK",
+            "pointer": "",
+            "missing_tokens": sorted(source_words | source_symbols),
+        }
+
+    explicit_words = set().union(*(row[1] for row in selected))
+    explicit_symbols = set().union(*(row[2] for row in selected))
+    body_words = set().union(*(row[3] for row in selected))
+    body_symbols = set().union(*(row[4] for row in selected))
+    word_ratio = len(source_words & body_words) / max(1, len(source_words))
+    symbol_ratio = len(source_symbols & body_symbols) / max(1, len(source_symbols))
+    explicit_ok = (
+        len(source_words & explicit_words) >= min_word_hits
+        or len(source_symbols & explicit_symbols) >= min_symbol_hits
+    )
+    symbol_backed = len(source_symbols) >= 2 and symbol_ratio >= 0.6
+    body_ok = (symbol_backed or not source_words or word_ratio >= 0.6) and (
+        not source_symbols or symbol_ratio >= 0.6
+    )
+    best = max(
+        selected,
+        key=lambda row: (len(source_words & row[1]) + len(source_symbols & row[2]), row[0]),
+    )
+    if explicit_ok and body_ok:
+        return {
+            "status": "EQUIVALENT_VERIFIED",
+            "reason": "OBJECTIVE_METADATA_AND_TEACHING_EVIDENCE_VERIFIED",
+            "pointer": best[0],
+            "missing_tokens": [],
+        }
+    missing = sorted((source_words - body_words) | (source_symbols - body_symbols))
+    return {
+        "status": "PARTIAL",
+        "reason": "OBJECTIVE_TEACHING_EVIDENCE_INCOMPLETE",
+        "pointer": best[0],
+        "missing_tokens": missing,
+    }
+
+
+def _is_viete_outputs_subpart(subpart: str) -> bool:
+    return norm_match(subpart).rstrip(".!?") == "tínhtổng,tíchvàbìnhphươnghiệuhainghiệm"
+
+
+def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]]) -> str:
+    """Verify this exercise template from its paired answer and one complete teaching body."""
+    equations = [
+        m for token in ob.get("required_tokens") or []
+        if (m := re.fullmatch(r"(\d{0,4})x\^2([+-]\d{1,4})x([+-]\d{1,4})=0", _canonicalize_chain(token)))
+    ]
+    answer = _canonicalize_chain(ob.get("answer_quote") or "")
+    roots = re.search(r"hainghiệmlàx=(\d{1,4})vàx=(\d{1,4})" + _CHAIN_END, answer)
+    outputs = re.search(r"tổngbằng(\d{1,6}),tíchbằng(\d{1,6})" + _CHAIN_END, answer)
+    difference = re.search(r"\(x1-x2\)\^2=(\d{1,6})" + _CHAIN_END, answer)
+    if len(equations) != 1 or not roots or not outputs or not difference:
+        return ""
+    if answer.count("hainghiệmlàx=") != 1 or answer.count("tổngbằng") != 1 or answer.count("(x1-x2)^2=") != 1:
+        return ""
+    eq = equations[0]
+    first, second = map(int, roots.groups())
+    total, product = map(int, outputs.groups())
+    diff_sq = int(difference.group(1))
+    from .integrity import verify_quadratic_viete
+
+    verified = verify_quadratic_viete(
+        int(eq.group(1) or 1), int(eq.group(2)), int(eq.group(3)),
+        claimed_roots=[first, second], claimed_sum=total,
+        claimed_product=product, claimed_diff_sq=diff_sq,
+    )
+    if verified["status"] != "VERIFIED":
+        return ""
+
+    def every_assignment_matches(text: str, lhs: str, allowed: list[str]) -> bool:
+        start = r"(?<![\w+*/^\\-])"
+        prefix = start + re.escape(lhs) + "="
+        count = len(re.findall(prefix, text))
+        valid = sum(len(re.findall(start + re.escape(chain) + _CHAIN_END, text)) for chain in allowed)
+        return count > 0 and count == valid
+
+    for pointer, body in bodies:
+        text = _canonicalize_chain(_mark_math_boundaries(body))
+        if not _chain_present(eq.group(0), text):
+            continue
+        for x1, x2 in ((first, second), (second, first)):
+            square = f"(x1-x2)^2=({x1}-{x2})^2"
+            checks = (
+                ("x1", [f"x1={x1}"]),
+                ("x2", [f"x2={x2}"]),
+                ("x1+x2", [f"x1+x2={x1}+{x2}={total}"]),
+                ("x1x2", [f"x1x2={x1}*{x2}={product}"]),
+                ("(x1-x2)^2", [f"{square}={diff_sq}", f"{square}=({x1-x2})^2={diff_sq}"]),
+            )
+            if all(every_assignment_matches(text, lhs, chains) for lhs, chains in checks):
+                return pointer
+    return ""
+
+
+def _diagnose_subpart(subpart: str, haystack_norm: str, raw_haystack: str = "") -> tuple[bool, list[str], str]:
     tokens = _filter_need_tokens(distinctive_tokens(subpart))
     if not tokens:
+        # A worked variable declaration is a dimensional obligation, not a
+        # requirement to repeat the question's introductory prose verbatim.
+        declarations = re.findall(r"(?:Đặt\s+|,\s*)([a-z])\s+là\s+([^,;()]+)", subpart)
+        unit = re.search(r"đơn vị\s*:\s*([^()]+)\)", subpart, re.I)
+        if len(declarations) >= 2 and unit:
+            plain = re.sub(r"[\\${}_*]", "", haystack_norm)
+            required = [norm_match(var + " là " + meaning.strip()) for var, meaning in declarations]
+            required.append(norm_match(unit[1]))
+            missing = [s for s in required if s not in plain]
+            return not missing, missing, ("" if not missing else "MISSING_TOKENS")
+        # Long equality chains were filtered by the single-equality token limit.
+        # Split independent ';'-separated chains and compare each atomically.
+        if subpart.count("=") > 1:
+            chains = _split_atomic_chains(distinctive_tokens(subpart))
+            if chains:
+                hay_canon = _canonicalize_chain(
+                    _mark_math_boundaries(raw_haystack) if raw_haystack else haystack_norm
+                )
+                missing = [
+                    t for t in chains
+                    if not _chain_present(t, hay_canon)
+                    and not _tex_integer_fraction_chain_present(t, raw_haystack)
+                ]
+                if not missing:
+                    return True, [], ""
+                unsupported = any(_looks_like_unsupported_format(t, raw_haystack) for t in missing)
+                kind = "UNSUPPORTED_EXPRESSION_FORMAT" if unsupported else "MISSING_EXPRESSION_TOKENS"
+                return False, missing, kind
         s_norm = norm_match(subpart)
-        return (len(s_norm) >= 12 and s_norm[:40] in haystack_norm), []
+        ok = len(s_norm) >= 12 and s_norm[:40] in haystack_norm
+        return ok, [], ("" if ok else "MISSING_SUBSTANTIVE_SUBPART")
     missing = [t for t in tokens if not _token_present(t, haystack_norm)]
-    return not missing, missing
+    return not missing, missing, ("" if not missing else "MISSING_TOKENS")
+
+
+def _check_subpart_tokens(subpart: str, haystack_norm: str) -> tuple[bool, list[str]]:
+    ok, missing, _kind = _diagnose_subpart(subpart, haystack_norm)
+    return ok, missing
 
 
 def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, Any]:
@@ -266,7 +680,9 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
     containing a question linked to that source_item_id — lesson prose is never enough.
     """
     page_list = list(pages or [])
-    all_block_texts: list[tuple[str, str, str, str]] = []  # (page_id, block_id, block_type, norm_text)
+    chapter_by_page = {_page_field(p, "id"): _page_field(p, "chapter_id") for p in page_list}
+    all_block_texts: list[tuple[str, str, str, str, str]] = []  # (page_id, block_id, block_type, norm_text, raw_text)
+    teaching_bodies: dict[tuple[str, str], list[str]] = {}
     quiz_questions: list[tuple[str, str, dict[str, Any]]] = []  # (page_id, block_id, q_dict)
 
     for pg in page_list:
@@ -280,8 +696,10 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             bstatus = str(getattr(status_raw, "value", status_raw) or "").casefold()
             if bstatus in ("error", "pending"):
                 continue
-            blob = json.dumps(payload, ensure_ascii=False, default=str)
-            all_block_texts.append((pid, bid, btype, norm_match(blob)))
+            raw_text = _flatten_payload_text(payload)
+            all_block_texts.append((pid, bid, btype, norm_match(raw_text), raw_text))
+            if btype in {"section", "text", "example"}:
+                teaching_bodies[(pid, bid)] = _teaching_bodies(payload)
             if btype == "quiz" and isinstance(payload, dict):
                 for q in payload.get("questions") or []:
                     if isinstance(q, dict):
@@ -291,11 +709,13 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
     for ob in plan.get("obligations") or []:
         sid = ob["source_item_id"]
         ob_type = ob["obligation_type"]
+        owned = bool(ob.get("instructional_topic"))
         if ob_type == "quiz":
             matched_qs = [
                 (pid, bid, q)
                 for pid, bid, q in quiz_questions
-                if sid in (q.get("source_item_ids") or []) or q.get("source_item_id") == sid
+                if (sid in (q.get("source_item_ids") or []) or q.get("source_item_id") == sid)
+                and (not owned or chapter_by_page.get(pid) == ob["owner_chapter_id"])
             ]
             if not matched_qs:
                 rows.append({
@@ -340,20 +760,47 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             })
             continue
 
+        if ob["kind"] == "LEARNING_OBJECTIVE":
+            objective = _audit_learning_objective(ob, page_list)
+            rows.append({
+                "obligation_id": ob["obligation_id"],
+                "source_item_id": sid,
+                "kind": ob["kind"],
+                "label": ob.get("label", ""),
+                "obligation_type": "exposition",
+                "owner_chapter_id": ob.get("owner_chapter_id", ""),
+                "status": objective["status"],
+                "reason": objective["reason"],
+                "pointer": objective["pointer"],
+                "method": "deterministic_objective_metadata_and_body_check",
+                "missing_tokens": objective["missing_tokens"],
+            })
+            continue
+
         # Exposition obligation: inspect non-quiz (or all) blocks, requiring ALL subparts.
-        combined_norm = " ".join(txt for _p, _b, _t, txt in all_block_texts)
+        texts = all_block_texts
+        if owned:
+            texts = [row for row in texts if chapter_by_page.get(row[0]) == ob["owner_chapter_id"]
+                     and row[2] in {"section", "text", "example"}]
+        combined_norm = " ".join(txt for _p, _b, _t, txt, _r in texts)
+        combined_raw = "\n|\n".join(raw_txt for _p, _b, _t, _txt, raw_txt in texts)
         quote_norm = norm_match(ob.get("quote") or "")
         needed = _filter_need_tokens(ob.get("required_tokens") or [])
         subparts = ob.get("subparts") or []
+        viete_outputs_required = ob["kind"] == "EXERCISE" and any(
+            _is_viete_outputs_subpart(sp) for sp in subparts
+        )
         best_ptr = ""
         best_hits = -1
-        for pid, bid, _bt, txt in all_block_texts:
+        for pid, bid, _bt, txt, _raw in texts:
             hits = sum(1 for t in needed if _token_present(t, txt))
             if hits > best_hits:
                 best_hits = hits
                 best_ptr = f"{pid}/{bid}"
 
-        if quote_norm and len(quote_norm) >= 16 and quote_norm in combined_norm:
+        failed_subparts: list[str] = []
+        failed_kinds: set[str] = set()
+        if not viete_outputs_required and quote_norm and len(quote_norm) >= 16 and quote_norm in combined_norm:
             status = "EXACT"
             reason = "QUOTE_MATCHED"
             missing_tokens: list[str] = []
@@ -361,11 +808,25 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             missing_subpart_tokens: list[str] = []
             subparts_ok = 0
             for sp in subparts:
-                ok, miss = _check_subpart_tokens(sp, combined_norm)
+                if viete_outputs_required and _is_viete_outputs_subpart(sp):
+                    bodies = [
+                        (f"{pid}/{bid}", body) for pid, bid, _bt, _txt, _raw in texts
+                        for body in teaching_bodies.get((pid, bid), [])
+                    ]
+                    proof_pointer = _verify_viete_outputs(ob, bodies)
+                    ok = bool(proof_pointer)
+                    if proof_pointer:
+                        best_ptr = proof_pointer
+                    miss, fail_kind = [], "" if ok else "MISSING_SUBSTANTIVE_SUBPART"
+                else:
+                    ok, miss, fail_kind = _diagnose_subpart(sp, combined_norm, combined_raw)
                 if ok:
                     subparts_ok += 1
                 else:
                     missing_subpart_tokens.extend(miss)
+                    failed_subparts.append(sp)
+                    if fail_kind:
+                        failed_kinds.add(fail_kind)
             missing_req = [t for t in needed if not _token_present(t, combined_norm)]
             all_missing = list(dict.fromkeys(missing_req + missing_subpart_tokens))
             if not needed and not subparts:
@@ -376,7 +837,12 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
                 reason = "ALL_SUBPARTS_AND_TOKENS_VERIFIED"
             elif best_hits > 0 or subparts_ok > 0:
                 status = "PARTIAL"
-                reason = "MISSING_SUBPART_OR_EXPRESSION_TOKENS"
+                if not all_missing and failed_subparts:
+                    reason = "MISSING_SUBSTANTIVE_SUBPART"
+                elif "UNSUPPORTED_EXPRESSION_FORMAT" in failed_kinds and not missing_req:
+                    reason = "UNSUPPORTED_EXPRESSION_FORMAT"
+                else:
+                    reason = "MISSING_SUBPART_OR_EXPRESSION_TOKENS"
             else:
                 status = "MISSING"
                 reason = "NOT_FOUND_IN_GENERATED_BLOCKS"
@@ -392,8 +858,9 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
             "status": status,
             "reason": reason,
             "pointer": best_ptr,
-            "method": "deterministic_subpart_token_check",
+            "method": "deterministic_quadratic_output_check" if viete_outputs_required else "deterministic_subpart_token_check",
             "missing_tokens": missing_tokens,
+            **({"missing_subparts": failed_subparts} if failed_subparts else {}),
         })
 
     required_rows = [

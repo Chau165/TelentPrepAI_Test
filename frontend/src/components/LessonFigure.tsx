@@ -251,16 +251,56 @@ function renderChart(content: string): ReactNode {
   );
 }
 
+// Validate the producer's bounded quadratic form before allowing its metadata.
+// This checks geometry only; it does not verify labels or academic coverage.
+function validQuadraticMetadata(root: Element): boolean {
+  const raw = root.getAttribute('data-quadratic');
+  if (!raw) return false;
+  const values = raw.split(',').map((x) => x.trim());
+  if (values.length !== 5 || values.some((x) => !/^-?\d+(?:\.\d+)?$/.test(x))) return false;
+  const [a, ox, oy, sx, sy] = values.map(Number);
+  if (![a, ox, oy, sx, sy].every((n) => Number.isFinite(n) && Math.abs(n) <= 1000000) || a === 0 || sx <= 0 || sy <= 0) return false;
+  const curves = root.querySelectorAll('path[data-role="quadratic-curve"]');
+  if (curves.length !== 1) return false;
+  const number = '(-?\\d+(?:\\.\\d+)?)';
+  const path = new RegExp(`^M\\s*${number}\\s+${number}\\s+Q\\s*${number}\\s+${number}\\s+${number}\\s+${number}\\s*$`)
+    .exec(curves[0].getAttribute('d') ?? '');
+  if (!path) return false;
+  const [x0, y0, cx, cy, x1, y1] = path.slice(1).map(Number);
+  const expectedY = (x: number) => oy - a * ((x - ox) / sx) ** 2 * sy;
+  const near = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 0.05;
+  const mid = (x0 + x1) / 2;
+  if (x0 >= x1 || !near(cx, mid) || !near(y0, expectedY(x0)) || !near(y1, expectedY(x1)) ||
+      !near((y0 + 2 * cy + y1) / 4, expectedY(mid))) return false;
+  const axes = root.querySelectorAll('path[data-role="axes"]');
+  if (axes.length !== 1) return false;
+  const axisPath = new RegExp(`^M\\s*${number}\\s+${number}\\s*H\\s*${number}\\s+M\\s*${number}\\s+${number}\\s*V\\s*${number}\\s*$`)
+    .exec(axes[0].getAttribute('d') ?? '');
+  if (!axisPath) return false;
+  const [left, axisY, right, axisX, top, bottom] = axisPath.slice(1).map(Number);
+  if (!near(axisX, ox) || !near(axisY, oy) || left >= ox || right <= ox || top >= oy || bottom <= oy) return false;
+  const points = Array.from(root.querySelectorAll('circle'));
+  if (points.length < 3) return false;
+  return points.every((point) => {
+    const x = point.getAttribute('cx'), y = point.getAttribute('cy');
+    return x !== null && y !== null && /^-?\d+(?:\.\d+)?$/.test(x) && /^-?\d+(?:\.\d+)?$/.test(y) &&
+      near(Number(y), expectedY(Number(x)));
+  });
+}
+
 // Rebuild a small static SVG subset. Never inject the provider's markup or load URLs.
 function drawing(source: string) {
   if (/<!|<\?|&/.test(source)) return null;
   const root = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
   if (root.tagName !== 'svg' || root.querySelectorAll('*').length > 500) return null;
+  const quadratic = root.hasAttribute('data-quadratic') && validQuadraticMetadata(root);
   function draw(el: Element, key: number, depth: number): ReactNode {
     if (depth > 14 || !/^(svg|g|line|rect|circle|ellipse|polyline|polygon|path|text|title)$/.test(el.tagName)) throw Error();
     const props: Record<string, string | number> = { key };
     for (const a of Array.from(el.attributes)) {
       if (a.name === 'xmlns') continue;
+      if (quadratic && depth === 0 && a.name === 'data-quadratic') continue;
+      if (quadratic && el.tagName === 'path' && a.name === 'data-role' && /^(axes|quadratic-curve)$/.test(a.value)) continue;
       if (
         !/^(viewBox|width|height|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|points|d|fill|stroke|stroke-width|font-size|text-anchor|opacity)$/.test(a.name) ||
         !/^[\w#.,+\s%-]+$/.test(a.value)
@@ -279,19 +319,72 @@ function drawing(source: string) {
   return draw(root, 0, 0);
 }
 
-// Only simple Mermaid edges. Directives, HTML, links and scripts have no interpreter.
+// Parse a small, static flowchart subset as text. Never evaluate Mermaid, HTML or styles.
 function diagram(content: string) {
-  const [header, ...edges] = content.trim().split(/[;\n]+/).map((s) => s.trim()).filter(Boolean);
-  if (!/^(graph|flowchart) (TD|TB|LR)$/.test(header) || !edges.length || edges.length > 40) return null;
-  const names = new Map<string, string>();
-  const pairs = edges.map((edge) => {
-    const m = /^(\w+)(?:\[([\p{L}\p{M}\d .,?-]+)\])?\s*-->\s*(\w+)(?:\[([\p{L}\p{M}\d .,?-]+)\])?$/u.exec(edge);
-    if (!m) throw Error();
-    if (m[2]) names.set(m[1], m[2]);
-    if (m[4]) names.set(m[3], m[4]);
-    return [m[1], m[3]];
+  if (/%%\{|javascript:|\bclick\s|<\s*\/?\s*(?!br\b)[a-z]|&/i.test(content)) return null;
+  const statements: string[] = [];
+  let current = '', depth = 0, quoted = false;
+  for (const char of content.trim()) {
+    if (char === '"') quoted = !quoted;
+    if (!quoted && (char === '[' || char === '{')) depth++;
+    if (!quoted && (char === ']' || char === '}')) depth--;
+    if (depth < 0 || depth > 1) return null;
+    if (!quoted && depth === 0 && (char === ';' || char === '\n')) {
+      if (current.trim()) statements.push(current.trim());
+      current = '';
+    } else current += char;
+    if (current.length > 2000 || statements.length > 60) return null;
+  }
+  if (depth !== 0 || quoted) return null;
+  if (current.trim()) statements.push(current.trim());
+  const [header, ...lines] = statements;
+  if (!/^(graph|flowchart) (TD|TB|LR)$/.test(header ?? '')) return null;
+  const edges = lines.filter((line) => {
+    // These declarations only control appearance. Accept a fixed color-only
+    // subset and render no CSS, links, click handlers or embedded HTML.
+    if (/^classDef\s+\w+\s+(?:fill|stroke|color):#[0-9a-f]{3,8}(?:,\s*(?:fill|stroke|color):#[0-9a-f]{3,8})*$/i.test(line)) return false;
+    if (/^class\s+\w+(?:,\w+)*\s+\w+$/.test(line)) return false;
+    return true;
   });
-  return <ol aria-label="Sơ đồ">{pairs.map(([a, b], i) => <li key={i}>{names.get(a) || a} → {names.get(b) || b}</li>)}</ol>;
+  if (!edges.length || edges.length > 40) return null;
+  const names = new Map<string, string>();
+  const node = '(\\w+)(?:\\[("[^"\\[\\]]*"|[^\\[\\]"]*)\\]|\\{([^{}]*)\\})?';
+  const nodeOnly = new RegExp(`^${node}$`, 'u');
+  const stepEdge = new RegExp(`^(?:-->\\s*\\|([^|\\n]{1,80}?)\\|\\s*|-->\\s*|--\\s+(.{1,80}?)\\s+-->\\s*|-\\.\\s*(.{1,80}?)\\s*\\.->\\s*)${node}`, 'u');
+  const startNode = new RegExp(`^${node}\\s*`, 'u');
+  const clean = (value: string) => {
+    const text = value.replace(/^"|"$/g, '').replace(/<br\s*\/?>/gi, ' · ').trim();
+    if (text.length > 500 || !/^[\p{L}\p{M}\p{N}\s.,:;?!()=+\-−×÷/<>√±≠·]*$/u.test(text)) throw Error();
+    return text;
+  };
+  const registerNode = (id: string, squareLabel?: string, braceLabel?: string) => {
+    if (squareLabel || braceLabel) names.set(id, clean(squareLabel || braceLabel || ''));
+  };
+  const pairs: Array<[string, string, string]> = [];
+  for (const line of edges) {
+    const standalone = nodeOnly.exec(line);
+    if (standalone) {
+      registerNode(standalone[1], standalone[2], standalone[3]);
+      continue;
+    }
+    const first = startNode.exec(line);
+    if (!first) throw Error();
+    registerNode(first[1], first[2], first[3]);
+    let from = first[1];
+    let rest = line.slice(first[0].length);
+    if (!rest) throw Error();
+    while (rest.length > 0) {
+      const m = stepEdge.exec(rest);
+      if (!m) throw Error();
+      registerNode(m[4], m[5], m[6]);
+      pairs.push([from, m[4], clean(m[1] || m[2] || m[3] || '')]);
+      if (pairs.length > 40) throw Error();
+      from = m[4];
+      rest = rest.slice(m[0].length).trimStart();
+    }
+  }
+  if (!pairs.length) return null;
+  return <ol aria-label="Sơ đồ">{pairs.map(([a, b, label], i) => <li key={i}>{names.get(a) || a} → {names.get(b) || b}{label ? ` (${label})` : ''}</li>)}</ol>;
 }
 
 export function LessonFigure({ format, content }: { format: string; content: string }) {

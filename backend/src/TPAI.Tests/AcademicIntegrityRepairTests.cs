@@ -330,7 +330,7 @@ public sealed class AcademicIntegrityRepairTests
     }
 
     [Fact]
-    public void Manifest_is_versioned_stable_and_covered_for_exact_blocks()
+    public void Manifest_is_versioned_stable_and_exact_blocks_remain_candidates_without_verification()
     {
         var fixture = Manifest();
         var lines = fixture.MathSystem.SourceLines
@@ -341,8 +341,12 @@ public sealed class AcademicIntegrityRepairTests
         var manifest = SourceCoverageManifest.BuildFromLines(lines, 1, hash, Guid.NewGuid().ToString("D"), "bk_1");
         var again = SourceCoverageManifest.BuildFromLines(lines, 1, hash, manifest.SourceId, manifest.BookId);
 
-        Assert.Equal("1.0", manifest.ManifestVersion);
+        Assert.Equal("1.1", manifest.ManifestVersion);
         Assert.Equal(64, manifest.ManifestHash.Length);
+        var alteredTokens = manifest.Items.Select((item, index) => index == 0
+            ? item with { ProtectedTokens = [.. item.ProtectedTokens, "EQ:x=999"] } : item).ToArray();
+        Assert.NotEqual(manifest.ManifestHash, SourceCoverageManifest.ComputeManifestHash(
+            manifest.ManifestVersion, manifest.SourceHash, alteredTokens));
         Assert.Equal(manifest.Items.Select(item => item.ItemId), again.Items.Select(item => item.ItemId));
         Assert.All(manifest.Items, item =>
         {
@@ -361,8 +365,8 @@ public sealed class AcademicIntegrityRepairTests
         var lesson = ManifestLesson(fixture.MathSystem.CoveredBlocks);
         var evaluated = manifest.Evaluate([lesson]);
 
-        Assert.All(evaluated.Items, item => Assert.Equal(SourceCoverageManifest.Covered, item.State));
-        Assert.Empty(evaluated.RegenerateProposals);
+        Assert.All(evaluated.Items, item => Assert.Equal(SourceCoverageManifest.Partial, item.State));
+        Assert.Equal(evaluated.Items.Length, evaluated.RegenerateProposals.Length);
         Assert.Equal(manifest.ManifestHash, evaluated.ManifestHash);
         // Evaluating never mutates the sealed manifest read model.
         Assert.All(manifest.Items, item => Assert.Equal("MISSING", item.State));
@@ -429,7 +433,7 @@ public sealed class AcademicIntegrityRepairTests
         var lesson = ManifestLesson(fixture.CoveredBlocks, fixture.Subject, fixture.PdfPage);
 
         var covered = manifest.Evaluate([lesson]);
-        Assert.All(covered.Items, item => Assert.Equal(SourceCoverageManifest.Covered, item.State));
+        Assert.All(covered.Items, item => Assert.Equal(SourceCoverageManifest.Partial, item.State));
 
         var changed = fixture.CoveredBlocks.Select(block => block.Replace("8 V", "9 V")).ToArray();
         var transformed = manifest.Evaluate([ManifestLesson(changed, fixture.Subject, fixture.PdfPage)]);

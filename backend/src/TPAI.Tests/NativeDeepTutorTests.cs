@@ -12,6 +12,42 @@ public sealed class NativeDeepTutorTests
     private const string Objective = "Mô tả đỉnh, trục đối xứng và chiều mở của parabol.";
     private const string Evidence = "Đồ thị là một parabol có đỉnh tại gốc tọa độ và trục đối xứng là trục Oy.";
 
+    private sealed class NoVerifierCalls : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw new InvalidOperationException("Unexpected verifier call");
+    }
+
+    [Fact]
+    public async Task Generation_completion_reports_validation_technical_pending_separately()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            using var http = new HttpClient(new Books(source.KnowledgeBaseName));
+            var client = new DeepTutorClient(http, new DeepTutorOptions
+                { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+            var validator = new AcademicAutoValidator(new NoVerifierCalls(), new());
+
+            var row = Assert.Single(await BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null),
+                staging, client, client, default, validator));
+            Assert.NotEmpty(row.AutomaticValidationDiagnostics);
+            var job = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal("COMPLETED", job.Status); // Content generation finished; this is not academic approval.
+            Assert.Equal("TECHNICAL_PENDING", job.AcademicValidationStatus);
+            Assert.False(BlueprintReviewPolicy.Build([row], null, "", null, 2026).CanApprove);
+        }
+        finally { root.Delete(true); }
+    }
+
     internal sealed class Books(string kb) : HttpMessageHandler
     {
         public int Created, Compiled, Confirmed, Uploads;
@@ -20,6 +56,8 @@ public sealed class NativeDeepTutorTests
         public string UserIntent = "";
         public bool? AutoCompile;
         public bool ChangeContentOnRepair;
+        public bool HasReadPage;
+        public int BookReadsAfterPage;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -51,12 +89,17 @@ public sealed class NativeDeepTutorTests
                                 learning_objectives = Mode == "incident-empty-objectives" ? Array.Empty<string>() : new[] { Objective }, page_ids = new[] { "pg_a" } }
                         } } };
                     case "/api/books/bk_a":
+                        if (HasReadPage) BookReadsAfterPage++;
                         return new { id = "bk_a", status = "ready",
-                            metadata = Mode == "academic-blocked"
+                            metadata = Mode == "academic-blocked" ||
+                                Mode == "blocked-after-ready-check" && BookReadsAfterPage >= 2
                                 ? new Dictionary<string, string> { ["academic_status"] = "BLOCKED", ["academic_gate"] = "ACADEMIC_BLOCKED" }
                                 : new Dictionary<string, string>() };
+                    case "/api/books/bk_a/academic-recheck":
+                        return new { ok = true };
                     case "/api/books/compile-page": Compiled++; goto case "/api/books/bk_a/pages/pg_a";
                     case "/api/books/bk_a/pages/pg_a":
+                        HasReadPage = true;
                         return new { page = new {
                             id = Mode == "wrong" ? "pg_b" : "pg_a", book_id = "bk_a", chapter_id = "ch_a",
                             title = Topic, status = "ready", content_type = "concept",
@@ -75,6 +118,9 @@ public sealed class NativeDeepTutorTests
             }
             if (Mode == "unavailable" && request.RequestUri!.AbsolutePath.EndsWith("/pg_a"))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            if (Mode == "missing-after-ready-check" && request.RequestUri!.AbsolutePath == "/api/books/bk_a" &&
+                HasReadPage && BookReadsAfterPage >= 1)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = JsonContent.Create(Reply(request.RequestUri!.AbsolutePath)) });
         }
@@ -189,6 +235,50 @@ public sealed class NativeDeepTutorTests
             var ex = await Assert.ThrowsAsync<AcademicValidationException>(() =>
                 BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null), staging, client, client, default));
             Assert.Contains("ACADEMIC_BLOCKED", ex.Message);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("blocked-after-ready-check", "ACADEMIC_VALIDATION", "ACADEMIC_BLOCKED")]
+    [InlineData("missing-after-ready-check", "TRANSIENT_PROVIDER", "Không đọc được trạng thái học thuật")]
+    public async Task Final_book_gate_is_checked_after_validation_and_before_returning_lessons(
+        string mode, string failureKind, string expected)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root.FullName });
+            var flow = new FlowRow(Guid.NewGuid(), Guid.NewGuid(), default, default, null, "Toán", 9, 2026, 0, "[]", default, null, null);
+            var source = await staging.StageAsync(new MemoryStream("%PDF-1.7\n%test-content\n"u8.ToArray()),
+                "math.pdf", "application/pdf", null, null, flow.OwnerId, default);
+            source.FlowId = flow.Id;
+            source.KnowledgeBaseName = $"tpai-{source.Id:N}";
+            source.Status = "INDEXED";
+            source.UpstreamUploadConfirmed = true;
+            await staging.SaveAsync(source, default);
+            var books = new Books(source.KnowledgeBaseName) { Mode = mode };
+            using var http = new HttpClient(books);
+            var client = new DeepTutorClient(http, new DeepTutorOptions
+                { BaseUrl = "http://deeptutor.local", UsernameEnv = "TPAI_TEST_UNUSED", PasswordEnv = "TPAI_TEST_UNUSED" });
+            var validator = new AcademicAutoValidator(new NoVerifierCalls(), new());
+            Task<BlueprintLesson[]> Generate() => BlueprintBook.Generate(flow, [], new(0, source.Id, null, null, null),
+                staging, client, client, default, validator);
+
+            var error = await Assert.ThrowsAnyAsync<AcademicValidationException>(Generate);
+            Assert.Contains(expected, error.Message);
+            var failed = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal("FAILED", failed.Status);
+            Assert.Equal(failureKind, failed.LastFailureKind);
+            Assert.Single(failed.BlueprintPageCheckpoints);
+
+            books.Mode = "ready";
+            Assert.Single(await Generate());
+            var recovered = Assert.Single(await staging.ListJobsAsync(default));
+            Assert.Equal(failed.Id, recovered.Id);
+            Assert.Equal("COMPLETED", recovered.Status);
+            Assert.Equal(1, books.Created);
+            Assert.Equal(0, books.Compiled);
         }
         finally { root.Delete(true); }
     }

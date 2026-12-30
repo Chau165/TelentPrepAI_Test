@@ -6,6 +6,39 @@ namespace TPAI.Tests;
 
 public class LessonQualityTests
 {
+    [Theory]
+    [InlineData("(5-1)/2=2, (5+1)/2=3")]
+    [InlineData("- 2×60+3×30=210\n- 3×60+2×30=240")]
+    [InlineData("* 2×60+3×30=210")]
+    [InlineData(@"\frac{5-1}{2}=2,\qquad x₂=\frac{5+1}{2}=3")]
+    [InlineData("2×60+3×30=210, 3×60+2×30=240.")]
+    [InlineData("−1,5×2=-3=-6/2")]
+    [InlineData(@"0,5\times2^2=2")]
+    [InlineData("2(-2)² = 2 × 4 = 8")]
+    [InlineData("(5 - 1) / 2 = 2")]
+    [InlineData("(5 + 1) / 2 = 3")]
+    public void Complete_numeric_equalities_are_preserved(string input) =>
+        Assert.DoesNotContain(LessonQuality.Check(input, [], true).Issues, i => i.Code.StartsWith("ARITHMETIC"));
+
+    [Theory]
+    [InlineData("5-12=2")]
+    [InlineData("2×60+3×30=21")]
+    [InlineData("2×60+3×30=210, 3×60+2×30=241")]
+    [InlineData(@"\frac{5-1}{2}=3")]
+    [InlineData("−1,5×2=-3=3")]
+    [InlineData("2(-2)² = 6")]
+    public void Wrong_numeric_equalities_block_quiz(string input)
+    {
+        var quiz = Row().Blocks[0] with { Type = "quiz", Text = input };
+        Assert.Contains(LessonQuality.Check("", [quiz], true).Issues, i => i.Code == "ARITHMETIC" && i.Severity == "BLOCKER");
+    }
+
+    [Theory]
+    [InlineData("1/0=0")]
+    [InlineData("2+?=4")]
+    public void Unsupported_arithmetic_requires_review(string input) =>
+        Assert.Contains(LessonQuality.Check(input, [], true).Issues, i => i.Code == "ARITHMETIC_UNVERIFIED" && i.Severity == "REVIEW");
+
     [Fact]
     public void Skill_that_duplicates_its_only_objective_requires_academic_review()
     {
@@ -413,5 +446,110 @@ public class LessonQualityTests
 
         Assert.Equal("BLOCKED", report.State);
         Assert.Contains(report.Issues, issue => issue.Code == "COVERAGE_ASSESSMENT" && issue.Severity == "BLOCKER");
+    }
+
+    [Theory]
+    [InlineData("Xét phương trình x² - 7x + 10 = 0. Ta có Δ = 9 > 0 nên phương trình có hai nghiệm phân biệt x₁ = 2, x₂ = 5. Kiểm tra tổng và tích theo Vi-ét.", false)]
+    [InlineData("Giải phương trình \\(x^2-7x+10=0\\). Phân tích: \\((x-2)(x-5)=0\\). Vậy \\(x=2\\) hoặc \\(x=5\\). Theo Vi-ét: tổng bằng 7, tích bằng 10.", false)]
+    [InlineData("Với phương trình bậc hai, tìm nghiệm trước, sau đó kiểm tra tổng và tích theo Vi-ét.", false)]
+    [InlineData("Với ax² + bx + c = 0, nhớ x₁ + x₂ = -b/a, x₁x₂ = c/a khi a ≠ 0.", true)]
+    [InlineData("Với phương trình x² + bx + c = 0, theo Vi-ét: tổng hai nghiệm bằng -b.", true)]
+    [InlineData("Theo Vi-ét: x₁ + x₂ = -b/a", true)]
+    public void Viete_conditions_distinguish_concrete_and_procedural_uses_from_missing_assumptions(string prose, bool shouldFlag)
+    {
+        var issues = LessonQuality.Check(prose, [], true).Issues;
+        Assert.Equal(shouldFlag, issues.Any(i => i.Code == "VIETE_CONDITIONS" && i.Severity == "REVIEW"));
+    }
+
+    [Theory]
+    [InlineData("Tổng bằng 7, tích bằng 10, (x₁ - x₂)² = 9.", false, false)]
+    [InlineData("(x₁ - x₂)² = (2 - 5)² = 9.", false, false)]
+    [InlineData("(x₁ - x₂)² = (2 - 5)² = 10.", true, false)]
+    [InlineData("2+)3=5", false, true)]
+    [InlineData("Ta được 15 nghìn đồng và giá bút 55.000 đồng.", false, false)]
+    public void Arithmetic_parser_handles_subscript_parentheses_without_hiding_errors(
+        string prose, bool expectBlocker, bool expectUnverified)
+    {
+        var issues = LessonQuality.Check(prose, [], true).Issues;
+        Assert.Equal(expectBlocker, issues.Any(i => i.Code == "ARITHMETIC" && i.Severity == "BLOCKER"));
+        Assert.Equal(expectUnverified, issues.Any(i => i.Code == "ARITHMETIC_UNVERIFIED" && i.Severity == "REVIEW"));
+    }
+
+    [Fact]
+    public void Units_and_foreign_script_regressions_are_preserved()
+    {
+        Assert.DoesNotContain(LessonQuality.Check("Giá vở 15 nghìn đồng, giá vé 60.000 đồng.", [], true).Issues, i => i.Code == "UNITS");
+        Assert.Contains(LessonQuality.Check("Ta được 15 nghìn đồng = 15 đồng", [], true).Issues, i => i.Code == "UNITS");
+        Assert.Contains(LessonQuality.Check("Kết quả = 2. તેથી đáp án là 2.", [], true).Issues, i => i.Code == "FOREIGN_SCRIPT" && i.Severity == "REVIEW");
+    }
+
+    [Fact]
+    public void Skill_naming_note_is_info_when_objective_is_distinct_and_review_when_vague()
+    {
+        var clear = LessonQuality.Check("", [], true, skills: ["Hệ thức Vi-ét"],
+            skillProposals: [new BlueprintSkillProposal("Hệ thức Vi-ét", ["Dùng tổng và tích hai nghiệm để tính các biểu thức nghiệm."])]);
+        Assert.Contains(clear.Issues, i => i.Code == "AMBIGUOUS_SKILL" && i.Severity == "INFO");
+
+        var vague = LessonQuality.Check("", [], true, skills: ["Tổng hợp"],
+            skillProposals: [new BlueprintSkillProposal("Tổng hợp", ["Tổng hợp"])]);
+        Assert.Contains(vague.Issues, i => i.Code == "AMBIGUOUS_SKILL" && i.Severity == "REVIEW");
+    }
+
+    [Fact]
+    public void Figure_checks_avoid_duplicate_no_evidence_and_flag_non_allowlisted_svg()
+    {
+        var safeSvg = Row().Blocks[0] with
+        {
+            Type = "figure",
+            Text = "",
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                render_type = "svg",
+                code = new { content = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><line x1=\"0\" y1=\"50\" x2=\"100\" y2=\"50\" stroke=\"#000\"/></svg>" }
+            })
+        };
+        var safeIssues = LessonQuality.Check("", [safeSvg], true).Issues;
+        Assert.DoesNotContain(safeIssues, i => i.Code == "NO_EVIDENCE");
+        Assert.Contains(safeIssues, i => i.Code == "VISUAL" && i.Severity == "REVIEW");
+
+        var unsafeAttrSvg = safeSvg with
+        {
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                render_type = "svg",
+                code = new { content = "<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"a\"/></defs><line x1=\"0\" y1=\"0\" x2=\"10\" y2=\"10\" marker-end=\"url(#a)\"/></svg>" }
+            })
+        };
+        Assert.Contains(LessonQuality.Check("", [unsafeAttrSvg], true).Issues, i => i.Code == "FIGURE_RENDER_UNSUPPORTED" && i.Severity == "REVIEW");
+    }
+
+    [Fact]
+    public void Manifest_builder_stops_equation_item_before_metadata_or_usage_instructions()
+    {
+        var manifest = SourceCoverageManifest.BuildFromPages(
+        [
+            "Hàm số y = ax² giúp lập bảng giá trị.\nDữ liệu nguồn và phạm vi sử dụng\nĐề tham khảo chính thức: môn Toán.\nCách học đề xuất\nBước A. Đọc ví dụ."
+        ], new string('a', 64));
+        var eq = Assert.Single(manifest.Items, i => i.ContentType == "EQUATION");
+        Assert.DoesNotContain("Dữ liệu nguồn và phạm vi sử dụng", eq.RawText);
+        Assert.DoesNotContain("Cách học đề xuất", eq.RawText);
+    }
+
+    [Fact]
+    public void Manifest_classifier_separates_metadata_rows_and_skill_prose_from_real_obligations()
+    {
+        Assert.Equal("CONCEPT", SourceCoverageManifest.ClassifyLine("Ví dụ, bài tập, đáp án Tự biên soạn; phép tính được kiểm tra"));
+        Assert.Equal("EXAMPLE", SourceCoverageManifest.ClassifyLine("Ví dụ 1: Điện trở 6 Ω được đặt dưới hiệu điện thế 12 V."));
+        Assert.Equal("CONCEPT", SourceCoverageManifest.ClassifyLine("Skill 3. Đây là quan hệ sư phạm đề xuất, không phải quy định bắt buộc."));
+        Assert.Equal("OBJECTIVE", SourceCoverageManifest.ClassifyLine("Skill 3: Tính công suất và điện năng. Objective: chuyển đổi đúng W/kW."));
+        Assert.Equal("EXERCISE", SourceCoverageManifest.ClassifyLine("Bài tập A: Điện trở R = 15 Ω, hiệu điện thế U = 30 V. Tính I."));
+        var manifest = SourceCoverageManifest.BuildFromPages(
+        [
+            "Skill 1: Áp dụng định luật Ohm. Objective: tính U, I, R.\nQuan hệ tiên quyết: Skill 1 trước\nSkill 3. Đây là quan hệ sư phạm đề xuất.",
+            "Ví dụ, bài tập, đáp án Tự biên soạn; phép tính được kiểm tra\nVí dụ 1: R = 6 Ω, U = 12 V, I = 2 A."
+        ], new string('b', 64));
+        Assert.Single(manifest.Items, i => i.ContentType == "OBJECTIVE");
+        var ex = Assert.Single(manifest.Items, i => i.ContentType == "EXAMPLE");
+        Assert.Contains("Ví dụ 1", ex.RawText);
     }
 }

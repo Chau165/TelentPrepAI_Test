@@ -188,6 +188,12 @@ public static class BookContentExtractor
         if (el.ValueKind == JsonValueKind.Array) { foreach (var i in el.EnumerateArray()) CollectStrings(i, values); return; }
         if (el.ValueKind == JsonValueKind.Object)
         {
+            // Producer-declared evidence roles are untrusted retrieval or
+            // ownership context, not independently established citations.
+            // The original anchor remains on the lesson/block for audit and
+            // for the independent verifier. Legacy anchors have no role.
+            if (el.TryGetProperty("evidence_role", out var role) &&
+                role.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(role.GetString())) return;
             foreach (var p in el.EnumerateObject())
             {
                 if (p.Name.Equals("name", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("file", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("path", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("title", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("text", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("snippet", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("ref", StringComparison.OrdinalIgnoreCase))

@@ -191,7 +191,8 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
         var job = new GenerationJobManifest
         {
             Id = Guid.NewGuid(), CurriculumVersionId = curriculumVersionId, CreatedBy = createdBy, Blueprint = blueprint,
-            IdempotencyKey = idempotencyKey, Status = "QUEUED", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
+            IdempotencyKey = idempotencyKey, Status = "QUEUED", AcademicValidationStatus = "NOT_RUN",
+            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
         };
         await SaveJobAsync(job, ct);
         return job;
@@ -201,7 +202,7 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
         await TryReadJobAsync(Path.Combine(JobsDir, $"{id:N}.json"), ct);
 
     /// <summary>All persisted generation-job manifests (newest update first). Corrupt entries are skipped.</summary>
-    public async Task<IReadOnlyList<GenerationJobManifest>> ListJobsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<GenerationJobManifest>> ListJobsAsync(CancellationToken ct, bool requireComplete = false)
     {
         var result = new List<GenerationJobManifest>();
         if (!Directory.Exists(JobsDir)) return result;
@@ -209,6 +210,8 @@ public sealed class SourceStagingService(AcademicStagingOptions options)
         {
             var job = await TryReadJobAsync(file, ct);
             if (job is not null) result.Add(job);
+            else if (requireComplete && File.Exists(file))
+                throw new AcademicValidationException("Không đọc được trạng thái tác vụ kiểm định. Cần hệ thống kiểm tra trước khi phê duyệt.");
         }
         return result.OrderByDescending(j => j.UpdatedAt).ToList();
     }
@@ -304,6 +307,13 @@ public sealed class GenerationJobManifest
     public string? SourceHash { get; set; }
     public string? IdempotencyKey { get; set; }
     public string Status { get; set; } = "QUEUED"; // QUEUED|RUNNING|COMPLETED|FAILED|BLOCKED
+    // Generation completion and academic validation are distinct. Legacy jobs have unknown status.
+    public string AcademicValidationStatus { get; set; } = "UNKNOWN"; // UNKNOWN|NOT_RUN|RUNNING|ATTEMPTED|TECHNICAL_PENDING|INTERRUPTED
+    public int? AcademicValidationBaseRevision { get; set; }
+    public int? AcademicValidationResultRevision { get; set; }
+    public string? AcademicValidationHistoryHash { get; set; }
+    public string? AcademicValidationResultHistoryHash { get; set; }
+    public AcademicBlockRecoveryCheckpoint? AcademicRecoveryCheckpoint { get; set; }
     public string? KnowledgeBaseName { get; set; }
     public string? ExternalBookId { get; set; }
     public string Stage { get; set; } = "QUEUED"; // QUEUED|BOOK_CREATED|PROPOSAL_CONFIRMED|SPINE_CONFIRMED|CONTENT_RETRIEVED|PERSISTED|COMPLETED|FAILED|BLOCKED|PARTIAL
@@ -315,6 +325,7 @@ public sealed class GenerationJobManifest
     public string? LastOperation { get; set; }
     public int? LastHttpStatus { get; set; }
     public List<BlueprintPageCheckpoint> BlueprintPageCheckpoints { get; set; } = [];
+    public BlueprintLesson[]? AcademicValidationCheckpointLessons { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

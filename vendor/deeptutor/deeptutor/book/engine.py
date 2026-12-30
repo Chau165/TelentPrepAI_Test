@@ -63,6 +63,7 @@ from .models import (
     Block,
     BlockStatus,
     BlockType,
+    AcademicTaxonomyProposal,
     Book,
     BookDepth,
     BookInputs,
@@ -766,6 +767,20 @@ class BookEngine:
                     "spine_round", {"book_id": book.id, **summary}, stage=stage
                 )
 
+            async def _on_rejected(diagnostic: dict[str, Any]) -> None:
+                if hasattr(self.storage, "save_rejected_spine"):
+                    try:
+                        self.storage.save_rejected_spine(book.id, diagnostic)
+                    except Exception as diag_exc:  # noqa: BLE001
+                        logger.warning(f"Failed to persist rejected spine diagnostic for {book.id}: {diag_exc}")
+                reason = str(diagnostic.get("reason") or "")[:240]
+                code = str(diagnostic.get("error_code") or "INVALID_SPINE")
+                self.storage.append_log(
+                    book.id,
+                    f"spine rejected at attempt {diagnostic.get('attempt')} ({code}): {reason}",
+                    op="spine_rejected",
+                )
+
             async with bstream.stage(STAGE_SYNTHESIS):
                 await bstream.progress("Synthesising spine + concept graph…", stage=STAGE_SYNTHESIS)
                 try:
@@ -777,6 +792,7 @@ class BookEngine:
                         proposal=proposal,
                         exploration=exploration,
                         on_round=_on_round,
+                        on_rejected=_on_rejected,
                         **_synthesize_kwargs,
                     )
                 except Exception:
@@ -1051,6 +1067,7 @@ class BookEngine:
                     chapter_id=chapter.id,
                     title=chapter.title,
                     learning_objectives=list(chapter.learning_objectives),
+                    taxonomy=chapter.taxonomy,
                     content_type=chapter.content_type,
                     order=chapter.order,
                     status=PageStatus.PENDING,
@@ -1069,6 +1086,9 @@ class BookEngine:
                     page.title = chapter.title
                     page.content_type = chapter.content_type
                     page.learning_objectives = list(chapter.learning_objectives)
+                    changed = True
+                if not independent and page.taxonomy != chapter.taxonomy:
+                    page.taxonomy = chapter.taxonomy
                     changed = True
                 if changed:
                     page.updated_at = time.time()
@@ -1853,7 +1873,127 @@ class BookEngine:
                     stage=STAGE_COMPILATION,
                 )
 
+    async def recheck_academic_gate(self, book_id: str) -> Book | None:
+        """Re-evaluate a settled book with the current deterministic gate.
+
+        This is the supported recovery path for books persisted by an older
+        validator build. It may rebuild only the chapter-level concept map
+        from saved raw dependency evidence; page payloads and source files are
+        never rewritten and no generation call is made.
+        """
+        book = self.storage.load_book(book_id)
+        spine = self.storage.load_spine(book_id)
+        pages = self.storage.list_pages(book_id)
+        if book is None or spine is None:
+            return None
+        if not pages or any(page.status in _UNFINISHED_PAGE_STATUSES for page in pages):
+            raise ValueError("Academic gate can be rechecked only after every page has settled.")
+
+        substantive = [chapter for chapter in spine.chapters if not _is_auto_overview(chapter)]
+        if spine.dependency_evidence and substantive:
+            # Rebuild the user-facing map from the raw graph so the shared-
+            # concept guard in _build_chapter_map repairs legacy artificial
+            # chapter edges without touching authoritative page content.
+            from .agents.spine_synthesizer import SpineSynthesizer, _build_chapter_map
+            from .prerequisites import hints_from_manifest, validate_prerequisites
+
+            raw_graph = SpineSynthesizer._coerce_graph(spine.dependency_evidence)
+            rebuilt = _build_chapter_map(substantive, raw_graph, book_title=book.title)
+            if rebuilt.model_dump(mode="json") != spine.concept_graph.model_dump(mode="json"):
+                spine.concept_graph = rebuilt
+                manifests = list(spine.source_manifests or [])
+                if not manifests and spine.source_manifest:
+                    manifests = [spine.source_manifest]
+                spine.prerequisite_audit = validate_prerequisites(
+                    substantive,
+                    concept_graph=rebuilt,
+                    hints=hints_from_manifest(manifests),
+                )
+                spine.updated_at = time.time()
+                self.storage.save_spine(spine)
+
+        await self._maybe_finalize_book(book_id)
+        return self.storage.load_book(book_id)
+
     # ── Block-level controls (Phase 1: regenerate single block) ─────────
+
+    @_with_book_sources
+    async def propose_block_regeneration(
+        self,
+        *,
+        book_id: str,
+        page_id: str,
+        block_id: str,
+        params_override: dict[str, Any] | None = None,
+    ) -> Block | None:
+        """Generate a localized candidate on a detached page without saving it."""
+        import copy
+
+        book = self.storage.load_book(book_id)
+        spine = self.storage.load_spine(book_id)
+        stored_page = self.storage.load_page(book_id, page_id)
+        if book is None or spine is None or stored_page is None:
+            return None
+        self._require_generation_allowed(book_id, book)
+        page = stored_page.model_copy(deep=True)
+        chapter = spine.chapter_by_id(page.chapter_id)
+        if chapter is None:
+            return None
+        block = page.block_by_id(block_id)
+        if block is None:
+            return None
+        original_payload = copy.deepcopy(block.payload) if isinstance(block.payload, dict) else None
+        original_bridge = str(original_payload.get("bridge_text") or "").strip() if original_payload else ""
+        recovery_hint = str((params_override or {}).get("_recovery_hint") or "").strip()
+        if params_override:
+            block.params = {**block.params, **params_override}
+
+        from .blocks.base import BlockContext, get_block_registry
+        from .models import ExplorationReport
+
+        generator = get_block_registry().get(block.type)
+        if generator is None:
+            block.error = f"No generator for {block.type.value}"
+            block.status = BlockStatus.ERROR
+            return block
+
+        exploration = self.storage.load_exploration(book_id)
+        source_manifests = self.storage.load_source_manifest(book_id)
+        if exploration is None and source_manifests:
+            exploration = ExplorationReport(book_id=book_id, source_manifests=source_manifests)
+        elif exploration is not None and not getattr(exploration, "source_manifests", None) and source_manifests:
+            exploration = exploration.model_copy(update={"source_manifests": source_manifests})
+
+        context = BlockContext(
+            book_id=book_id,
+            chapter=chapter,
+            page=page,
+            block=block,
+            language=book.language,
+            knowledge_bases=book.knowledge_bases,
+            exploration=exploration,
+            recovery_original_payload=original_payload,
+            recovery_hint=recovery_hint,
+        )
+        previous: Block | None = None
+        for candidate in page.blocks:
+            if candidate.id == block.id:
+                break
+            previous = candidate
+
+        await generator.generate(context)
+        if block.status == BlockStatus.READY:
+            new_bridge = str(block.payload.get("bridge_text") or "").strip() if isinstance(block.payload, dict) else ""
+            if original_bridge and isinstance(block.payload, dict) and not new_bridge:
+                block.payload = {**block.payload, "bridge_text": original_bridge}
+            elif not new_bridge:
+                await self.compiler.attach_bridge_text(
+                    block,
+                    chapter=chapter,
+                    previous_block=previous,
+                    language=book.language,
+                )
+        return block
 
     @_with_book_sources
     async def regenerate_block(
@@ -2343,6 +2483,7 @@ class BookEngine:
             chapter_id=chapter.id,
             title=chapter.title,
             learning_objectives=list(chapter.learning_objectives),
+            taxonomy=chapter.taxonomy,
             content_type=chapter.content_type,
             order=chapter.order,
             status=PageStatus.PENDING,
@@ -2370,6 +2511,7 @@ class BookEngine:
         title: str | None = None,
         summary: str | None = None,
         learning_objectives: list[str] | None = None,
+        taxonomy: AcademicTaxonomyProposal | None = None,
     ) -> Chapter | None:
         """Edit a chapter's descriptive fields and carry them onto its pages."""
         spine = self.storage.load_spine(book_id)
@@ -2385,17 +2527,23 @@ class BookEngine:
             chapter.summary = summary
         if learning_objectives is not None:
             chapter.learning_objectives = list(learning_objectives)
+        if taxonomy is not None:
+            chapter.taxonomy = taxonomy
 
         for page_id in chapter.page_ids:
             page = self.storage.load_page(book_id, page_id)
             if page is None:
                 continue
+            independent = bool(getattr(page, "section", False))
             changed = False
-            if title is not None and not getattr(page, "section", False):
+            if title is not None and not independent:
                 page.title = chapter.title
                 changed = True
-            if learning_objectives is not None and not getattr(page, "section", False):
+            if learning_objectives is not None and not independent:
                 page.learning_objectives = list(chapter.learning_objectives)
+                changed = True
+            if not independent and page.taxonomy != chapter.taxonomy:
+                page.taxonomy = chapter.taxonomy
                 changed = True
             if changed:
                 page.updated_at = time.time()
@@ -2528,6 +2676,7 @@ class BookEngine:
             chapter_id=chapter.id,
             title=topic,
             learning_objectives=list(chapter.learning_objectives),
+            taxonomy=chapter.taxonomy,
             content_type=content_type,
             status=PageStatus.PENDING,
             order=len(self.storage.list_pages(book_id)),

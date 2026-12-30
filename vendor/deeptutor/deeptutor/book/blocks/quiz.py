@@ -28,6 +28,16 @@ class QuizGenerator(BlockGenerator):
         difficulty = str(params.get("difficulty") or "medium")
         question_type = str(params.get("question_type") or "")
 
+        recovery_hint = str(ctx.recovery_hint or params.get("_recovery_hint") or "").strip()
+        original_payload = ctx.recovery_original_payload
+        if (
+            recovery_hint
+            and isinstance(original_payload, dict)
+            and isinstance(original_payload.get("questions"), list)
+            and original_payload.get("questions")
+        ):
+            return await self._repair_preserving(ctx, original_payload, recovery_hint)
+
         topic = chapter_title.strip() or ctx.book_id
         # Fold chapter context directly into the topic so the planner sees
         # it without needing a separate "preference" channel.
@@ -191,7 +201,11 @@ class QuizGenerator(BlockGenerator):
         from ..quiz_grounding import validate_quiz_block_grounding
 
         source_by_id = {str(item.get("id") or ""): item for item in required_items if item.get("id")}
-        grounding = validate_quiz_block_grounding(questions, source_items_by_id=source_by_id)
+        grounding = validate_quiz_block_grounding(
+            questions,
+            source_items_by_id=source_by_id,
+            language=ctx.language,
+        )
         if not grounding["valid"]:
             bad_reasons = [
                 f"{r['question_id']}:{','.join(r['codes'])}"
@@ -223,6 +237,113 @@ class QuizGenerator(BlockGenerator):
                 "option_distribution": grounding["option_distribution"],
             },
         )
+
+    async def _repair_preserving(
+        self,
+        ctx: BlockContext,
+        original_payload: dict[str, Any],
+        recovery_hint: str,
+    ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
+        """Perform a single localized, content-preserving repair on existing quiz questions."""
+        import copy
+        import json
+
+        from ._llm_writer import llm_json
+        from ..quiz_grounding import validate_quiz_block_grounding
+
+        orig_questions = [q for q in (original_payload.get("questions") or []) if isinstance(q, dict)]
+        editable = [
+            {
+                "index": idx,
+                "question_id": str(q.get("question_id") or ""),
+                "question": str(q.get("question") or ""),
+                "question_type": str(q.get("question_type") or ""),
+                "options": q.get("options") or {},
+                "correct_answer": q.get("correct_answer"),
+                "explanation": str(q.get("explanation") or ""),
+            }
+            for idx, q in enumerate(orig_questions)
+        ]
+        orig_json = json.dumps({"questions": editable}, ensure_ascii=False)
+        system_prompt = (
+            "You are performing a surgical academic repair on an existing quiz block. "
+            "Output STRICT JSON: {\"questions\": [{\"index\": int, \"question_id\": string, "
+            "\"question\": string, \"question_type\": string, \"options\": object, "
+            "\"correct_answer\": string|boolean|number|array|object, \"explanation\": string}]}. "
+            "RULES:\n"
+            "1. Make the SMALLEST localized correction needed to satisfy the recovery constraint "
+            "(for example removing a stray typo token or foreign-script word inside an explanation).\n"
+            "2. Preserve EVERY question count, index, question_id, question, options, correct_answer, "
+            "mathematical formula, number, and unrelated explanation VERBATIM. Do NOT rewrite, "
+            "paraphrase, reorder, delete, or add questions.\n"
+            "3. Never change correct_answer or options unless the recovery constraint explicitly "
+            "identifies a mathematical error in that answer or option.\n"
+            "4. If the existing quiz already satisfies the recovery constraint, return it unchanged."
+        )
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n\n"
+            f"[Authoritative original quiz JSON]\n{orig_json}\n\n"
+            "Return the minimally updated JSON only."
+        )
+        data = await llm_json(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=min(6000, max(1600, int(len(orig_json) * 1.4))),
+            temperature=0.0,
+            language=ctx.language,
+            expected_key="questions",
+            reasoning_effort="none",
+        )
+        raw_items = data.get("questions") if isinstance(data, dict) else None
+        if not isinstance(raw_items, list) or len(raw_items) != len(orig_questions):
+            raise GenerationFailure("LLM returned invalid localized quiz repair (question count mismatch).")
+
+        merged_questions: list[dict[str, Any]] = []
+        for idx, orig_q in enumerate(orig_questions):
+            item = next(
+                (x for x in raw_items if isinstance(x, dict) and x.get("index") == idx),
+                raw_items[idx] if idx < len(raw_items) and isinstance(raw_items[idx], dict) else None,
+            )
+            if not isinstance(item, dict):
+                raise GenerationFailure("LLM returned invalid question entry during localized quiz repair.")
+            entry = copy.deepcopy(orig_q)
+            if str(item.get("question_id") or "") != str(orig_q.get("question_id") or ""):
+                raise GenerationFailure("LLM altered question_id during localized quiz repair.")
+            new_q = str(item.get("question") or "").strip()
+            new_expl = str(item.get("explanation") or "").strip()
+            new_ans = item.get("correct_answer")
+            new_opts = item.get("options") if isinstance(item.get("options"), dict) else orig_q.get("options") or {}
+            if not new_q or not new_expl or new_ans is None:
+                raise GenerationFailure("LLM cleared required quiz field during localized repair.")
+            stem_or_ans_changed = (
+                new_q != str(orig_q.get("question") or "")
+                or new_ans != orig_q.get("correct_answer")
+            )
+            entry["question"] = new_q
+            entry["options"] = copy.deepcopy(new_opts)
+            entry["correct_answer"] = copy.deepcopy(new_ans)
+            entry["explanation"] = new_expl
+            if stem_or_ans_changed:
+                entry["content_hash"] = hashlib.sha256(
+                    f"{ctx.book_id}|{ctx.chapter.id}|{new_q}|{new_ans}|localized-repair-v1".encode("utf-8")
+                ).hexdigest()
+            merged_questions.append(entry)
+
+        if quiz_status(merged_questions, len(orig_questions)) == "INVALID":
+            raise GenerationFailure("invalid_quiz: localized repair failed structural validation.")
+        grounding = validate_quiz_block_grounding(merged_questions, language=ctx.language)
+        if not grounding["valid"]:
+            bad_reasons = [
+                f"{r['question_id']}:{','.join(r['codes'])}"
+                for r in grounding["question_results"]
+                if not r["valid"]
+            ]
+            raise GenerationFailure(
+                f"invalid_quiz: localized repair failed grounding validation ({'; '.join(bad_reasons[:4])})"
+            )
+        merged = copy.deepcopy(original_payload)
+        merged["questions"] = merged_questions
+        return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
     @staticmethod
     def _required_source_items(ctx: BlockContext, *, limit: int | None = None) -> list[dict[str, Any]]:

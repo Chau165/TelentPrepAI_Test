@@ -397,3 +397,139 @@ def test_chapter_objects_supported_by_validator():
             ch.prerequisite_ids = ["ch_b"] if ch.id == "ch_a" else []
     result = validate_prerequisites(chapters)
     assert result["valid"] is False
+
+
+def test_worked_example_tex_json_matches_pdf_but_preserves_powers_and_inequality():
+    import json
+
+    quote = "Điểm M(2;2) thuộc đồ thị y = 0,5x² vì 0,5 × 2² = 2. Điểm N(2;3) không thuộc vì 0,5 × 2² != 3."
+    payload = r"M(2;2), y=0,5x^2, 0,5\times2^2=2; N(2;3), 0,5\times2^2\ne3"
+    legacy = ["0,5", "0,5×22!=3", "0,5×22=2", "m(2;2)", "n(2;3)", "y=0,5x2"]
+    for tokens in (legacy, distinctive_tokens(quote)):
+        item = dict(id="ex2", kind="WORKED_EXAMPLE", label="2", quote=quote,
+                    required=True, required_tokens=tokens)
+        def blocked(text):
+            return coverage_audit({"items": [item]}, [("block", json.dumps({"text": text}, ensure_ascii=False))])["blocked"]
+
+        assert not blocked(payload)
+        assert not blocked(payload.replace(r"\ne", r"\neq "))
+        assert blocked(payload.replace(r"\ne", "="))
+        assert blocked(payload.replace("2^2", "22"))
+        assert blocked(payload.replace("=2;", "=4;"))
+
+
+def test_system_owner_requires_instruction_and_skill_even_in_combined_chapter():
+    from deeptutor.book.coverage_plan import build_coverage_plan
+    from deeptutor.book.source_manifest import assign_canonical_owners
+
+    items = [
+        dict(id="notebooks", kind="WORKED_EXAMPLE", required=True, quote="Giá vở và bút: 3x + 2y = 55 ; 2x + 3y = 45"),
+        dict(id="tickets", kind="EXERCISE", required=True, quote="Giá vé người lớn và vé học sinh",
+             expected_tokens=["2x+3y=210,3x+2y=240"]),
+    ]
+    manifest = {"items": items}
+    chapters = [dict(id="q", title="Vi-ét", learning_objectives=["Tính tổng hai nghiệm"]),
+                dict(id="p", title="Đồ thị", learning_objectives=["Tính giá trị hàm số"])]
+    assert not assign_canonical_owners(chapters, [manifest])["owners"]
+    chapters[0]["source_item_ids"] = ["notebooks"]
+    chapters[1]["source_item_ids"] = ["tickets"]
+    conflicts = build_coverage_plan(chapters, [manifest])["conflicts"]
+    assert [c["code"] for c in conflicts] == ["MISSING_INSTRUCTION", "WRONG_INSTRUCTIONAL_OWNER", "WRONG_INSTRUCTIONAL_OWNER"]
+    chapters[0]["learning_objectives"].append("Lập hệ phương trình để tìm giá")
+    chapters[0]["taxonomy"] = {"skills": [{"name": "Giải hệ hai ẩn", "objectives": ["Kiểm tra giá vở và bút"]}]}
+    owners = assign_canonical_owners(chapters, [manifest])["owners"]
+    assert {key: val["primary_owner_chapter_id"] for key, val in owners.items()} == {"notebooks": "q", "tickets": "q"}
+    assert not build_coverage_plan(chapters, [manifest])["conflicts"]
+
+
+
+def test_quadratic_and_viete_cannot_be_substituted_by_a_system_chapter():
+    from deeptutor.book.coverage_plan import build_coverage_plan
+    from deeptutor.book.source_manifest import assign_canonical_owners
+
+    manifest = {"items": [
+        dict(id="ex3", kind="WORKED_EXAMPLE", required=True, quote="Giải x² - 5x + 6 = 0. Hệ thức Vi-ét"),
+        dict(id="B", kind="EXERCISE", required=True, quote="Giải x² - 7x + 10 = 0."),
+    ]}
+    chapter = dict(id="sys", title="Ứng dụng", learning_objectives=["Giải hệ phương trình"],
+                   source_item_ids=["ex3", "B"])
+    plan = build_coverage_plan([chapter], [manifest])
+    assert {c.get("topic") for c in plan["conflicts"] if c["code"] == "MISSING_INSTRUCTION"} == {
+        "phương trình bậc hai", "Vi-ét"}
+    obj = "Giải phương trình bậc hai và vận dụng hệ thức Vi-ét"
+    combined = dict(id="q", title="Đại số", learning_objectives=[obj],
+                    taxonomy={"skills": [{"name": "Tính biệt thức và áp dụng Vi-ét", "objectives": [obj]}]})
+    assign_canonical_owners([chapter, combined], [manifest])
+    assert combined["source_item_ids"] == ["ex3", "B"]
+    assert not build_coverage_plan([chapter, combined], [manifest])["conflicts"]
+
+
+def test_parabola_curve_and_points_share_the_table_origin():
+    from xml.etree import ElementTree
+    from deeptutor.book.blocks.figure import _parabola_table
+    from deeptutor.agents.visualize.utils import validate_visualization
+    from deeptutor.book.integrity import interactive_safety
+
+    svg = _parabola_table("Bảng giá trị và các điểm tương ứng của y = 0,5x² với x = -2, -1, 0, 1, 2; trục Oy.")
+    assert svg and validate_visualization(svg, "svg")[0] and interactive_safety(svg, "svg")[0]
+    root = ElementTree.fromstring(svg)
+    assert [t.text for t in root.findall(".//{*}text") if t.get("y") == "82"][1:] == ["2,0", "0,5", "0,0", "0,5", "2,0"]
+    assert root.findall(".//{*}path")[0].get("d").startswith("M52 364H")
+    assert root.findall(".//{*}path")[1].get("d") == "M90 164 Q350 564 610 164"
+    for i, point in enumerate(root.findall(".//{*}circle")):
+        t = i / 4
+        assert float(point.get("cx")) == 90 + 520*t
+        assert float(point.get("cy")) == 164 + 800*t*(1-t) == 364 - 100*0.5*(i-2)**2
+    assert _parabola_table("y=-2x^2 với x = -1, 0, 1")
+    assert not _parabola_table("y=2x²+1 với x = -1, 0, 1")
+    assert not _parabola_table("y=2x² với x = -1, 0, 2")
+
+
+def test_fraction_keeps_denominator_group_and_sign_in_raw_and_json():
+    import json
+    from deeptutor.book.source_manifest import norm_match
+
+    expected = norm_match("x = -b/(2a)")
+    tex = r"x = \frac{-b}{2a}"
+    assert expected == norm_match(tex)
+    assert expected in norm_match(json.dumps(tex))
+    for wrong in (r"x=\frac{b}{2a}", r"x=\frac{-b}{2}a", r"x=\frac{-b+1}{2a}"):
+        assert expected not in norm_match(wrong)
+
+
+def test_worked_example_stops_before_next_process_table():
+    from deeptutor.book.coverage_plan import parse_atomic_subparts
+
+    example = "Ví dụ 4: Giá vở và bút. Ta có 3x+2y=55. Kết luận x=15 và y=5."
+    text = example + "\nQuy trình mô hình hóa\nBước\nThao tác\n1\nXác định hai đại lượng cần tìm."
+    item = build_source_manifest([text], document_id="test.pdf", document_sha256="a"*64)["items"][0]
+    assert item["quote"] == example
+    assert item["span"]["end"] == len(example)
+    assert parse_atomic_subparts(text, "WORKED_EXAMPLE") == parse_atomic_subparts(example, "WORKED_EXAMPLE")
+    assert "y=5" in parse_atomic_subparts(text, "WORKED_EXAMPLE")[-1]
+
+
+def test_worked_assertion_math_delimiters_do_not_change_roots():
+    from deeptutor.book.coverage_plan import build_coverage_plan, audit_obligations
+
+    quote = "Kiểm tra: 2²-5×2+6 = 0; 3²-5×3+6 = 0."
+    item = dict(id="test", kind="WORKED_EXAMPLE", label="example", required=True, quote=quote)
+    plan = build_coverage_plan([dict(id="ch", source_item_ids=["test"])], [{"items": [item]}])
+    body = r"Kiểm tra: \(2²-5×2+6 = 0\); \(3²-5×3+6 = 0\)."
+
+    def audit(text):
+        block = dict(type="section", id="b", status="ready", payload={"body": text})
+        return audit_obligations(plan, [dict(id="p", chapter_id="ch", blocks=[block])])
+
+    assert not audit(body)["blocked"]
+    assert audit(body.replace("3²-5", "3²+5"))["blocked"]
+
+
+def test_fill_in_blank_must_not_reveal_its_answer():
+    from deeptutor.book.quiz_grounding import validate_quiz_question_grounding
+
+    q = dict(question_type="fill_in_blank", correct_answer="9", explanation="3²=9.",
+             question="Bình phương hiệu $(5-2)^2$ bằng ____; kết quả này bằng $9$.")
+    assert "ANSWER_IN_STEM" in validate_quiz_question_grounding(q)["codes"]
+    q["question"] = "Tính $9-5+5$ bằng ____."
+    assert "ANSWER_IN_STEM" not in validate_quiz_question_grounding(q)["codes"]

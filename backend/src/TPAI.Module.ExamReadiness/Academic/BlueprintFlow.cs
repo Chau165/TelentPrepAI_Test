@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -30,6 +31,109 @@ public static class BlueprintFlow
     public record ClaimReviewDecision(Guid LessonId, string BlockId, string Decision, string? SourceReference,
         string? SourcePage, string? SourceExcerpt, string? Note, bool HumanException = false);
     public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
+    public record ExceptionReviewRequest(int Revision, Guid LessonId, string Kind, string? BlockId, string? CitationText,
+        string Decision, string? SourceReference, string? SourcePage, string? SourceExcerpt, string? Evidence, string? Note);
+    public record AcademicValidationResumeRequest(int Revision, string? IdempotencyKey = null);
+
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AcademicValidationGates = new();
+
+    public static IDisposable AcquireAcademicValidationGates(IEnumerable<Guid> flowIds, CancellationToken ct)
+    {
+        var acquired = new List<SemaphoreSlim>();
+        try
+        {
+            foreach (var id in flowIds.Distinct().Order())
+            {
+                var gate = AcademicValidationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+                if (!gate.Wait(0, ct))
+                    throw new AcademicValidationException("Kiểm định tự động đang chạy. Hãy tải lại sau khi hoàn tất.");
+                acquired.Add(gate);
+            }
+            return new AcademicValidationGateLease(acquired);
+        }
+        catch
+        {
+            foreach (var gate in acquired) gate.Release();
+            throw;
+        }
+    }
+
+    private sealed class AcademicValidationGateLease(List<SemaphoreSlim> gates) : IDisposable
+    {
+        private List<SemaphoreSlim>? held = gates;
+        public void Dispose()
+        {
+            var acquired = Interlocked.Exchange(ref held, null);
+            if (acquired is null) return;
+            foreach (var gate in acquired) gate.Release();
+        }
+    }
+
+    public static string AcademicValidationResumeKey(Guid flowId, Guid ownerId, int baseRevision, string? idempotencyKey, string history) =>
+        string.IsNullOrWhiteSpace(idempotencyKey)
+            ? $"academic-validation:{AcademicAutoValidator.Hash(history)}"
+            : $"academic-validation:{flowId:N}:{ownerId:N}:{baseRevision}:{idempotencyKey.Trim()}";
+
+    public static bool AcademicValidationCheckpointMatches(BlueprintLesson[] current, BlueprintLesson[]? checkpoint)
+    {
+        if (checkpoint is null || checkpoint.Length != current.Length) return false;
+        for (var i = 0; i < current.Length; i++)
+        {
+            var expected = current[i];
+            var saved = checkpoint[i];
+            if (saved.Id != expected.Id || saved.SourceId != expected.SourceId || saved.Hash != expected.Hash ||
+                saved.Book != expected.Book || saved.Page != expected.Page || saved.Blocks.Length != expected.Blocks.Length)
+                return false;
+            for (var j = 0; j < expected.Blocks.Length; j++)
+                if (saved.Blocks[j].Id != expected.Blocks[j].Id ||
+                    AcademicAutoValidator.PayloadHash(saved.Blocks[j]) != AcademicAutoValidator.PayloadHash(expected.Blocks[j]))
+                    return false;
+        }
+        return true;
+    }
+
+    public static bool TryRecognizePersistedAcademicValidationResume(
+        GenerationJobManifest job, int baseRevision, int activeRevision, BlueprintLesson[] current,
+        string? activeHistory = null) =>
+        job.AcademicValidationBaseRevision == baseRevision && activeRevision == baseRevision + 1 &&
+        activeHistory is not null && job.AcademicValidationResultHistoryHash == AcademicAutoValidator.Hash(activeHistory) &&
+        AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons) &&
+        JsonSerializer.Serialize(current) == JsonSerializer.Serialize(job.AcademicValidationCheckpointLessons);
+
+    public static BlueprintLesson[] IncludePendingValidationDiagnostics(
+        BlueprintLesson[] current, IEnumerable<GenerationJobManifest> jobs, Guid flowId, Guid ownerId,
+        int revision, string history)
+    {
+        var result = current.ToArray();
+        var historyHash = AcademicAutoValidator.Hash(history);
+        foreach (var job in jobs)
+        {
+            if (job.CurriculumVersionId != flowId || job.CreatedBy != ownerId || job.Blueprint != true ||
+                job.Status == "COMPLETED" || job.AcademicValidationBaseRevision != revision ||
+                job.AcademicValidationHistoryHash != historyHash)
+                continue;
+            var checkpointMatches = AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons);
+            var systemPending = job.Status == "RUNNING" ||
+                job.Status is "FAILED" or "BLOCKED" && job.AcademicValidationStatus == "INTERRUPTED";
+            if (!checkpointMatches && !systemPending) continue;
+            for (var i = 0; i < result.Length; i++)
+            {
+                var diagnostics = result[i].AutomaticValidationDiagnostics.ToHashSet(StringComparer.Ordinal);
+                if (checkpointMatches)
+                    diagnostics.UnionWith(job.AcademicValidationCheckpointLessons![i].AutomaticValidationDiagnostics);
+                if (systemPending)
+                {
+                    if (i == 0) diagnostics.Add("system: Kiểm định tự động đang chờ hệ thống hoàn tất hoặc tiếp tục.");
+                    foreach (var claim in BlueprintBook.ClaimsForReview(current[i]))
+                        if (claim.MachineResult != "INCORRECT" && claim.ReviewerDecision != "CONTRADICTED" &&
+                            !BlueprintReviewPolicy.IsAutoCheckedClaim(claim))
+                            diagnostics.Add($"{claim.BlockId}: Kiểm định tự động đang chờ hệ thống xử lý.");
+                }
+                result[i] = result[i] with { AutomaticValidationDiagnostics = diagnostics.ToArray() };
+            }
+        }
+        return result;
+    }
 
     public static async Task<bool> Managed(ExamReadinessDbContext db, Guid id, CancellationToken ct)
     {
@@ -103,13 +207,24 @@ public static class BlueprintFlow
         routes.MapDelete("/{id:guid}/sources/{sourceId:guid}", DeleteSource);
         routes.MapGet("/", async (HttpContext h, ExamReadinessDbContext db, CancellationToken ct) =>
             await db.Database.SqlQuery<FlowSummary>($"SELECT TOP 100 f.Id,t.name Exam,s.name School,f.Revision,f.ApprovedAt,f.PublishedAt FROM dbo.academic_flows f JOIN dbo.exam_tracks t ON t.id=f.TrackId JOIN dbo.schools s ON s.id=f.SchoolId WHERE OwnerId={Actor(h)} ORDER BY f.CreatedAt DESC").ToListAsync(ct));
-        routes.MapGet("/{id:guid}", async (Guid id, HttpContext h, ExamReadinessDbContext db, CancellationToken ct) =>
+        routes.MapGet("/{id:guid}", async (Guid id, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, CancellationToken ct) =>
         {
             var flow = await Load(db, Actor(h), id, ct);
             if (flow == null) return NotFound("Hồ sơ");
             var track = await db.ExamTracks.SingleAsync(t => t.Id == flow.TrackId, ct);
             var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
             var school = await db.Schools.SingleAsync(s => s.Id == flow.SchoolId, ct);
+            var history = BlueprintHistory.Read(flow.History, flow.Revision);
+            var currentLessons = flow.Revision >= 1 && history.Length >= flow.Revision
+                ? history[flow.Revision - 1]?.Lessons ?? [] : [];
+            var ruleEvidence = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
+                rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
+                rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
+                rule.BlueprintSourceReviewNote);
+            var reviewLessons = IncludePendingValidationDiagnostics(currentLessons, await staging.ListJobsAsync(ct, requireComplete: true),
+                id, Actor(h), flow.Revision, flow.History);
+            var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
+                flow.AcademicYear, staging.ProvenanceV2);
             return Results.Ok(new
             {
                 flow.Id, flow.Subject, flow.Grade, trackId = track.Id, ruleSetId = rule.Id,
@@ -118,12 +233,36 @@ public static class BlueprintFlow
                 rule.SourceReference, ruleAcademicYear = rule.AcademicYear, rule.ScopeType, rule.ProvinceCode, rule.TargetSchoolName,
                 rule.BlueprintSourceType, rule.BlueprintSourceEvidence, rule.BlueprintSourceDecision,
                 rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt, rule.BlueprintSourceReviewNote,
-                history = BlueprintHistory.Read(flow.History, flow.Revision)
+                history,
+                review
             });
         });
+        routes.MapGet("/{id:guid}/sources/{sourceId:guid}/content", async (Guid id, Guid sourceId, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, CancellationToken ct) =>
+        {
+            var actor = Actor(h);
+            var flow = await Load(db, actor, id, ct);
+            if (flow == null) return NotFound("Hồ sơ");
+            var manifest = await staging.GetAsync(sourceId, ct);
+            if (manifest == null || manifest.FlowId != id || manifest.UploadedBy != actor) return NotFound("Tài liệu");
+            var path = staging.GetStoredFilePath(manifest);
+            if (!File.Exists(path)) return NotFound("Tài liệu");
+            var contentType = Path.GetExtension(manifest.OriginalFileName).ToLowerInvariant() switch
+            {
+                ".pdf" => "application/pdf",
+                ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".txt" => "text/plain; charset=utf-8",
+                ".md" => "text/markdown; charset=utf-8",
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                _ => "application/octet-stream"
+            };
+            return Results.File(path, contentType, manifest.OriginalFileName, enableRangeProcessing: true);
+        });
         routes.MapPost("/{id:guid}/revisions", Revise);
+        routes.MapPost("/{id:guid}/academic-validation/resume", ResumeValidation);
         routes.MapPost("/{id:guid}/rule-source/review", ReviewRuleSource);
         routes.MapPost("/{id:guid}/citations/review", ReviewCitations);
+        routes.MapPost("/{id:guid}/exceptions/review", ReviewException);
         routes.MapPost("/{id:guid}/approve", async (Guid id, Decision body, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct) =>
             await Decide(id, body, false, h, db, staging, auth, ct));
         routes.MapPost("/{id:guid}/publish", async (Guid id, Decision body, HttpContext h, ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct) =>
@@ -178,13 +317,257 @@ public static class BlueprintFlow
         var previous = history.LastOrDefault()?.Lessons ?? [];
         if (body.Lessons != null) BlueprintBook.Validate(body.Lessons);
         if (body.Feedback?.Length > 2000) return Validation("Yêu cầu chỉnh sửa tối đa 2.000 ký tự.");
-        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct) : BlueprintBook.Merge(previous, body.Lessons, Actor(h), staging.ProvenanceV2, staging.DeterministicDeduplication);
+        var lessons = body.Lessons == null ? await BlueprintBook.Generate(flow, previous, body, staging, ingestion, ai, ct,
+            h.RequestServices.GetRequiredService<AcademicAutoValidator>()) : BlueprintBook.Merge(previous, body.Lessons, Actor(h), staging.ProvenanceV2, staging.DeterministicDeduplication);
         if (lessons.Sum(x => BlueprintBook.CitationsForReview(x).Length) > 500)
             return Validation("Vượt giới hạn 500 trích dẫn. Hãy chia nhỏ tài liệu.");
         history.Add(new BlueprintRevision(body.Lessons != null ? "Chỉnh sửa thủ công" : body.Target == null ? "Sinh từ tài liệu" : body.Feedback!, lessons));
         var json = BlueprintHistory.Write(history);
         var count = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND OwnerId={flow.OwnerId} AND Revision={body.Revision} AND ApprovedAt IS NULL AND PublishedAt IS NULL AND History={flow.History}", ct);
         return count == 1 ? Results.Ok(new { id }) : Conflict("Phiên bản đã thay đổi, hãy tải lại.");
+    }
+
+    private static IResult AcademicValidationOutcome(Guid id, GenerationJobManifest job, int revision, int technicalCount, bool replay) =>
+        Results.Ok(new
+        {
+            id,
+            revision,
+            jobId = job.Id,
+            academicValidationStatus = job.AcademicValidationStatus,
+            technicalFailureCount = technicalCount,
+            idempotentReplay = replay
+        });
+
+    private static async Task<IResult> ResumeValidation(Guid id, AcademicValidationResumeRequest body, HttpContext h,
+        ExamReadinessDbContext db, SourceStagingService staging, IAcademicContentGenerationPort ai, AcademicAuthService auth,
+        NineRouterOptions nineRouter, AcademicValidationPreflightOptions validationPreflight, CancellationToken ct)
+    {
+        var actor = Actor(h);
+        var preflightFailure = AcademicValidationPreflight.ValidateVerifierEndpoint(nineRouter) ??
+            AcademicValidationPreflight.ValidateDatabase(db.Database.GetDbConnection().Database, validationPreflight);
+        if (preflightFailure is not null) return Conflict(preflightFailure);
+        var flow = await Load(db, actor, id, ct);
+        if (flow == null) return NotFound("Hồ sơ");
+        if (body.Revision < 1) return Validation("Phiên bản không hợp lệ.");
+        if (flow.ApprovedAt != null || flow.PublishedAt != null) return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể kiểm định lại.");
+        var suppliedKey = body.IdempotencyKey?.Trim();
+        if (suppliedKey is { Length: > 80 } || suppliedKey?.Any(char.IsControl) == true)
+            return Validation("Mã idempotent không hợp lệ.");
+
+        var gate = AcademicValidationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0, ct))
+            return Conflict("Kiểm định tự động đang chạy cho hồ sơ này. Hãy tải lại sau khi hoàn tất.");
+        try
+        {
+            var active = await Load(db, actor, id, ct);
+            if (active == null) return NotFound("Hồ sơ");
+            if (active.ApprovedAt != null || active.PublishedAt != null)
+                return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể kiểm định lại.");
+
+            var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History);
+            var existingJobs = await staging.ListJobsAsync(ct, requireComplete: true);
+            var priorJob = existingJobs.FirstOrDefault(j =>
+                j.CreatedBy == actor &&
+                (j.Blueprint == null || j.Blueprint == true) &&
+                j.IdempotencyKey == key &&
+                j.CurriculumVersionId == id);
+            if (priorJob is null)
+            {
+                if (active.Revision != body.Revision || active.Revision < 1)
+                    return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+                var preHistory = BlueprintHistory.Read(active.History, active.Revision);
+                if (preHistory.Length < active.Revision) return Validation("Lịch sử bản thiết kế không hợp lệ.");
+                var preLessons = preHistory[^1].Lessons ?? [];
+                var track = await db.ExamTracks.SingleAsync(t => t.Id == active.TrackId, ct);
+                var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
+                var school = await db.Schools.SingleAsync(s => s.Id == active.SchoolId, ct);
+                var ruleEvidence = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
+                    rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
+                    rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
+                    rule.BlueprintSourceReviewNote);
+                var reviewLessons = IncludePendingValidationDiagnostics(preLessons, existingJobs, id, actor, active.Revision, active.History);
+                var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
+                    active.AcademicYear, staging.ProvenanceV2);
+                if (!review.CanResumeValidation)
+                    return Conflict(review.ResumeValidationReason ?? "Không còn tác vụ kiểm định tự động hữu ích; các mục còn lại cần Quản lý học thuật quyết định.");
+            }
+            var job = priorJob ?? await staging.CreateJobAsync(id, actor, key, ct, blueprint: true);
+            if (job.CurriculumVersionId != id || job.CreatedBy != actor || job.Blueprint != true)
+                return Conflict("Tác vụ kiểm định không khớp hồ sơ.");
+            var existing = job.AcademicValidationBaseRevision is not null;
+            if (existing && job.AcademicValidationBaseRevision != body.Revision)
+                return Conflict("Yêu cầu tiếp tục không khớp phiên bản cơ sở.");
+            if (existing && job.Status == "COMPLETED" && job.AcademicValidationResultRevision is int completedRevision)
+            {
+                var replayTechnical = job.AcademicValidationCheckpointLessons?
+                    .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct()
+                    .Count(BlueprintReviewPolicy.IsTechnicalDiagnostic) ?? 0;
+                return AcademicValidationOutcome(id, job, completedRevision, replayTechnical, replay: true);
+            }
+            if (existing && active.Revision == body.Revision + 1 && active.Revision >= 1)
+            {
+                var activeHistory = BlueprintHistory.Read(active.History, active.Revision);
+                var activeLessons = activeHistory.Length >= active.Revision ? activeHistory[^1].Lessons ?? [] : [];
+                if (TryRecognizePersistedAcademicValidationResume(job, body.Revision, active.Revision, activeLessons, active.History))
+                {
+                    // The SQL revision was appended, but the process stopped before the
+                    // job manifest could record completion. Repair that state idempotently.
+                    job.Status = "COMPLETED";
+                    job.Stage = "CONTENT_RETRIEVED";
+                    job.AcademicValidationResultRevision = active.Revision;
+                    job.BlueprintRevision = active.Revision;
+                    job.AcademicRecoveryCheckpoint = null;
+                    await staging.SaveJobAsync(job, CancellationToken.None);
+                    var replayTechnical = job.AcademicValidationCheckpointLessons!
+                        .SelectMany(l => l.AutomaticValidationDiagnostics).Distinct()
+                        .Count(BlueprintReviewPolicy.IsTechnicalDiagnostic);
+                    return AcademicValidationOutcome(id, job, active.Revision, replayTechnical, replay: true);
+                }
+            }
+            if (active.Revision != body.Revision || active.Revision < 1)
+                return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+
+            var history = BlueprintHistory.Read(active.History, active.Revision).ToList();
+            if (history.Count < active.Revision) return Validation("Lịch sử bản thiết kế không hợp lệ.");
+            var current = history[^1].Lessons ?? [];
+            var historyHash = AcademicAutoValidator.Hash(active.History);
+            var starting = existing &&
+                job.AcademicValidationHistoryHash == historyHash &&
+                AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons)
+                ? job.AcademicValidationCheckpointLessons!
+                : current;
+            BlueprintBook.Validate(starting);
+
+            job.Status = "RUNNING";
+            job.Stage = "VALIDATING_ACADEMIC";
+            job.AcademicValidationStatus = "RUNNING";
+            job.AcademicValidationBaseRevision = body.Revision;
+            job.AcademicValidationResultRevision = null;
+            job.AcademicValidationHistoryHash = historyHash;
+            job.AcademicValidationResultHistoryHash = null;
+            job.BlueprintRevision = body.Revision + 1;
+            job.SourceId = starting.Select(l => l.SourceId).Distinct().ToArray() is { Length: 1 } sourceIds ? sourceIds[0] : null;
+            job.SourceHash = starting.Select(l => l.Hash).Distinct().ToArray() is { Length: 1 } sourceHashes ? sourceHashes[0] : null;
+            job.ExternalBookId = starting.Select(l => l.Book).Distinct().ToArray() is { Length: 1 } books ? books[0] : null;
+            job.KnowledgeBaseName = starting.Select(l => l.Kb).Distinct().ToArray() is { Length: 1 } knowledgeBases ? knowledgeBases[0] : null;
+            job.LastError = null;
+            job.LastErrorCode = null;
+            job.LastOperation = null;
+            job.LastHttpStatus = null;
+            job.LastFailureKind = null;
+            job.PageIds = starting.Select(l => l.Page).Distinct(StringComparer.Ordinal).ToList();
+            await staging.SaveJobAsync(job, CancellationToken.None);
+
+            var validator = h.RequestServices.GetRequiredService<AcademicAutoValidator>();
+            BlueprintLesson[] validated;
+            try
+            {
+                validated = await validator.ValidateAsync(starting, ct, ai, verifyCoverage: true,
+                    checkpoint: async (snapshot, _) =>
+                    {
+                        job.AcademicValidationCheckpointLessons = snapshot;
+                        try { await staging.SaveJobAsync(job, CancellationToken.None); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+                    },
+                    recoveryCheckpoint: job.AcademicRecoveryCheckpoint,
+                    mutationCheckpoint: async (intent, _) =>
+                    {
+                        var previous = job.AcademicRecoveryCheckpoint;
+                        job.AcademicRecoveryCheckpoint = intent;
+                        try { await staging.SaveJobAsync(job, CancellationToken.None); }
+                        catch
+                        {
+                            job.AcademicRecoveryCheckpoint = previous;
+                            throw;
+                        }
+                    });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = "Kiểm định đã bị hủy; có thể tiếp tục mà không tải lại PDF.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                return Conflict("Kiểm định đã bị hủy; có thể tiếp tục mà không tải lại PDF.");
+            }
+            catch (Exception)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = "Kiểm định bị gián đoạn; có thể tiếp tục mà không tải lại PDF.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                throw;
+            }
+
+            if (validated.Sum(x => BlueprintBook.CitationsForReview(x).Length) > 500 ||
+                validated.Any(x => BlueprintBook.CitationsForReview(x).Any(c => c.Text.Length > 2000)))
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = "Vượt giới hạn trích dẫn sau kiểm định.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                return Validation("Vượt giới hạn trích dẫn. Hãy chia nhỏ tài liệu.");
+            }
+            try { BlueprintBook.Validate(validated); }
+            catch (AcademicValidationException)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = "Kết quả kiểm định không đạt cấu trúc bản thiết kế.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                throw;
+            }
+
+            int technicalCount;
+            string json;
+            try
+            {
+                technicalCount = validated.SelectMany(l => l.AutomaticValidationDiagnostics).Distinct()
+                    .Count(BlueprintReviewPolicy.IsTechnicalDiagnostic);
+                history.Add(new BlueprintRevision("Kiểm định học thuật tự động (tiếp tục)", validated));
+                json = BlueprintHistory.Write(history);
+            }
+            catch (Exception ex)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = ex is AcademicValidationException v
+                    ? v.Message
+                    : "Lỗi lưu kết quả kiểm định; có thể tiếp tục mà không tải lại PDF.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                throw;
+            }
+            job.AcademicValidationCheckpointLessons = validated;
+            job.AcademicValidationStatus = technicalCount > 0 ? "TECHNICAL_PENDING" : "ATTEMPTED";
+            job.AcademicValidationResultHistoryHash = AcademicAutoValidator.Hash(json);
+            await staging.SaveJobAsync(job, CancellationToken.None);
+
+            var count = await db.Database.ExecuteSqlAsync(
+                $"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND ApprovedAt IS NULL AND PublishedAt IS NULL AND DATALENGTH(History)=DATALENGTH({active.History}) AND CONVERT(varbinary(max),History)=CONVERT(varbinary(max),{active.History})", ct);
+            if (count != 1)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = "Phiên bản đã thay đổi trong lúc kiểm định.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                return Conflict("Phiên bản đã thay đổi, hãy tải lại.");
+            }
+
+            job.Status = "COMPLETED";
+            job.Stage = "CONTENT_RETRIEVED";
+            job.BlueprintRevision = body.Revision + 1;
+            job.AcademicValidationResultRevision = body.Revision + 1;
+            job.CreatedDraftUnits = validated.Length;
+            job.AcademicRecoveryCheckpoint = null;
+            await staging.SaveJobAsync(job, CancellationToken.None);
+            await AuditQuietlyAsync(auth, actor, "BLUEPRINT_ACADEMIC_VALIDATION_RESUMED", "academic_flows", id,
+                new { BaseRevision = body.Revision, ResultRevision = body.Revision + 1, TechnicalFailureCount = technicalCount }, ct);
+            return AcademicValidationOutcome(id, job, body.Revision + 1, technicalCount, replay: false);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     private static async Task<IResult> ReviewRuleSource(Guid id, RuleSourceReviewRequest body, HttpContext h,
@@ -234,7 +617,7 @@ public static class BlueprintFlow
 
         var history = BlueprintHistory.Read(flow.History, flow.Revision).ToList();
         if (history.Count < flow.Revision || body.Citations is null || body.Citations.Length > 500 ||
-            body.Claims is null || body.Claims.Length > 500)
+            body.Claims is { Length: > 500 })
             return Validation("Danh sách trích dẫn không hợp lệ.");
         var index = flow.Revision - 1;
         var rows = history[index].Lessons;
@@ -244,14 +627,21 @@ public static class BlueprintFlow
             required.Except(decisions).Any() || decisions.Except(required).Any())
             return Validation("Rà soát phải bao gồm chính xác từng trích dẫn đang hiển thị.");
 
-        var requiredClaims = rows.SelectMany(row => BlueprintBook.ClaimsForReview(row).Select(claim => (row.Id, claim.BlockId))).ToArray();
-        var claimDecisions = body.Claims.Select(claim => (claim.LessonId, claim.BlockId)).ToArray();
+        // Claims are optional only for backward-compatible citation-only callers;
+        // omitting them preserves the persisted claim decisions untouched.
+        var reviewClaims = body.Claims is not null;
+        var requiredClaims = reviewClaims
+            ? rows.SelectMany(row => BlueprintBook.ClaimsForReview(row).Select(claim => (row.Id, claim.BlockId))).ToArray()
+            : Array.Empty<(Guid, string)>();
+        var claimDecisions = reviewClaims
+            ? body.Claims!.Select(claim => (claim.LessonId, claim.BlockId)).ToArray()
+            : Array.Empty<(Guid, string)>();
         if (claimDecisions.Distinct().Count() != claimDecisions.Length || claimDecisions.Length != requiredClaims.Length ||
             requiredClaims.Except(claimDecisions).Any() || claimDecisions.Except(requiredClaims).Any())
             return Validation("Rà soát phải bao gồm chính xác từng claim/block đang hiển thị.");
 
         var byCitation = body.Citations.ToDictionary(c => (c.LessonId, c.Text));
-        var byClaim = body.Claims.ToDictionary(c => (c.LessonId, c.BlockId));
+        var byClaim = reviewClaims ? body.Claims!.ToDictionary(c => (c.LessonId, c.BlockId)) : new Dictionary<(Guid, string), ClaimReviewDecision>();
         var now = DateTime.UtcNow;
         var reviewed = rows.Select(row => row with
         {
@@ -263,7 +653,7 @@ public static class BlueprintFlow
                 BlueprintPublicationPolicy.ValidateCitation(result);
                 return result;
             }).ToArray(),
-            ClaimEvidence = BlueprintBook.ClaimsForReview(row).Select(claim =>
+            ClaimEvidence = !reviewClaims ? BlueprintBook.ClaimsForReview(row) : BlueprintBook.ClaimsForReview(row).Select(claim =>
             {
                 var decision = byClaim[(row.Id, claim.BlockId)];
                 var verification = BlueprintBook.VerificationStatusForDecision(decision.Decision);
@@ -313,6 +703,147 @@ public static class BlueprintFlow
             }
         }
         return Results.Ok(new { id, revision = body.Revision, citationsReviewed = decisions.Length });
+    }
+
+    /// <summary>Targeted human decision for one review-by-exception queue item.</summary>
+    private static async Task<IResult> ReviewException(Guid id, ExceptionReviewRequest body, HttpContext h,
+        ExamReadinessDbContext db, SourceStagingService staging, AcademicAuthService auth, CancellationToken ct)
+    {
+        var actor = Actor(h);
+        var flow = await Load(db, actor, id, ct);
+        if (flow == null) return NotFound("Hồ sơ");
+        if (flow.PublishedAt != null) return Conflict("Hồ sơ đã xuất bản và không thể thay đổi rà soát.");
+        if (body.Revision != flow.Revision || flow.Revision < 1) return Conflict("Phiên bản đã thay đổi. Hãy tải lại.");
+        var decision = (body.Decision ?? "").Trim().ToUpperInvariant();
+        if (decision is not ("ACCEPT" or "VERIFY" or "REJECT")) return Validation("Quyết định không hợp lệ.");
+        var note = body.Note?.Trim() ?? "";
+        var history = BlueprintHistory.Read(flow.History, flow.Revision).ToList();
+        if (history.Count < flow.Revision) return Validation("Danh sách bài học không hợp lệ.");
+        var index = flow.Revision - 1;
+        var rows = history[index].Lessons;
+        var lessonPos = Array.FindIndex(rows, r => r.Id == body.LessonId);
+        if (lessonPos < 0) return NotFound("Bài học");
+        var lesson = rows[lessonPos];
+        var now = DateTime.UtcNow;
+        BlueprintLesson updated;
+        var kind = (body.Kind ?? "").Trim().ToUpperInvariant();
+
+        if (kind == "CLAIM")
+        {
+            if (string.IsNullOrWhiteSpace(body.BlockId)) return Validation("Thiếu mã khối cần rà soát.");
+            var claims = BlueprintBook.ClaimsForReview(lesson);
+            var claimPos = Array.FindIndex(claims, c => c.BlockId == body.BlockId);
+            if (claimPos < 0) return NotFound("Nội dung cần rà soát");
+            var claim = claims[claimPos];
+            var report = LessonQuality.Review(lesson, staging.ProvenanceV2);
+            var blockIssues = report.Issues.Where(i => i.BlockId == claim.BlockId).ToArray();
+            var (category, _) = BlueprintReviewPolicy.ClassifyClaim(claim, blockIssues);
+            if (category == BlueprintReviewCategories.Blocking && decision != "REJECT")
+                return Validation("Nội dung đang bị chặn không thể chấp nhận bằng ghi chú. Hãy sửa nội dung hoặc yêu cầu tạo lại khối/bài liên quan.");
+            BlueprintClaimEvidence result;
+            if (decision == "REJECT")
+            {
+                if (note.Length == 0) return Validation("Trả lại để sửa cần ghi rõ lý do.");
+                result = claim with
+                {
+                    ReviewerDecision = "CONTRADICTED",
+                    VerificationStatus = "CONTRADICTED",
+                    ReviewedBy = actor, ReviewedAt = now, Note = note,
+                    ReviewHistory = [.. claim.ReviewHistory, new ClaimReviewHistory(now, actor, "CONTRADICTED", note, claim.Origin, "CONTRADICTED")]
+                };
+            }
+            else
+            {
+                if (decision != "ACCEPT") return Validation("Claim chỉ chấp nhận ngoại lệ có căn cứ hoặc trả lại để sửa.");
+                var sourceReference = !string.IsNullOrWhiteSpace(body.SourceReference) ? body.SourceReference.Trim()
+                    : !string.IsNullOrWhiteSpace(claim.SourceReference) ? claim.SourceReference.Trim() : null;
+                var sourcePage = !string.IsNullOrWhiteSpace(body.SourcePage) ? body.SourcePage.Trim()
+                    : !string.IsNullOrWhiteSpace(claim.SourcePage) ? claim.SourcePage.Trim() : null;
+                var sourceExcerpt = !string.IsNullOrWhiteSpace(body.SourceExcerpt) ? body.SourceExcerpt.Trim()
+                    : !string.IsNullOrWhiteSpace(claim.SourceExcerpt) ? claim.SourceExcerpt.Trim() : null;
+                if (sourceReference is null || sourcePage is null || sourceExcerpt is null)
+                    return Validation("Chấp nhận ngoại lệ cần nguồn, trang hoặc đoạn và đoạn trích bằng chứng.");
+                if (note.Length == 0) return Validation("Chấp nhận ngoại lệ chưa xác minh cần ghi rõ lý do.");
+                claim = AcademicAutoValidator.AttachHumanEvidence(lesson, claim, sourceReference, sourcePage, sourceExcerpt);
+                var pointer = claim.EvidencePointers.FirstOrDefault(p => p.PdfPage is not null);
+                if (sourcePage is not null && pointer?.PdfPage is { } pdfPage
+                    && !sourcePage.Contains(pdfPage.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                    return Validation("Trang đã chọn không khớp trang PDF của bằng chứng đối chiếu hiện có.");
+                result = claim with
+                {
+                    ReviewerDecision = "SUPPORTED",
+                    SourceReference = sourceReference,
+                    SourcePage = sourcePage,
+                    SourceExcerpt = sourceExcerpt,
+                    ReviewedBy = actor, ReviewedAt = now, Note = note,
+                    VerificationStatus = "HUMAN_EXCEPTION",
+                    ReviewHistory = [.. claim.ReviewHistory, new ClaimReviewHistory(now, actor, "SUPPORTED", note, claim.Origin, "HUMAN_EXCEPTION")]
+                };
+                BlueprintPublicationPolicy.ValidateClaimReview(result);
+            }
+            var newClaims = claims.ToArray();
+            newClaims[claimPos] = result;
+            updated = lesson with { ClaimEvidence = newClaims };
+        }
+        else if (kind == "CITATION")
+        {
+            if (string.IsNullOrWhiteSpace(body.CitationText)) return Validation("Thiếu trích dẫn cần rà soát.");
+            if (decision == "REJECT") return Validation("Trích dẫn không thể bị loại bằng một nút; hãy xác minh, chấp nhận ngoại lệ có lý do, hoặc sửa nội dung liên quan.");
+            var citations = BlueprintBook.CitationsForReview(lesson);
+            var citationPos = Array.FindIndex(citations, c => string.Equals(c.Text.Trim(), body.CitationText.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (citationPos < 0) return NotFound("Trích dẫn");
+            var citation = citations[citationPos];
+            var (category, _) = BlueprintReviewPolicy.ClassifyCitation(lesson, citation);
+            if (category == BlueprintReviewCategories.NonSource)
+                return Validation("Chuỗi này không phải tham chiếu nguồn nên không tạo quyết định xác minh giả cho nó.");
+            BlueprintCitationEvidence result;
+            if (decision == "VERIFY")
+            {
+                if (string.IsNullOrWhiteSpace(body.Evidence)) return Validation("Xác minh trích dẫn cần bằng chứng đối chiếu.");
+                if (note.Length == 0) return Validation("Xác minh trích dẫn cần ghi chú kiểm toán.");
+                result = citation with { Status = "VERIFIED", Evidence = body.Evidence.Trim(), ReviewedBy = actor, ReviewedAt = now, Note = note };
+            }
+            else
+            {
+                if (note.Length == 0) return Validation("Chấp nhận ngoại lệ chưa xác minh cần ghi rõ lý do.");
+                result = citation with
+                {
+                    Status = "ACCEPTED_UNRESOLVED",
+                    Evidence = string.IsNullOrWhiteSpace(body.Evidence) ? citation.Evidence : body.Evidence.Trim(),
+                    ReviewedBy = actor, ReviewedAt = now, Note = note
+                };
+            }
+            BlueprintPublicationPolicy.ValidateCitation(result);
+            var newCitations = citations.ToArray();
+            newCitations[citationPos] = result;
+            updated = lesson with { CitationReviews = newCitations };
+        }
+        else return Validation("Loại ngoại lệ không hợp lệ.");
+
+        updated = updated with { Quality = LessonQuality.Review(updated, staging.ProvenanceV2) };
+        var newRows = rows.ToArray();
+        newRows[lessonPos] = updated;
+        history[index] = history[index] with { Lessons = newRows };
+        var json = BlueprintHistory.Write(history);
+        var count = await db.Database.ExecuteSqlAsync(
+            $"UPDATE dbo.academic_flows SET History={json} WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND PublishedAt IS NULL AND History={flow.History}", ct);
+        if (count != 1) return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản. Hãy tải lại.");
+        await AuditQuietlyAsync(auth, actor, "BLUEPRINT_EXCEPTION_REVIEWED", "academic_flows", id,
+            new { body.Revision, Kind = kind, Decision = decision, body.LessonId, body.BlockId, body.CitationText, Note = note }, ct);
+        if (flow.ApprovedAt != null)
+        {
+            var hook = h.RequestServices.GetService<IInteractiveApprovalHook>();
+            if (hook is not null)
+            {
+                var lessonContentIds = await db.LessonContents.AsNoTracking()
+                    .Where(l => l.CurriculumUnitId == body.LessonId)
+                    .Select(l => l.Id)
+                    .ToListAsync(ct);
+                if (lessonContentIds.Count > 0)
+                    await hook.OnLessonSourceOrCitationsChangedAsync(lessonContentIds, "Quyết định rà soát ngoại lệ đã thay đổi sau khi duyệt.", CancellationToken.None);
+            }
+        }
+        return Results.Ok(new { id, revision = body.Revision, kind, decision });
     }
 
     private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)

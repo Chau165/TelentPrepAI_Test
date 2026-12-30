@@ -33,7 +33,41 @@ public static class BlueprintHistory
         return json;
     }
 
-    static JsonSerializerOptions Options() => new() { Converters = { new Snapshots() } };
+    static JsonSerializerOptions Options() => new() { Converters = { new Snapshots(), new ManifestSnapshots() } };
+
+    sealed class ManifestSnapshots : JsonConverter<SourceCoverageManifest>
+    {
+        readonly List<SourceCoverageManifest> snapshots = [];
+        readonly Dictionary<string,int> indices = new(StringComparer.Ordinal);
+
+        public override SourceCoverageManifest Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            using var doc = JsonDocument.ParseValue(ref reader);
+            var value = doc.RootElement;
+            if (value.ValueKind != JsonValueKind.Object) throw new JsonException();
+            if (value.TryGetProperty("SnapshotIndex",out var reference))
+            {
+                if (value.EnumerateObject().Count() != 1 || reference.ValueKind != JsonValueKind.Number ||
+                    !reference.TryGetInt32(out var index) || index < 0 || index >= snapshots.Count)
+                    throw new AcademicValidationException("Không tìm thấy manifest nguồn trong lịch sử.");
+                return snapshots[index];
+            }
+            var manifest = value.Deserialize<SourceCoverageManifest>() ?? throw new JsonException();
+            snapshots.Add(manifest);
+            return manifest;
+        }
+
+        public override void Write(Utf8JsonWriter writer, SourceCoverageManifest value, JsonSerializerOptions options)
+        {
+            var json = JsonSerializer.Serialize(value);
+            if (indices.TryGetValue(json,out var index)) JsonSerializer.Serialize(writer,new { SnapshotIndex = index });
+            else
+            {
+                indices.Add(json,indices.Count);
+                writer.WriteRawValue(json);
+            }
+        }
+    }
 
     sealed class Snapshots : JsonConverter<LessonBlock>
     {

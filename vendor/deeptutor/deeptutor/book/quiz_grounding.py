@@ -41,6 +41,12 @@ _LEAKED_NOTE_RE = re.compile(
     r"kết\s+quả\s+mong\s+đợi\s+khi\s+kiểm\s+thử|quy\s+tắc\s+kiểm\s+thử\s*:)"
 )
 
+_FOREIGN_SCRIPT_RE = re.compile(
+    r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0A80-\u0AFF\u0E00-\u0E7F\u4E00-\u9FFF\uAC00-\uD7AF]+"
+)
+
+_DANGLING_EXPLANATION_ARTIFACT_RE = re.compile(r"\.\s+[a-z]=[a-z]\s*$")
+
 _EQ_2VAR_RE = re.compile(
     r"([+-]?\s*\d*)\s*x\s*([+-]\s*\d*)\s*y\s*=\s*([+-]?\s*\d+)",
     re.I,
@@ -108,6 +114,7 @@ def validate_quiz_question_grounding(
     *,
     source_item: dict[str, Any] | None = None,
     answer_item: dict[str, Any] | None = None,
+    language: str = "vi",
 ) -> dict[str, Any]:
     """Validate one quiz question for self-containment, options, and deterministic math traps."""
     stem = str(question.get("question") or "").strip()
@@ -131,6 +138,11 @@ def validate_quiz_question_grounding(
         _add("EMPTY_QUESTION", "Câu hỏi rỗng.")
     if not ans:
         _add("EMPTY_ANSWER", "Thiếu đáp án chuẩn.")
+    if qtype == "fill_in_blank" and ans and re.search(
+        r"_{2,}\s*[;,.]\s*(?:kết quả(?: này)?|đáp án)\s+(?:là|bằng)\s*\$?"
+        + re.escape(ans.strip("$")) + r"\$?\s*[.!]?\s*$", stem, re.I
+    ):
+        _add("ANSWER_IN_STEM", "Đề điền khuyết đã ghi sẵn đáp án ngay sau chỗ trống.")
 
     if _UNSOLVABLE_RE.search(stem) or _UNSOLVABLE_RE.search(ans) or _UNSOLVABLE_RE.search(expl):
         _add("SELF_REPORTED_UNSOLVABLE", "Câu hỏi hoặc đáp án tự khai báo thiếu dữ kiện / chưa thể giải.")
@@ -148,6 +160,15 @@ def validate_quiz_question_grounding(
 
     if _LEAKED_NOTE_RE.search(stem):
         _add("LEAKED_SOURCE_NOTE", "Đề bài chứa ghi chú/chỉ dẫn nguồn không thuộc đề.")
+
+    if str(language or "vi").casefold().startswith(("vi", "en")):
+        for field_name, field_val in (("câu hỏi", stem), ("đáp án", ans), ("lời giải", expl)):
+            foreign = _FOREIGN_SCRIPT_RE.search(field_val)
+            if foreign:
+                _add("FOREIGN_SCRIPT_ARTIFACT", f"Phát hiện ký tự ngoài ngôn ngữ bài học ({foreign.group(0)!r}) trong {field_name}.")
+                break
+        if _DANGLING_EXPLANATION_ARTIFACT_RE.search(expl):
+            _add("DANGLING_EXPLANATION_ARTIFACT", "Phần lời giải chứa đoạn gán rời rạc thừa ở cuối câu.")
 
     # Option validation for choice / multiple_choice
     if qtype in {"choice", "single_choice", "multiple_choice"}:
@@ -200,6 +221,7 @@ def validate_quiz_block_grounding(
     questions: Iterable[dict[str, Any]],
     *,
     source_items_by_id: dict[str, dict[str, Any]] | None = None,
+    language: str = "vi",
 ) -> dict[str, Any]:
     """Validate every question in a quiz block and report option-letter distribution bias."""
     q_list = list(questions or [])
@@ -208,7 +230,7 @@ def validate_quiz_block_grounding(
     for q in q_list:
         sids = q.get("source_item_ids") or ([q["source_item_id"]] if q.get("source_item_id") else [])
         src_item = (source_items_by_id or {}).get(str(sids[0])) if sids else None
-        r = validate_quiz_question_grounding(q, source_item=src_item)
+        r = validate_quiz_question_grounding(q, source_item=src_item, language=language)
         results.append(r)
         if str(q.get("question_type") or "").casefold() in {"choice", "single_choice"}:
             key = str(q.get("correct_answer") or "").strip().upper()

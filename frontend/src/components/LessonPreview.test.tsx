@@ -20,6 +20,39 @@ it('vẽ đường từ dữ liệu số và không hiển thị JSON', () => {
   expect(view).not.toHaveTextContent('datasets');
 });
 
+it('chỉ dựng SVG parabol có metadata khi đường cong và điểm khớp hàm số', () => {
+  const svg = `<svg viewBox="0 0 700 420" data-quadratic="0.5,350,364,130,100">
+    <path data-role="axes" d="M52 364H660 M350 110V390"/>
+    <path data-role="quadratic-curve" d="M90 164 Q350 564 610 164"/>
+    <circle cx="90" cy="164" r="4"/><circle cx="350" cy="364" r="4"/><circle cx="610" cy="164" r="4"/>
+  </svg>`;
+  const renderSvg = (content: string) => preview('figure', { render_type: 'svg', code: { content } });
+  expect(renderSvg(svg).querySelector('svg path')).toBeTruthy();
+  expect(renderSvg(svg.replace('Q350 564', 'Q350 500'))).toHaveTextContent('Không thể');
+  expect(renderSvg(svg.replace('M350 110V390', 'M340 110V390'))).toHaveTextContent('Không thể');
+  expect(renderSvg(svg.replace('cx="350" cy="364"', 'cx="350" cy="350"'))).toHaveTextContent('Không thể');
+  expect(renderSvg(svg.replace('<svg ', '<svg onload="alert(1)" '))).toHaveTextContent('Không thể');
+});
+
+it('đọc flowchart nhánh và ví dụ dưới dạng văn bản tĩnh, từ chối chỉ thị lạ', () => {
+  const chart = `flowchart TD
+    start[Phương trình ax² + bx + c = 0] --> valid{a ≠ 0?}
+    valid -- Không --> invalid[Không phải phương trình bậc hai]
+    valid -- Có --> delta[Tính Δ = b² − 4ac]
+    examples["Ví dụ<br/>3x + 2y = 55; 2x + 3y = 45"] -. minh họa .-> delta
+    classDef neutral fill:#f1f3f5,stroke:#495057,color:#212529
+    class start,valid neutral`;
+  const draw = (content: string) => preview('figure', { render_type: 'mermaid', code: { content } });
+  const view = draw(chart);
+  expect(view.querySelector('ol[aria-label="Sơ đồ"]')?.children).toHaveLength(4);
+  expect(view).toHaveTextContent('a ≠ 0?');
+  expect(view).toHaveTextContent('3x + 2y = 55; 2x + 3y = 45');
+  expect(view).toHaveTextContent('minh họa');
+  expect(draw(chart + '\nclick start "javascript:alert(1)"')).toHaveTextContent('Không thể');
+  expect(draw(chart + '\nstyle start fill:red')).toHaveTextContent('Không thể');
+  expect(draw(chart.replace('Phương trình', '<script>Phương trình</script>'))).toHaveTextContent('Không thể');
+});
+
 it.each([['figure','svg'], ['interactive','html'], ['figure','chartjs'], ['unknown','html']])('cô lập %s %s', (type, format) => {
   const view = preview(type, { render_type: format, code: { content: '<svg onload="alert(1)"><script>attack()</script></svg>' } });
   expect(view.querySelector('script,iframe,[onload]')).toBeNull();
@@ -80,6 +113,8 @@ it('hiển thị bằng chứng, giải trình và mục chưa kiểm chứng', 
   expect(view.container).toHaveTextContent('PDF trang 3');
   expect(view.container).toHaveTextContent('NOT_VERIFIABLE');
   expect(view.container).toHaveTextContent('quản lý');
+  expect(view.container).toHaveTextContent('Chẩn đoán chất lượng thô');
+  expect(view.container).toHaveTextContent('không phải trạng thái sẵn sàng phê duyệt');
 });
 
 it('hiển thị trạng thái trường, manifest, đề xuất tạo lại, trùng lặp và provenance claim', () => {
@@ -163,6 +198,33 @@ it('cô lập ảnh, liên kết và công thức lỗi', () => {
   expect(view).toHaveTextContent('Công thức lỗi');
 });
 
+it('hiển thị ô trống của câu điền khuyết mà không làm hỏng công thức', () => {
+  const view = preview('quiz', { questions: [
+    { question: String.raw`Theo định luật Ohm, ta có $U=____$.`, question_type: 'fill_in_blank' },
+  ] });
+  expect(view).toHaveTextContent('Theo định luật Ohm');
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view.querySelector('.katex')).toBeTruthy();
+});
+
+it('chuẩn hóa chỉ số tiếng Việt của điện trở tương đương', () => {
+  const view = preview('text', { body: String.raw`Công thức: \(R_{tđ}=R_1+R_2\).` });
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view.querySelector('.katex')).toBeTruthy();
+});
+
+it('giữ công thức display emit trên một dòng trong luồng KaTeX', () => {
+  const view = preview('text', { body: String.raw`$$R_{\text{tđ}}=\frac{12\times6}{12+6}=4\,\Omega$$` });
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view.querySelector('.katex')).toBeTruthy();
+});
+
+it('hiển thị đơn vị giờ tiếng Việt trong công thức', () => {
+  const view = preview('text', { body: String.raw`$3\ \text{giờ}=10\,800\ \text{s}$` });
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view).toHaveTextContent('giờ');
+});
+
 it.each([
   [true, '{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}'],
   [true, '{"type":"scatter","data":{"datasets":[{"data":[{"x":3,"y":-1},{"x":-2,"y":4}]},{"data":[{"x":0,"y":1}]}]}}'],
@@ -207,4 +269,41 @@ it('không thực thi mã HTML hay tự tải tài nguyên ngoài', () => {
   const view = preview('interactive',{code:{content:'<iframe src="https://example.org"></iframe>'},description:'![ảnh](https://example.org/a.png)'});
   expect(view.querySelector('iframe,img,script')).toBeNull();
   expect(view).toHaveTextContent('đã tắt');
+});
+
+it('dựng an toàn flowchart khai báo node riêng, nhãn ống và chuỗi mũi tên nhiều bước', () => {
+  const pipeChart = `flowchart TD
+    equation["ax² + bx + c = 0"] --> check{"a ≠ 0?"}
+    check -->|Có| delta["Tính Δ = b² − 4ac"]
+    check -->|Không| invalid["Không phải phương trình bậc hai"]
+    classDef neutral fill:#f3f4f6,stroke:#6b7280,color:#111827
+    class equation,delta,invalid neutral`;
+  const pipeView = preview('figure', { render_type: 'mermaid', code: { content: pipeChart } });
+  expect(pipeView.querySelectorAll('ol[aria-label="Sơ đồ"] li')).toHaveLength(3);
+  expect(pipeView).toHaveTextContent('(Có)');
+  expect(pipeView).toHaveTextContent('(Không)');
+
+  const standaloneChart = `flowchart TB
+    equation["Phương trình: ax² + bx + c = 0, a ≠ 0"]
+    roots["Hai nghiệm: x₁ và x₂"]
+    sum["Tổng: x₁ + x₂ = −b/a"]
+    equation --> roots
+    roots --> sum`;
+  const standaloneView = preview('figure', { render_type: 'mermaid', code: { content: standaloneChart } });
+  expect(standaloneView.querySelectorAll('ol[aria-label="Sơ đồ"] li')).toHaveLength(2);
+  expect(standaloneView).toHaveTextContent('Phương trình: ax² + bx + c = 0, a ≠ 0 → Hai nghiệm: x₁ và x₂');
+
+  const chainedChart = `flowchart TD
+    read[Đọc dữ kiện]
+    unknown[Đặt hai ẩn]
+    solve[Giải hệ]
+    read --> unknown --> solve`;
+  const chainedView = preview('figure', { render_type: 'mermaid', code: { content: chainedChart } });
+  expect(chainedView.querySelectorAll('ol[aria-label="Sơ đồ"] li')).toHaveLength(2);
+  expect(chainedView).toHaveTextContent('Đọc dữ kiện → Đặt hai ẩn');
+  expect(chainedView).toHaveTextContent('Đặt hai ẩn → Giải hệ');
+
+  const unsafeSvg = '<svg viewBox="0 0 100 100"><defs><marker id="a"></marker></defs><path class="arr" marker-end="url(#a)" d="M0 0L10 10"/><text>a &gt; 0</text></svg>';
+  expect(preview('figure', { render_type: 'svg', code: { content: unsafeSvg } })).toHaveTextContent('Không thể hiển thị hình an toàn');
+  expect(preview('figure', { render_type: 'mermaid', code: { content: chainedChart + '\nclick read "javascript:alert(1)"' } })).toHaveTextContent('Không thể hiển thị hình an toàn');
 });

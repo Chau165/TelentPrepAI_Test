@@ -575,7 +575,7 @@ export function Setup({ create }: { create: (body: object) => void }) {
         </label>
       </div>
       </section>
-      <div className="bp-submit-row"><small>Thiết kế mô phỏng UX/UI — không lưu vào database.</small><Button type="submit" disabled={!selected && !manual}>
+      <div className="bp-submit-row"><small>Hồ sơ nháp được lưu vào hệ thống; phê duyệt và xuất bản là bước riêng.</small><Button type="submit" disabled={!selected && !manual}>
         Lưu hồ sơ nháp và tiếp tục →
       </Button></div>
     </form>

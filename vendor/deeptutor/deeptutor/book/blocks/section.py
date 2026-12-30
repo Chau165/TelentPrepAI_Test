@@ -22,6 +22,8 @@ for ``SectionBlock.tsx`` on the frontend (see Phase 4.d).
 from __future__ import annotations
 
 import asyncio
+import copy
+import json
 import logging
 from typing import Any
 
@@ -162,6 +164,24 @@ class SectionGenerator(BlockGenerator):
             else rag.text
         )
 
+        recovery_hint = str(ctx.recovery_hint or params.get("_recovery_hint") or "").strip()
+        original_payload = ctx.recovery_original_payload
+        if (
+            recovery_hint
+            and isinstance(original_payload, dict)
+            and isinstance(original_payload.get("subsections"), list)
+            and original_payload.get("subsections")
+        ):
+            return await self._repair_preserving(
+                ctx=ctx,
+                original_payload=original_payload,
+                recovery_hint=recovery_hint,
+                rag_context=combined_rag_context,
+                rag_anchors=list(rag.anchors),
+                used_rag=rag.used,
+                ob_meta=ob_meta,
+            )
+
         # ── Pass 1: outline ───────────────────────────────────────────
         outline = await self._make_outline(
             ctx=ctx,
@@ -184,6 +204,23 @@ class SectionGenerator(BlockGenerator):
             relevant_chunks = []
 
         subs = outline["subsections"]
+        assigned = [sub.get("source_item_ids") for sub in subs]
+        requested_ids = [str(sid) for sid in (params.get("source_item_ids") or []) if sid]
+        assigned_is_valid = all(
+            isinstance(ids, list) and all(isinstance(sid, str) for sid in ids) for ids in assigned
+        )
+        child_results = (
+            [build_obligation_context(ids, manifests, max_chars=3600) for ids in assigned]
+            if assigned_is_valid else []
+        )
+        child_included = [sid for _, meta in child_results for sid in meta["included_ids"]]
+        scoped = bool(requested_ids) and assigned_is_valid and all(
+            not meta["truncated"] for _, meta in child_results
+        ) and len(child_included) == len(set(child_included)) and set(child_included) == set(requested_ids)
+        contexts = (
+            [text for text, _ in child_results]
+            if scoped else [ob_text for _ in subs]
+        )
         coros = [
             self._fill_subsection(
                 ctx=ctx,
@@ -192,9 +229,9 @@ class SectionGenerator(BlockGenerator):
                 outline_intro=outline.get("intro", ""),
                 sub=sub,
                 chunks=relevant_chunks,
-                obligation_context=ob_text,
+                obligation_context=obligation_context,
             )
-            for sub in subs
+            for sub, obligation_context in zip(subs, contexts)
         ]
         bodies = await asyncio.gather(*coros, return_exceptions=False)
 
@@ -248,6 +285,8 @@ class SectionGenerator(BlockGenerator):
             "used_rag": rag.used,
             "kb": ctx.primary_kb,
             "obligation_context": ob_meta,
+            "obligation_scope": "assigned" if scoped else "unscoped",
+            "subsection_source_item_ids": assigned if scoped else [],
         }
         return payload, anchors[:8], metadata
 
@@ -273,6 +312,9 @@ class SectionGenerator(BlockGenerator):
         rag_section = (
             f"\n[Relevant source evidence]\n{_clip(rag_context, 5000)}\n" if rag_context else ""
         )
+        recovery_hint = str(ctx.recovery_hint or ctx.block.params.get("_recovery_hint") or "").strip()
+        if recovery_hint:
+            rag_section = f"{rag_section}\n[Recovery constraint]\n{recovery_hint}\n"
         user_prompt = get_book_prompt(prompts, "outline_user").format(
             chapter_title=chapter_title,
             chapter_summary=chapter_summary or none_label,
@@ -311,6 +353,7 @@ class SectionGenerator(BlockGenerator):
             if not heading:
                 continue
             role = str(item.get("role") or "core").strip().lower()
+            source_ids = item.get("source_item_ids")
             try:
                 tw = int(item.get("target_words") or _DEFAULT_SUBSECTION_WORDS)
             except (TypeError, ValueError):
@@ -322,6 +365,7 @@ class SectionGenerator(BlockGenerator):
                     "role": role,
                     "focus": _clip(str(item.get("focus") or ""), 240),
                     "target_words": tw,
+                    "source_item_ids": source_ids if isinstance(source_ids, list) else None,
                 }
             )
         if not subs:
@@ -379,10 +423,13 @@ class SectionGenerator(BlockGenerator):
         evidence_section = f"\nReference evidence:\n{evidence_block}\n" if evidence_block else ""
         if obligation_context:
             evidence_section = (
-                f"\nMandatory assigned source items (include EVERY subpart, number, and verification step verbatim):\n"
+                f"\nMandatory source items assigned to this subsection (preserve EVERY subpart, number, condition, unit, answer, and verification step of each assigned item):\n"
                 f"{obligation_context}\n"
                 + evidence_section
             )
+        recovery_hint = str(ctx.recovery_hint or ctx.block.params.get("_recovery_hint") or "").strip()
+        if recovery_hint:
+            evidence_section = f"{evidence_section}\n[Recovery constraint]\n{recovery_hint}\n"
         user_prompt = get_book_prompt(prompts, "subsection_user").format(
             chapter_title=chapter_title,
             section_focus=section_focus,
@@ -411,6 +458,137 @@ class SectionGenerator(BlockGenerator):
         if not body.startswith("###"):
             body = f"### {heading}\n\n{body}"
         return body
+
+    async def _repair_preserving(
+        self,
+        *,
+        ctx: BlockContext,
+        original_payload: dict[str, Any],
+        recovery_hint: str,
+        rag_context: str,
+        rag_anchors: list[SourceAnchor],
+        used_rag: bool,
+        ob_meta: dict[str, Any],
+    ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
+        """Perform a single localized, content-preserving repair on an existing section."""
+        original_subs = original_payload.get("subsections") or []
+        editable = {
+            "intro": str(original_payload.get("intro") or ""),
+            "subsections": [
+                {
+                    "index": idx,
+                    "heading": str(sub.get("heading") or ""),
+                    "body": str(sub.get("body") or ""),
+                }
+                for idx, sub in enumerate(original_subs)
+                if isinstance(sub, dict)
+            ],
+            "key_takeaway": str(original_payload.get("key_takeaway") or ""),
+        }
+        orig_json = json.dumps(editable, ensure_ascii=False)
+        system_prompt = (
+            "You are performing a surgical academic repair on an existing textbook section. "
+            "Output STRICT JSON with keys: {\"intro\": string, \"subsections\": [{\"index\": int, "
+            "\"heading\": string, \"body\": string}], \"key_takeaway\": string}. "
+            "RULES:\n"
+            "1. Make the SMALLEST localized addition or correction needed to satisfy the recovery constraint.\n"
+            "2. Preserve EVERY existing valid sentence, formula, number, condition, worked example, "
+            "table, ASCII figure, exercise, answer, heading, intro, and key_takeaway VERBATIM. "
+            "Do NOT paraphrase, summarize, reorder, shorten, or delete existing valid teaching content.\n"
+            "3. Only replace text if the recovery constraint explicitly identifies a mathematical error or typo.\n"
+            "4. Keep all original subsection indices in order. You may append a new subsection object only if "
+            "the missing content cannot fit inline in an existing subsection.\n"
+            "5. If the existing section already fully satisfies the recovery constraint, return it unchanged."
+        )
+        evidence_section = f"\n[Source evidence]\n{_clip(rag_context, 5000)}\n" if rag_context else ""
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n"
+            f"{evidence_section}\n"
+            f"[Authoritative original section JSON]\n{orig_json}\n\n"
+            "Return the minimally updated JSON only."
+        )
+        try:
+            updated = await llm_json(
+                user_prompt=user_prompt,
+                system_prompt=system_prompt,
+                max_tokens=min(8000, max(2400, int(len(orig_json) * 1.4))),
+                temperature=0.0,
+                language=ctx.language,
+                expected_key="subsections",
+                reasoning_effort="none",
+            )
+        except Exception as exc:
+            logger.warning(f"SectionGenerator localized repair LLM failed: {exc}")
+            raise GenerationFailure("LLM failed to repair section content.") from exc
+
+        if not isinstance(updated, dict) or not isinstance(updated.get("subsections"), list) or not updated["subsections"]:
+            raise GenerationFailure("LLM returned invalid localized section repair.")
+
+        merged = copy.deepcopy(original_payload)
+        returned_intro = updated.get("intro")
+        if isinstance(returned_intro, str) and returned_intro.strip():
+            merged["intro"] = returned_intro.strip()
+        returned_takeaway = updated.get("key_takeaway")
+        if isinstance(returned_takeaway, str) and returned_takeaway.strip():
+            merged["key_takeaway"] = returned_takeaway.strip()
+
+        by_index: dict[int, dict[str, Any]] = {}
+        appended: list[dict[str, Any]] = []
+        for pos, item in enumerate(updated["subsections"]):
+            if not isinstance(item, dict):
+                continue
+            raw_idx = item.get("index")
+            if isinstance(raw_idx, int) and 0 <= raw_idx < len(original_subs):
+                by_index[raw_idx] = item
+            elif raw_idx is None and pos < len(original_subs):
+                by_index[pos] = item
+            else:
+                heading = str(item.get("heading") or "").strip()
+                body = str(item.get("body") or "").strip()
+                if heading and body:
+                    appended.append(
+                        {
+                            "heading": heading,
+                            "role": "application",
+                            "focus": "",
+                            "body": body if body.startswith("###") else f"### {heading}\n\n{body}",
+                            "target_words": _DEFAULT_SUBSECTION_WORDS,
+                        }
+                    )
+
+        merged_subs: list[dict[str, Any]] = []
+        for idx, orig_sub in enumerate(original_subs):
+            if not isinstance(orig_sub, dict):
+                continue
+            entry = copy.deepcopy(orig_sub)
+            patch = by_index.get(idx)
+            if patch is not None:
+                heading = patch.get("heading")
+                if isinstance(heading, str) and heading.strip():
+                    entry["heading"] = heading.strip()
+                body = patch.get("body")
+                if isinstance(body, str) and body.strip():
+                    entry["body"] = body.strip()
+            merged_subs.append(entry)
+        merged_subs.extend(appended)
+        merged["subsections"] = merged_subs
+
+        anchors = list(ctx.block.source_anchors or [])
+        seen = {(a.kind, a.ref, a.chunk_id, a.item_id) for a in anchors}
+        for anchor_obj in rag_anchors:
+            key = (anchor_obj.kind, anchor_obj.ref, anchor_obj.chunk_id, anchor_obj.item_id)
+            if key not in seen:
+                anchors.append(anchor_obj)
+                seen.add(key)
+
+        metadata = {
+            "subsection_count": len(merged_subs),
+            "used_rag": used_rag,
+            "kb": ctx.primary_kb,
+            "obligation_context": ob_meta,
+            "recovery_mode": "localized_preserving",
+        }
+        return merged, anchors[:8], metadata
 
 
 # ─────────────────────────────────────────────────────────────────────────────

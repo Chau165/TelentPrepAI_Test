@@ -5,12 +5,15 @@ outline_system: |
     "intro": "≤ 80 字的开场短段",
     "subsections": [
       {"heading": "二级标题", "role": "core | example | derivation | application | comparison",
-       "focus": "本段聚焦点 ≤ 1 句", "target_words": 280-360}
+       "focus": "本段聚焦点 ≤ 1 句", "target_words": "按指定长度和范围确定的整数",
+       "source_item_ids": ["分配的来源项目 ID"]}
     ],
     "key_takeaway": "≤ 50 字的核心要点提炼"
   }
-  原则：3-5 个 subsection；总字数 1500-2500；标题精炼；与章节学习目标对齐；
-  不要在 outline 内写正文，只列 plan。
+  原则：3-5 个 subsection；遵循指定总字数，以完整教学所需的篇幅为准；
+  标题精炼，与章节学习目标对齐；不要在 outline 内写正文，只列 plan。
+  将证据中的每个必需来源项目 ID 恰好分配给一个相关子节；没有分配的子节
+  使用空 source_item_ids 数组。不要编造或遗漏 ID。
 
 outline_user: |
   章节：{chapter_title}
@@ -28,7 +31,8 @@ subsection_system: |
   Markdown 讲解，符合给定的标题、定位、字数目标。可以使用列表/`代码`/$math$。
   不要再输出任何 H1/H2 标题，只能从 H3 (###) 开始；不要重复整章标题；不要
   输出 JSON 或代码块包裹。只输出润色后的读者正文，不要输出规划过程、字数预算、
-  草稿备注或自言自语。
+  草稿备注或自言自语。完整讲解本子节分配的来源项目，不要在每个子节重复所有
+  例题。新增例子须明确标为原创补充，不得冒称来自原文。
 
 subsection_user: |
   所属章节：{chapter_title}

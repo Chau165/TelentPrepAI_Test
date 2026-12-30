@@ -18,10 +18,12 @@ public static class ExamReadinessModule
         var staging = configuration?.GetSection("AcademicStaging").Get<AcademicStagingOptions>() ?? new AcademicStagingOptions();
         var deepTutor = configuration?.GetSection("DeepTutor").Get<DeepTutorOptions>() ?? new DeepTutorOptions();
         var nineRouter = configuration?.GetSection("NineRouter").Get<NineRouterOptions>() ?? new NineRouterOptions();
+        var validationPreflight = configuration?.GetSection("AcademicValidationPreflight").Get<AcademicValidationPreflightOptions>() ?? new AcademicValidationPreflightOptions();
         var interactiveOptions = configuration?.GetSection("InteractiveBuilder").Get<InteractiveBuilderOptions>() ?? new InteractiveBuilderOptions();
         services.AddSingleton(staging);
         services.AddSingleton(deepTutor);
         services.AddSingleton(nineRouter);
+        services.AddSingleton(validationPreflight);
         services.AddSingleton(interactiveOptions);
         services.AddSingleton<SourceStagingService>();
 
@@ -33,6 +35,7 @@ public static class ExamReadinessModule
         services.AddTransient<IAcademicSourceIngestionPort>(sp => sp.GetRequiredService<DeepTutorClient>());
         services.AddTransient<IAcademicContentGenerationPort>(sp => sp.GetRequiredService<DeepTutorClient>());
         services.AddSingleton<NineRouterReadinessChecker>();
+        services.AddSingleton<AcademicAutoValidator>();
 
         // Separate Interactive Builder service/worker boundary (does not couple to DeepTutor book executor)
         services.AddScoped<IInteractiveActivityRepository, SqlInteractiveActivityRepository>();

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Academic;
@@ -105,6 +106,98 @@ public sealed class MainFlow1AcademicTests
         var client = new DeepTutorClient(http, new DeepTutorOptions { BaseUrl = "http://deeptutor.local" });
         var created = await client.CreateBookAsync(["tpai-test-kb"], "intent", "vi", CancellationToken.None);
         Assert.Equal("book-123", created.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task DeepTutorClient_RecoveryProposalAndCommit_UseIdempotentRevisionBoundContract()
+    {
+        var operationId = Guid.NewGuid();
+        var originalHash = new string('b', 64);
+        var candidateHash = new string('c', 64);
+        var requestPaths = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            requestPaths.Add(request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal(operationId, body.RootElement.GetProperty("operation_id").GetGuid());
+            Assert.Equal(7, body.RootElement.GetProperty("expected_revision").GetInt32());
+            if (request.RequestUri.AbsolutePath.EndsWith("/propose", StringComparison.Ordinal))
+            {
+                Assert.Equal("bk_test", body.RootElement.GetProperty("book_id").GetString());
+                Assert.Equal("pg_test", body.RootElement.GetProperty("page_id").GetString());
+                Assert.Equal("blk_test", body.RootElement.GetProperty("block_id").GetString());
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        operation_id = operationId,
+                        status = "PROPOSED",
+                        book_revision = 7,
+                        original_block_hash = originalHash,
+                        candidate_hash = candidateHash,
+                        candidate = new { id = "blk_test", type = "text", status = "ready", payload = new { body = "Candidate." } }
+                    }), Encoding.UTF8, "application/json")
+                };
+            }
+            Assert.Equal("/api/books/regenerate-block/commit", request.RequestUri.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    operation_id = operationId,
+                    status = "COMMITTED",
+                    book_revision = 8,
+                    original_block_hash = originalHash,
+                    candidate_hash = candidateHash,
+                    candidate = new { id = "blk_test", type = "text", status = "ready", payload = new { body = "Candidate." } }
+                }), Encoding.UTF8, "application/json")
+            };
+        });
+        var client = new DeepTutorClient(new HttpClient(handler), new DeepTutorOptions
+        {
+            BaseUrl = "http://deeptutor.local",
+            UsernameEnv = "TPAI_TEST_NO_DEEPTUTOR_USERNAME",
+            PasswordEnv = "TPAI_TEST_NO_DEEPTUTOR_PASSWORD"
+        });
+
+        var proposal = await client.ProposeBlockRegenerationCandidateAsync(
+            "bk_test", "pg_test", "blk_test", "repair reason", 7, operationId, CancellationToken.None);
+        var committed = await client.CommitBlockRegenerationCandidateAsync(
+            "bk_test", operationId, 7, originalHash, candidateHash, CancellationToken.None);
+
+        Assert.Equal("PROPOSED", proposal.Status);
+        Assert.Equal(7, proposal.BookRevision);
+        Assert.Equal("blk_test", proposal.CandidateBlock.GetProperty("id").GetString());
+        Assert.Equal("COMMITTED", committed.Status);
+        Assert.Equal(8, committed.BookRevision);
+        Assert.Equal(["/api/books/regenerate-block/propose", "/api/books/regenerate-block/commit"], requestPaths);
+    }
+
+    [Fact]
+    public async Task SourceStaging_PersistsRecoveryIntentForProcessResume()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tpai-recovery-checkpoint-" + Guid.NewGuid().ToString("N"));
+        var staging = new SourceStagingService(new AcademicStagingOptions { RootPath = root });
+        try
+        {
+            var job = await staging.CreateJobAsync(Guid.NewGuid(), Guid.NewGuid(), "recovery-resume-test",
+                CancellationToken.None, blueprint: true);
+            var intent = new AcademicBlockRecoveryCheckpoint(
+                Guid.NewGuid(), "bk_test", "pg_test", "blk_test", 7, new string('a', 64),
+                "Revalidate this block.", "COMMIT_PENDING", new string('b', 64), new string('c', 64));
+            job.AcademicRecoveryCheckpoint = intent;
+            await staging.SaveJobAsync(job, CancellationToken.None);
+
+            var restarted = new SourceStagingService(new AcademicStagingOptions { RootPath = root });
+            var loaded = await restarted.GetJobAsync(job.Id, CancellationToken.None);
+
+            Assert.NotNull(loaded?.AcademicRecoveryCheckpoint);
+            Assert.Equal(intent, loaded!.AcademicRecoveryCheckpoint);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler

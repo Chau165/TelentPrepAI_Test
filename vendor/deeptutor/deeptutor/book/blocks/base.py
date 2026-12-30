@@ -104,6 +104,10 @@ class BlockContext:
     # BookEngine v2 — fed in by ``BookCompiler`` so generators can reuse the
     # exploration sweep instead of re-issuing RAG calls.
     exploration: ExplorationReport | None = None
+    # Transient academic recovery inputs (never persisted in block.params or
+    # request fingerprints) so generators can edit the original block locally.
+    recovery_original_payload: dict[str, Any] | None = None
+    recovery_hint: str = ""
 
     @property
     def primary_kb(self) -> str | None:
@@ -205,6 +209,14 @@ class BlockGenerator(ABC):
                 block.source_anchors = self._evidence_anchors(ctx, block) or block.source_anchors
             except Exception:  # noqa: BLE001
                 pass
+        if ctx.exploration:
+            from ..source_manifest import resolve_anchor_identity
+            manifests = list(getattr(ctx.exploration, "source_manifests", []) or [])
+            block.source_anchors = [SourceAnchor(**resolve_anchor_identity(a.model_dump(), manifests))
+                                    for a in block.source_anchors]
+        # Keep retrieval candidates traceable without claiming independent support.
+        block.source_anchors = [a.model_copy(update={"evidence_role": "CANDIDATE_V1"})
+                                for a in block.source_anchors]
         if metadata:
             block.metadata = {**block.metadata, **metadata}
         block.metadata.pop("failure", None)

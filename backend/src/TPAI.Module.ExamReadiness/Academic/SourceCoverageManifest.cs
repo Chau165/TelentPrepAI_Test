@@ -28,6 +28,7 @@ public sealed record SourceManifestItem(
     public Guid? ReviewedBy { get; init; }
     public DateTime? ReviewedAt { get; init; }
     public string? ReviewNote { get; init; }
+    public MachineCoverageVerification? MachineVerification { get; init; }
 }
 
 public sealed record SourceExtractedLine(int PdfPage, string Text, SourceSpan[]? Spans = null);
@@ -50,7 +51,9 @@ public sealed record CoverageRegenerateProposal(
 /// </summary>
 public sealed class SourceCoverageManifest
 {
-    public const string CurrentVersion = "1.0";
+    public const string CurrentVersion = "1.1";
+    public const string LegacyVersion = "1.0";
+    public static bool IsSupportedVersion(string version) => version is CurrentVersion or LegacyVersion;
     public const string Covered = "COVERED";
     public const string Partial = "PARTIAL";
     public const string Missing = "MISSING";
@@ -77,8 +80,15 @@ public sealed class SourceCoverageManifest
         var builder = new StringBuilder();
         builder.Append(version).Append('|').Append(sourceHash).Append('|');
         foreach (var item in items.OrderBy(item => item.ItemId, StringComparer.Ordinal))
+        {
             builder.Append(item.ItemId).Append(':').Append(item.ContentHash).Append(':')
                 .Append(item.PdfPage).Append(':').Append(item.ContentType).Append('|');
+            // Legacy hashes did not bind protected tokens. Bind them in 1.1 so
+            // changed normalization cannot reuse evidence from another manifest.
+            if (version == CurrentVersion)
+                foreach (var token in item.ProtectedTokens)
+                    builder.Append(token.Length).Append(':').Append(token).Append('|');
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
 
@@ -180,7 +190,9 @@ public sealed class SourceCoverageManifest
                 var text = line.Text.Trim();
                 if (text.Length == 0) continue;
                 var type = ClassifyLine(text);
-                var isHeading = IsHeadingLine(text, type);
+                var isHeading = (IsOperationalMetadataHeading(text) || IsSectionMetadataOrFooter(text) || IsHeadingLine(text, type)) && !(type == "EQUATION" && current.Count == 1 &&
+                    !current[0].Text.Contains('=') &&
+                    currentType is "EXAMPLE" or "EXERCISE" or "ANSWER");
                 if (isHeading)
                 {
                     Flush();
@@ -193,7 +205,13 @@ public sealed class SourceCoverageManifest
                     currentType = type;
                     current.Add(line);
                 }
-                else if (current.Count < 8 && (currentType is "OBJECTIVE" or "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION"))
+                else if (currentType == "EQUATION" && type == "CONCEPT" && IsNonEquationBreak(text))
+                {
+                    Flush();
+                    currentType = type;
+                    current.Add(line);
+                }
+                else if (currentType is "OBJECTIVE" or "EXAMPLE" or "EXERCISE" or "ANSWER" or "THEOREM" or "DEFINITION" or "EQUATION")
                 {
                     current.Add(line);
                 }
@@ -242,7 +260,13 @@ public sealed class SourceCoverageManifest
     public static string ClassifyLine(string text)
     {
         var trimmed = text.Trim();
-        if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective|Skill\s+\d+)\b", RegexOptions.IgnoreCase)) return "OBJECTIVE";
+        if (IsOperationalMetadataHeading(trimmed)) return "CONCEPT";
+        // Labels introduce a collection; they do not themselves teach or ask anything.
+        // Keep their text in the manifest as CONCEPT instead of deleting source content.
+        if (Regex.IsMatch(trimmed, @"^Bài tập\s+Đáp án(?:\s+đúng)?\s*:?$", RegexOptions.IgnoreCase)) return "ANSWER";
+        if (Regex.IsMatch(trimmed, @"^(?:Bài tập(?:\s*\([^)]*\))?|Bài tập\s+Đáp án(?:\s+đúng)?|Đáp án(?:\s+kèm\s+lập\s+luận)?|Lời giải|Exercises?|Answers?)\s*:?$", RegexOptions.IgnoreCase)) return "CONCEPT";
+        if (Regex.IsMatch(trimmed, @"^Bài\s+(?:[A-Z]|\d+)\s*:", RegexOptions.IgnoreCase)) return "ANSWER";
+        if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective)\b|^Skill\s+\d+\s*[:–—-]", RegexOptions.IgnoreCase)) return "OBJECTIVE";
         if (Regex.IsMatch(trimmed, @"^(?:Định nghĩa|Khái niệm|Definition|Concept)\b", RegexOptions.IgnoreCase)) return "DEFINITION";
         if (Regex.IsMatch(trimmed, @"^(?:Định lý|Tính chất|Hệ quả|Theorem|Property|Corollary)\b", RegexOptions.IgnoreCase)) return "THEOREM";
         if (Regex.IsMatch(trimmed, @"^(?:Ví dụ|Example)\b", RegexOptions.IgnoreCase)) return "EXAMPLE";
@@ -253,6 +277,22 @@ public sealed class SourceCoverageManifest
         if (trimmed.Contains('=') || Regex.IsMatch(trimmed, @"\\(?:frac|sqrt|Delta|sum)\b")) return "EQUATION";
         return "CONCEPT";
     }
+
+    // Only explicit test-output headings or author-attribution table rows.
+    // Preserve the text and source span as CONCEPT; never infer that an
+    // ordinary worked example is metadata from its topic or title alone.
+    private static bool IsOperationalMetadataHeading(string text) =>
+        Regex.IsMatch(text, @"^Kết quả mong đợi khi kiểm thử(?:\s|$)", RegexOptions.IgnoreCase) ||
+        (!Regex.IsMatch(text, @"[0-9=<>]") &&
+         Regex.IsMatch(text, @"^Ví dụ(?:\s+toán)?\s*,\s*bài tập\s*,\s*(?:tình huống|đáp án)\b.*\b(?:do\s+tác giả|tự\s+biên\s+soạn|kiểm\s+tra)\b", RegexOptions.IgnoreCase));
+
+    private static bool IsSectionMetadataOrFooter(string text) =>
+        Regex.IsMatch(text, @"^(?:Dữ liệu nguồn và phạm vi sử dụng|Cách học đề xuất|Nguồn thực tế và giới hạn sử dụng|Tài liệu tham khảo|Hướng dẫn sử dụng|Phạm vi sử dụng)\b", RegexOptions.IgnoreCase) ||
+        Regex.IsMatch(text, @"\|\s*(?:Trang|Page)\s+\d+\s*$", RegexOptions.IgnoreCase);
+
+    private static bool IsNonEquationBreak(string text) =>
+        IsSectionMetadataOrFooter(text) ||
+        Regex.IsMatch(text, @"^(?:Bước\s+[A-Z]\.|Khi cần kiểm tra\b)", RegexOptions.IgnoreCase);
 
     private static bool IsHeadingLine(string text, string type) => type != "CONCEPT" ||
         Regex.IsMatch(text, @"^(?:Mục tiêu|Ghi chú|Chú ý|Lưu ý|Tóm tắt)\b", RegexOptions.IgnoreCase);
@@ -297,6 +337,11 @@ public sealed class SourceCoverageManifest
                 for (var cursor = index - 1; cursor >= 0; cursor--)
                 {
                     var rawLeft = lineTokens[cursor];
+                    // In a labeled answer line, '(a)' immediately preceding the
+                    // expression is a subpart label, not a multiplication by a.
+                    // Without the answer-line context '(a) y' remains ambiguous.
+                    if (left.Count > 0 && Regex.IsMatch(rawLeft, @"^\([a-d]\)$") &&
+                        Regex.IsMatch(rawLine, @"^bài\s+(?:[a-z]|\d+)\s*:", RegexOptions.IgnoreCase)) break;
                     if (left.Count > 0 && (rawLeft.EndsWith(';') || rawLeft.EndsWith(',') || rawLeft.EndsWith(':') ||
                         rawLeft.EndsWith('.'))) break;
                     if (!IsMathToken(rawLeft, allowEquals: false)) break;
@@ -343,16 +388,33 @@ public sealed class SourceCoverageManifest
     /// Evaluates manifest items against generated lesson blocks without mutating the sealed manifest.
     /// Any protected token (number, unit, equation, answer) changed or dropped marks TRANSFORMED.
     /// </summary>
-    public SourceCoverageManifest Evaluate(BlueprintLesson[] lessons)
+    public SourceCoverageManifest Evaluate(BlueprintLesson[] lessons) => Evaluate(lessons, includeAnchors: true);
+
+    internal SourceCoverageManifest EvaluateTextCandidates(BlueprintLesson[] lessons) => Evaluate(lessons, includeAnchors: false);
+
+    private SourceCoverageManifest Evaluate(BlueprintLesson[] lessons, bool includeAnchors)
     {
         var blocks = lessons.SelectMany(lesson => lesson.Blocks.Select(block =>
         {
             var text = block.EditedText ?? block.Text;
-            return new EvalBlock($"{lesson.Page}/{block.Id}", text, Compact(text), CompactMath(text));
+            var anchors = includeAnchors && lesson.SourceId.ToString("D") == SourceId && lesson.Hash == SourceHash &&
+                lesson.Book == BookId && !string.IsNullOrWhiteSpace(lesson.Kb)
+                ? block.SourceAnchors.Where(anchor => LessonBlock.Field(anchor, "kind") == "kb" &&
+                    LessonBlock.Field(anchor, "kb_name") == lesson.Kb && anchor.ValueKind == JsonValueKind.Object &&
+                    anchor.TryGetProperty("pdf_page", out var page) && page.ValueKind == JsonValueKind.Number &&
+                    page.TryGetInt32(out var number) && number > 0)
+                    .Select(anchor => (Page: anchor.GetProperty("pdf_page").GetInt32(),
+                        Snippet: Compact(LessonBlock.Field(anchor, "snippet"))))
+                    .Where(anchor => anchor.Snippet.Length >= 20).ToArray()
+                : [];
+            return new EvalBlock($"{lesson.Page}/{block.Id}", text, Compact(text), CompactMath(text), anchors);
         })).ToArray();
         var evaluated = Items.Select(item =>
         {
             if (item.State == IntentionallyExcluded) return item;
+            if (item.MachineVerification is { } machine && machine.SourceHash == SourceHash &&
+                machine.SourceId.ToString("D") == SourceId && machine.Valid(item.RawText, lessons))
+                return item with { State = Covered, CoveredByBlockIds = machine.BlockIds, MissingProtectedTokens = [] };
             if (string.IsNullOrWhiteSpace(item.RawText))
                 return item with { State = NotVerifiable, CoveredByBlockIds = [], MissingProtectedTokens = [] };
             var excerpt = Compact(item.RawText);
@@ -365,7 +427,12 @@ public sealed class SourceCoverageManifest
                 .Where(shingle => shingle.Length >= 10).Distinct().ToArray();
             var partial = exact.Length > 0 ? [] : blocks.Where(block =>
                 shingles.Any(shingle => block.CompactText.Contains(shingle, StringComparison.Ordinal))).ToArray();
-            var candidates = exact.Length > 0 ? exact : partial;
+            // A page-bound source anchor can locate a transformed example, but is never proof
+            // that the generated block actually teaches it.
+            var anchored = blocks.Where(block => block.Anchors.Any(anchor => anchor.Page == item.PdfPage &&
+                (anchor.Snippet.Contains(excerpt, StringComparison.Ordinal) ||
+                 excerpt.Length >= 20 && excerpt.Contains(anchor.Snippet, StringComparison.Ordinal))));
+            var candidates = (exact.Length > 0 ? exact : partial).Concat(anchored).DistinctBy(block => block.Key).ToArray();
             var combined = CompactMath(string.Join("\n", candidates.Select(block => block.Text)));
             var missing = item.ProtectedTokens.Where(token => !TokenPresent(token, combined, candidates)).ToArray();
             if (candidates.Length == 0)
@@ -393,7 +460,10 @@ public sealed class SourceCoverageManifest
                 };
             return item with
             {
-                State = exact.Length > 0 ? Covered : Partial,
+                // A verbatim excerpt is a retrieval candidate, not proof that
+                // the complete obligation is taught correctly in context.
+                // Only the bound independent coverage verdict above can pass.
+                State = Partial,
                 CoveredByBlockIds = candidates.Select(block => block.Key).ToArray(),
                 MissingProtectedTokens = []
             };
@@ -440,7 +510,7 @@ public sealed class SourceCoverageManifest
                 item.State switch
                 {
                     Missing => "Mục nguồn chưa được dạy trong bài hiện tại.",
-                    Partial => "Nội dung mới bao phủ một phần mục nguồn.",
+                    Partial => "Có nội dung ứng viên nhưng chưa xác minh đầy đủ độ phủ giảng dạy và tính đúng.",
                     _ => "Số, đơn vị, phương trình hoặc đáp án đã bị thay đổi so với nguồn."
                 },
                 "Đề xuất tạo bản nháp bổ sung/sửa từ đúng mục nguồn; cần Quản lý học thuật duyệt trước khi thay thế. Không tự động ghi đè.",
@@ -478,5 +548,6 @@ public sealed class SourceCoverageManifest
     private static string Sha256(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    private sealed record EvalBlock(string Key, string Text, string CompactText, string CompactMath);
+    private sealed record EvalBlock(string Key, string Text, string CompactText, string CompactMath,
+        (int Page, string Snippet)[] Anchors);
 }

@@ -35,6 +35,15 @@ class CalloutGenerator(BlockGenerator):
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
 
+        recovery_hint = str(ctx.recovery_hint or params.get("_recovery_hint") or "").strip()
+        original_payload = ctx.recovery_original_payload
+        if (
+            recovery_hint
+            and isinstance(original_payload, dict)
+            and str(original_payload.get("body") or "").strip()
+        ):
+            return await self._repair_preserving(ctx, original_payload, recovery_hint)
+
         prompts = load_book_prompts("callout", ctx.language)
         none_label = "(无)" if ctx.language == "zh" else "(none)"
         user_prompt = get_book_prompt(prompts, "user_template").format(
@@ -59,6 +68,55 @@ class CalloutGenerator(BlockGenerator):
             [],
             {},
         )
+
+    async def _repair_preserving(
+        self,
+        ctx: BlockContext,
+        original_payload: dict[str, Any],
+        recovery_hint: str,
+    ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
+        """Perform a single localized, content-preserving repair on a callout block."""
+        import copy
+        import json
+
+        from ._llm_writer import llm_json
+
+        orig_body = str(original_payload.get("body") or "")
+        orig_bridge = str(original_payload.get("bridge_text") or "")
+        orig_json = json.dumps({"body": orig_body, "bridge_text": orig_bridge}, ensure_ascii=False)
+        system_prompt = (
+            "You are performing a surgical academic repair on an existing textbook callout block. "
+            "Output STRICT JSON: {\"body\": string, \"bridge_text\": string}. "
+            "RULES:\n"
+            "1. Make the SMALLEST localized correction needed to satisfy the recovery constraint.\n"
+            "2. If the recovery constraint targets bridge_text only, keep body VERBATIM character-for-character.\n"
+            "3. Preserve every valid formula, condition, and sentence VERBATIM. Do NOT rewrite valid content.\n"
+            "4. Never claim an internal diagram proves mathematical correctness or is an original PDF figure.\n"
+            "5. If the callout already satisfies the recovery constraint, return it unchanged."
+        )
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n\n"
+            f"[Authoritative original callout JSON]\n{orig_json}\n\n"
+            "Return the minimally updated JSON only."
+        )
+        data = await llm_json(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=min(2400, max(900, int(len(orig_json) * 1.6))),
+            temperature=0.0,
+            language=ctx.language,
+            expected_key="body",
+            reasoning_effort="none",
+        )
+        if not isinstance(data, dict) or not str(data.get("body") or "").strip():
+            raise GenerationFailure("LLM returned invalid localized callout repair.")
+        merged = copy.deepcopy(original_payload)
+        merged["body"] = str(data["body"]).strip()
+        if isinstance(data.get("bridge_text"), str) and data["bridge_text"].strip():
+            merged["bridge_text"] = data["bridge_text"].strip()
+        elif orig_bridge:
+            merged["bridge_text"] = orig_bridge
+        return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
 
 __all__ = ["CalloutGenerator"]

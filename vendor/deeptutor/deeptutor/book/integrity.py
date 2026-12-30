@@ -680,6 +680,14 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
                 if payload_status(payload if isinstance(payload, dict) else {}, params if isinstance(params, dict) else {}) == "INVALID":
                     blockers.append(f"invalid_quiz:{pointer}")
             if block_type in ("figure", "interactive", "animation"):
+                code = payload.get("code", {}) if isinstance(payload, dict) else {}
+                svg = code.get("content", "") if isinstance(code, dict) else ""
+                description = str(payload.get("description", ""))
+                if block_type == "figure" and payload.get("render_type") == "svg" and (
+                    "data-quadratic" in svg or re.search(r"y\s*=\s*-?\d+(?:[.,]\d+)?\s*x(?:²|\^2)",description)):
+                    from .parabola_integrity import check_parabola_svg
+                    if not check_parabola_svg(svg):
+                        blockers.append(f"invalid_quadratic_svg:{pointer}")
                 safety = payload_safety(payload)
                 if not safety["safe"]:
                     blockers.append(f"unsafe_payload:{pointer}: {'; '.join(safety['reasons'][:3])}")
@@ -700,9 +708,16 @@ def evaluate_book_gate(pages, chapters, manifest=None, concept_graph=None):
         coverage = coverage_audit(manifest, candidates)
         blockers.extend(f"source_coverage:{b}" for b in coverage["blockers"])
         plan = build_coverage_plan(chapters or [], [manifest])
+        for conflict in plan["conflicts"]:
+            if conflict["code"] == "MISSING_INSTRUCTION":
+                blockers.append(f"obligation:MISSING_INSTRUCTION:{conflict['topic']}")
+            elif conflict["code"] == "WRONG_INSTRUCTIONAL_OWNER":
+                blockers.append(f"obligation:WRONG_INSTRUCTIONAL_OWNER:{conflict['source_item_id']}")
+        system_examples = {ob["source_item_id"] for ob in plan["obligations"]
+                           if ob.get("instructional_topic") == "hệ phương trình" and ob["kind"] == "WORKED_EXAMPLE"}
         obligation_audit = audit_obligations(plan, pages or [])
         for row in obligation_audit["rows"]:
-            if row["obligation_type"] == "quiz" and row["status"] not in ("EXACT", "EQUIVALENT_VERIFIED"):
+            if row["kind"] in {"EXERCISE", "WORKED_EXAMPLE", "FORMULA", "LEARNING_OBJECTIVE"} and row["status"] not in ("EXACT", "EQUIVALENT_VERIFIED"):
                 msg = f"obligation:{row['status']}:{row['kind']}-{row['label'] or row['source_item_id']}:{row['reason']}"
                 if msg not in blockers:
                     blockers.append(msg)

@@ -16,6 +16,19 @@ public sealed class SourceCoverageTests
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!
         .Select(fixture => new object[] { fixture });
 
+    [Fact]
+    public void Heading_only_answer_section_is_not_sent_as_an_instructional_target()
+    {
+        var targets = new SourceCoverage([
+            "04 / Đáp án và đối chiếu kiến thức\nĐáp án",
+            "04 / Định luật Ôm\nCường độ dòng điện tỉ lệ thuận với hiệu điện thế.\nVí dụ 1: U = 6 V, R = 3 Ω."
+        ]).Targets();
+
+        Assert.DoesNotContain(targets, target => target.Label == "04 / Đáp án và đối chiếu kiến thức");
+        Assert.Contains(targets, target => target.Label == "04 / Định luật Ôm" && target.Excerpt.Contains("Cường độ dòng điện", StringComparison.Ordinal));
+        Assert.True(SourceCoverage.IsHeadingOnlyTarget(new CoverageItem(5, "04 / Đáp án và đối chiếu kiến thức", "04 / Đáp án và đối chiếu kiến thức", "NEEDS_REVIEW", [])));
+    }
+
     [Theory]
     [MemberData(nameof(EducationalDocumentFixtures))]
     public void Educational_document_coverage_fixture_matches_expected_state(CoverageFixture fixture)
