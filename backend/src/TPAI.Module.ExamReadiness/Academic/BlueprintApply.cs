@@ -38,6 +38,20 @@ public static class BlueprintApply
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
         var school = await db.Schools.SingleAsync(x => x.Id == current.SchoolId, ct);
+        var componentId = current.ExamComponentId
+            ?? throw new AcademicValidationException("Hồ sơ chưa gắn exam component canonical của Main Flow 1A.");
+        var curriculumId = current.CurriculumId
+            ?? throw new AcademicValidationException("Hồ sơ chưa gắn curriculum canonical của Main Flow 1A.");
+        var component = await db.ExamComponents.SingleOrDefaultAsync(x => x.Id == componentId && x.IsActive, ct)
+            ?? throw new AcademicValidationException("Exam component đã bị xóa hoặc ngừng hoạt động.");
+        if (!await db.ExamTrackComponents.AnyAsync(x =>
+                x.ExamTrackId == track.Id && x.ExamComponentId == component.Id && x.IsActive, ct))
+            throw new AcademicValidationException("Exam component không còn được gắn vào track đã chọn.");
+        var curriculum = await db.CurriculumVersions.SingleOrDefaultAsync(x => x.Id == curriculumId, ct)
+            ?? throw new AcademicValidationException("Curriculum canonical của component không tồn tại.");
+        if (!await db.ExamComponentCurricula.AnyAsync(x =>
+                x.ExamComponentId == component.Id && x.CurriculumVersionId == curriculum.Id && x.IsActive, ct))
+            throw new AcademicValidationException("Curriculum không còn được gắn vào exam component.");
         var approvalRuleSource = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
             rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
             rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
@@ -48,10 +62,9 @@ public static class BlueprintApply
         BlueprintReviewPolicy.RequireReady(reviewRows, approvalRuleSource, school.Name, school.ProvinceCode,
             current.AcademicYear, publish, staging.ProvenanceV2);
         if (rule.Status != "DRAFT" || rule.AcademicYear != current.AcademicYear || !track.IsActive ||
-            (current.CurriculumId != null && track.CurriculumVersionId != current.CurriculumId) || !school.IsActive ||
+            curriculum.Status != "DRAFT" || !school.IsActive ||
             !await db.SchoolExamOfferings.AnyAsync(o => o.SchoolId == current.SchoolId && o.ExamTrackId == track.Id && o.IsActive, ct))
             throw new AcademicValidationException("Cấu hình trường, kỳ thi hoặc quy chế đã thay đổi.");
-        var curriculumId = track.CurriculumVersionId ?? current.CurriculumId ?? current.Id;
         var now = DateTime.UtcNow;
         var actor = current.OwnerId;
         if (publish)
@@ -67,6 +80,17 @@ public static class BlueprintApply
             var cohortRows = new List<(FlowRow Flow, BlueprintLesson[] Lessons)>();
             foreach (var member in cohort)
             {
+                if (member.ExamComponentId is not Guid memberComponentId ||
+                    member.CurriculumId is not Guid memberCurriculumId ||
+                    !await db.ExamTrackComponents.AnyAsync(x =>
+                        x.ExamTrackId == member.TrackId &&
+                        x.ExamComponentId == memberComponentId &&
+                        x.IsActive, ct) ||
+                    !await db.ExamComponentCurricula.AnyAsync(x =>
+                        x.ExamComponentId == memberComponentId &&
+                        x.CurriculumVersionId == memberCurriculumId &&
+                        x.IsActive, ct))
+                    throw new AcademicValidationException("Một hồ sơ trong kỳ thi thiếu liên kết component–curriculum canonical.");
                 if (member.Revision < 1) throw new AcademicValidationException("Mọi môn của kỳ thi phải có bản thiết kế trước khi xuất bản.");
                 var history = BlueprintHistory.Read(member.History, member.Revision);
                 if (history.Length < member.Revision || history[member.Revision - 1]?.Lessons is null)
@@ -94,7 +118,6 @@ public static class BlueprintApply
                 cohort.Count,
                 cohort.Count(x => x.ApprovedAt != null));
 
-            var curriculum = await db.CurriculumVersions.SingleAsync(x => x.Id == curriculumId, ct);
             if (cohortRows.Any(x => x.Flow.CurriculumId != curriculum.Id))
                 throw new AcademicValidationException("Các môn chưa cùng trỏ tới chương trình học được chia sẻ.");
             var lessonIds = citationsByLessonId.Keys.ToArray();
@@ -159,14 +182,8 @@ public static class BlueprintApply
         await using var learning = new LearningDbContext(new DbContextOptionsBuilder<LearningDbContext>().UseSqlServer(db.Database.GetDbConnection()).Options);
         await learning.Database.UseTransactionAsync(tx.GetDbTransaction(), ct);
         var subject = await learning.Subjects.SingleOrDefaultAsync(x => x.Name == current.Subject, ct);
-        if (subject == null)
-        {
-            subject = new Subject { Id = Guid.NewGuid(), Code = Code(), Name = current.Subject, IsActive = true };
-            learning.Subjects.Add(subject);
-        }
-        if (!subject.IsActive) throw new AcademicValidationException("Môn học đã ngừng hoạt động.");
-        if (await db.ExamComponents.AnyAsync(c => c.ExamTrackId == track.Id && c.SubjectId == subject.Id, ct))
-            throw new AcademicValidationException("Môn này đã có thành phần trong kỳ thi.");
+        if (subject == null || !subject.IsActive || component.SubjectId != subject.Id)
+            throw new AcademicValidationException("Môn học của hồ sơ không khớp component canonical đã chọn.");
         var skillIds = new Dictionary<Guid, Guid[]>();
         var approvedSkillMeta = new Dictionary<Guid, CanonicalSkillRef[]>();
         var approvedDomainTopic = new Dictionary<Guid, (Guid DomainId, string DomainName, Guid TopicId, string TopicName)>();
@@ -216,21 +233,23 @@ public static class BlueprintApply
                 MinMasteryThreshold = 0.7m, CreatedAt = now
             });
         await learning.SaveChangesAsync(ct);
-        if (await db.CurriculumVersions.AnyAsync(x => x.Id == curriculumId, ct))
-        {
-            var shared = await db.CurriculumVersions.SingleAsync(x => x.Id == curriculumId, ct);
-            if (shared.Status != "DRAFT") throw new AcademicValidationException("Chương trình dùng chung đã được xuất bản.");
-        }
-        else
-            db.CurriculumVersions.Add(new CurriculumVersion { Id = curriculumId, Name = track.Name, Code = rule.Code, VersionNo = 1, Status = "DRAFT", CreatedBy = actor, CreatedAt = now });
-        var componentOrder = (await db.ExamComponents.Where(c => c.ExamTrackId == track.Id).MaxAsync(c => (int?)c.DisplayOrder, ct) ?? 0) + 1;
-        var component = new ExamComponent { Id = Guid.NewGuid(), ExamTrackId = track.Id, SubjectId = subject.Id, Code = Code(), Name = subject.Name, Weight = 1, MaxScore = maxScore, IsActive = true, DisplayOrder = componentOrder };
-        db.ExamComponents.Add(component);
-        await db.SaveChangesAsync(ct);
-        track.CurriculumVersionId = curriculumId;
+        if (curriculum.Status != "DRAFT")
+            throw new AcademicValidationException("Chương trình dùng chung đã được xuất bản.");
         var order = await db.CurriculumUnits.Where(u => u.CurriculumVersionId == curriculumId).MaxAsync(u => (int?)u.SortOrder, ct) ?? 0;
-        foreach (var skillId in skillIds.Values.SelectMany(x => x).Distinct())
-            db.ExamComponentSkills.Add(new ExamComponentSkill { Id = Guid.NewGuid(), ExamComponentId = component.Id, SkillId = skillId, PriorityWeight = 1, IsRequired = true });
+        var approvedSkills = skillIds.Values.SelectMany(x => x).Distinct().ToArray();
+        var existingComponentSkills = await db.ExamComponentSkills
+            .Where(x => x.ExamComponentId == component.Id)
+            .Select(x => x.SkillId)
+            .ToListAsync(ct);
+        foreach (var skillId in approvedSkills.Except(existingComponentSkills))
+            db.ExamComponentSkills.Add(new ExamComponentSkill
+            {
+                Id = Guid.NewGuid(),
+                ExamComponentId = component.Id,
+                SkillId = skillId,
+                PriorityWeight = 1,
+                IsRequired = true
+            });
         foreach (var chapter in rows.GroupBy(r => r.Chapter))
         {
             var parent = Guid.NewGuid();

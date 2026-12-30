@@ -85,8 +85,16 @@ public sealed class SqlSourcePublicationGate(ExamReadinessDbContext db) : ISourc
         if (targets.Count == 0) return true;
         if (targets.Contains(examTrackId)) return true;
 
-        return await db.ExamTracks.AsNoTracking()
-            .AnyAsync(t => targets.Contains(t.Id) && t.CurriculumVersionId == curriculumVersionId && t.IsActive, ct);
+        return await (from trackComponent in db.ExamTrackComponents.AsNoTracking()
+                      join track in db.ExamTracks.AsNoTracking() on trackComponent.ExamTrackId equals track.Id
+                      join curriculum in db.ExamComponentCurricula.AsNoTracking()
+                          on trackComponent.ExamComponentId equals curriculum.ExamComponentId
+                      where targets.Contains(track.Id)
+                            && track.IsActive
+                            && trackComponent.IsActive
+                            && curriculum.IsActive
+                            && curriculum.CurriculumVersionId == curriculumVersionId
+                      select trackComponent.Id).AnyAsync(ct);
     }
 
     private static bool AreLessonCitationsReviewed(string? contentJson)

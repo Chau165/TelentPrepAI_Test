@@ -13,7 +13,10 @@ public sealed class ExamReadinessDbContext(DbContextOptions<ExamReadinessDbConte
     {
         ["admission_rule_sets"] = new(StringComparer.Ordinal) { "IX_ruleset_year_status", "UQ_ruleset_code_version" },
         ["exam_tracks"] = new(StringComparer.Ordinal) { "UQ_exam_track_ruleset_code" },
-        ["exam_components"] = new(StringComparer.Ordinal) { "IX_components_track", "UQ_component_track_code" },
+        ["exam_components"] = new(StringComparer.Ordinal) { "IX_components_subject_active", "UQ_component_identity" },
+        ["exam_track_components"] = new(StringComparer.Ordinal) { "IX_track_components_component_active", "IX_track_components_track_order", "UQ_track_component" },
+        ["exam_component_curricula"] = new(StringComparer.Ordinal) { "IX_component_curricula_version_active", "UX_component_curricula_primary", "UQ_component_curriculum" },
+        ["past_exam_papers"] = new(StringComparer.Ordinal) { "IX_past_papers_component_year", "UQ_past_paper_identity" },
         ["learner_admission_targets"] = new(StringComparer.Ordinal) { "UX_student_current_target" },
         ["exam_component_skills"] = new(StringComparer.Ordinal) { "UQ_component_skill" },
         ["curriculum_versions"] = new(StringComparer.Ordinal) { "UQ_curriculum_version" },
@@ -27,13 +30,16 @@ public sealed class ExamReadinessDbContext(DbContextOptions<ExamReadinessDbConte
         ["assessment_items"] = new(StringComparer.Ordinal) { "UQ_assessment_item_order", "UQ_assessment_item_question" },
         ["learner_responses"] = new(StringComparer.Ordinal) { "IX_response_practice", "UX_response_assessment_step_attempt" },
         ["readiness_snapshots"] = new(StringComparer.Ordinal) { "IX_readiness_target_time" },
-        ["schools"] = new(StringComparer.Ordinal) { "IX_schools_province_active", "UQ_schools_code" },
+        ["schools"] = new(StringComparer.Ordinal) { "IX_schools_province_active", "UQ_schools_code", "UX_schools_provider_source" },
         ["school_exam_offerings"] = new(StringComparer.Ordinal) { "IX_school_exam_offerings_track_active", "UQ_school_exam_offerings_school_track" }
     };
 
     public DbSet<AdmissionRuleSet> AdmissionRuleSets => Set<AdmissionRuleSet>();
     public DbSet<ExamTrack> ExamTracks => Set<ExamTrack>();
     public DbSet<ExamComponent> ExamComponents => Set<ExamComponent>();
+    public DbSet<ExamTrackComponent> ExamTrackComponents => Set<ExamTrackComponent>();
+    public DbSet<ExamComponentCurriculum> ExamComponentCurricula => Set<ExamComponentCurriculum>();
+    public DbSet<PastExamPaper> PastExamPapers => Set<PastExamPaper>();
     public DbSet<LearnerAdmissionTarget> LearnerAdmissionTargets => Set<LearnerAdmissionTarget>();
     public DbSet<ExamComponentSkill> ExamComponentSkills => Set<ExamComponentSkill>();
     public DbSet<CurriculumVersion> CurriculumVersions => Set<CurriculumVersion>();

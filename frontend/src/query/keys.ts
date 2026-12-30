@@ -5,9 +5,11 @@ export const queryKeys = {
     ['schools', schoolId, 'summary', year ?? 'all'] as const,
   ruleSets: ['rulesets'] as const,
   tracks: ['tracks'] as const,
+  canonicalComponents: ['components'] as const,
   components: (trackId: string) => ['tracks', trackId, 'components'] as const,
   componentSkills: (trackId: string, componentId: string) =>
     ['tracks', trackId, 'components', componentId, 'skills'] as const,
+  componentCurricula: (componentId: string) => ['components', componentId, 'curricula'] as const,
   subjects: ['subjects'] as const,
   domains: ['domains'] as const,
   topics: ['topics'] as const,

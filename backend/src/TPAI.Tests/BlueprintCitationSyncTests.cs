@@ -2124,7 +2124,12 @@ public sealed class BlueprintCitationSyncTests
             await using var conn = new SqlConnection(connectionString);
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM dbo.exam_components WHERE exam_track_id = @tid";
+            cmd.CommandText = """
+                SELECT COUNT(*)
+                FROM dbo.exam_track_components tc
+                JOIN dbo.exam_components ec ON ec.id = tc.exam_component_id
+                WHERE tc.exam_track_id = @tid AND tc.is_active = 1
+                """;
             cmd.Parameters.AddWithValue("@tid", _trackId);
             return (int)(await cmd.ExecuteScalarAsync())!;
         }
@@ -2212,6 +2217,8 @@ public sealed class BlueprintCitationSyncTests
 
                 await ExecuteCleanupAsync(conn, """
                     DECLARE @tracks TABLE (id uniqueidentifier PRIMARY KEY, rule_set_id uniqueidentifier);
+                    DECLARE @components TABLE (id uniqueidentifier PRIMARY KEY);
+                    DECLARE @deletableComponents TABLE (id uniqueidentifier PRIMARY KEY);
                     INSERT @tracks(id, rule_set_id)
                     SELECT DISTINCT et.id, et.rule_set_id
                     FROM dbo.exam_tracks et
@@ -2220,10 +2227,35 @@ public sealed class BlueprintCitationSyncTests
                        OR et.id IN (SELECT exam_track_id FROM dbo.school_exam_offerings WHERE school_id = @sid)
                        OR et.id IN (SELECT TrackId FROM dbo.academic_flows WHERE SchoolId = @sid);
 
-                    DELETE ecs FROM dbo.exam_component_skills ecs
-                    JOIN dbo.exam_components ec ON ec.id = ecs.exam_component_id
-                    WHERE ec.exam_track_id IN (SELECT id FROM @tracks);
-                    DELETE FROM dbo.exam_components WHERE exam_track_id IN (SELECT id FROM @tracks);
+                    INSERT @components(id)
+                    SELECT DISTINCT tc.exam_component_id
+                    FROM dbo.exam_track_components tc
+                    WHERE tc.exam_track_id IN (SELECT id FROM @tracks);
+
+                    DELETE FROM dbo.exam_track_components
+                    WHERE exam_track_id IN (SELECT id FROM @tracks);
+
+                    INSERT @deletableComponents(id)
+                    SELECT c.id
+                    FROM @components c
+                    WHERE NOT EXISTS
+                    (
+                        SELECT 1
+                        FROM dbo.exam_track_components tc
+                        WHERE tc.exam_component_id = c.id
+                    );
+
+                    DELETE ecs
+                    FROM dbo.exam_component_skills ecs
+                    WHERE ecs.exam_component_id IN (SELECT id FROM @deletableComponents);
+                    DELETE ecc
+                    FROM dbo.exam_component_curricula ecc
+                    WHERE ecc.exam_component_id IN (SELECT id FROM @deletableComponents);
+                    DELETE pep
+                    FROM dbo.past_exam_papers pep
+                    WHERE pep.component_id IN (SELECT id FROM @deletableComponents);
+                    DELETE FROM dbo.exam_components
+                    WHERE id IN (SELECT id FROM @deletableComponents);
                     DELETE FROM dbo.school_exam_offerings WHERE school_id = @sid OR exam_track_id IN (SELECT id FROM @tracks);
                     DELETE FROM dbo.academic_flows WHERE SchoolId = @sid OR TrackId IN (SELECT id FROM @tracks);
                     DELETE FROM dbo.exam_tracks WHERE id IN (SELECT id FROM @tracks);

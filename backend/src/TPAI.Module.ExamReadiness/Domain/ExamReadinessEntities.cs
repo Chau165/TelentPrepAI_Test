@@ -34,25 +34,81 @@ public sealed class ExamTrack
     public string Code { get; set; } = null!;
     public string Name { get; set; } = null!;
     public string? TargetSchoolGroup { get; set; }
-    public Guid? CurriculumVersionId { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
+
+    // Kept only so older test fixtures can be compiled while the V3 contract
+    // removes the physical column. EF intentionally ignores this compatibility
+    // member.
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public Guid? CurriculumVersionId { get; set; }
 }
 
 public sealed class ExamComponent
 {
     public Guid Id { get; set; }
-    public Guid ExamTrackId { get; set; }
     public string Code { get; set; } = null!;
     public string Name { get; set; } = null!;
     public Guid SubjectId { get; set; }
-    public decimal Weight { get; set; }
+    public string AuthorityScope { get; set; } = "UNSPECIFIED";
+    public string AuthorityName { get; set; } = "UNSPECIFIED";
+    public string ExamType { get; set; } = "COMMON";
+    public string ExamVersion { get; set; } = "1";
     public decimal MaxScore { get; set; }
     public short? DurationMinutes { get; set; }
     public int? QuestionCount { get; set; }
     public string? ExamFormatJson { get; set; }
     public bool IsActive { get; set; }
+
+    // Legacy fixture compatibility; track-specific values now belong to
+    // ExamTrackComponent and these members are not part of the EF model.
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public Guid? ExamTrackId { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public decimal Weight { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public int DisplayOrder { get; set; }
+}
+
+public sealed class ExamTrackComponent
+{
+    public Guid Id { get; set; }
+    public Guid ExamTrackId { get; set; }
+    public Guid ExamComponentId { get; set; }
+    public decimal Weight { get; set; }
+    public bool IsRequired { get; set; }
+    public int DisplayOrder { get; set; }
+    public bool IsActive { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public sealed class ExamComponentCurriculum
+{
+    public Guid Id { get; set; }
+    public Guid ExamComponentId { get; set; }
+    public Guid CurriculumVersionId { get; set; }
+    public bool IsPrimary { get; set; }
+    public bool IsActive { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public sealed class PastExamPaper
+{
+    public Guid Id { get; set; }
+    public Guid ComponentId { get; set; }
+    public short ExamYear { get; set; }
+    public string? SessionCode { get; set; }
+    public string? PaperCode { get; set; }
+    public string? AuthorityName { get; set; }
+    public string? ExamVersion { get; set; }
+    public Guid? SourceMaterialId { get; set; }
+    public string? SourceCitation { get; set; }
+    public string? ProvenanceJson { get; set; }
+    public string ApprovalStatus { get; set; } = "DRAFT";
+    public DateTime CreatedAt { get; set; }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public Guid? OfferingId { get; set; }
 }
 
 public sealed class LearnerAdmissionTarget
