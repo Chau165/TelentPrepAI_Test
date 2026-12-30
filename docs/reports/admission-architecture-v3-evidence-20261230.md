@@ -1,9 +1,9 @@
 # Admission Architecture V3 — Báo cáo bằng chứng nghiệm thu
 
-**Trạng thái:** READY_FOR_REVIEW · CHỜ KHÔI PHỤC ACCEPTANCE CLONE TRƯỚC UAT
+**Trạng thái:** READY_FOR_UAT · PRIMARY RUNTIME ĐANG CHẠY
 **Ngày:** 30/12/2026
 **Branch:** `feat/admission-architecture-v3`
-**HEAD đã push:** `80baa943ef4daca24c698da45de693391acf2209` · Correction hiện tại chưa commit/push
+**HEAD đã push:** `24f906c` · `fix(admission): reject empty published curriculum resolution`
 
 > Không tìm thấy `IMPLEMENTATION_REPORT_TEMPLATE.md` trong repository tại các đường dẫn đã kiểm tra; báo cáo dùng cấu trúc theo yêu cầu của nhiệm vụ và không tạo báo cáo trùng lặp.
 
@@ -81,31 +81,62 @@ Clone LocalDB riêng `TalentPrepAI_V3Acceptance_Test` được tạo từ backup
 - Không seed dữ liệu nghiệm thu vào owner DB `TalentPrepAI_Review_3NF`.
 - Kiểm tra lại owner DB: journal vẫn có `007_admission_architecture_v3.sql` (2026-12-30 10:31:06), `school_directory_profiles` và cột legacy không tồn tại, các bảng V3 và danh mục tuyển sinh vẫn 0 dòng. Backend đã sửa khởi động được với owner DB (`/health` ok, `/ready` connected) rồi được dừng.
 
-## 9. Nghiệm thu trình duyệt bằng Chrome DevTools MCP
+## 9. Nghiệm thu trình duyệt bằng Chrome DevTools MCP — bằng chứng lịch sử
 
 Đã build lại backend/frontend PASS. Backend/frontend tạm đã được khởi động lại trên 5102/5174, nhưng không đạt readiness vì acceptance clone còn metadata database trong LocalDB nhưng mất các file vật lý `TalentPrepAI_V3Acceptance_Test.mdf/.ldf` dưới thư mục tạm được dùng cho clone. DeepTutor launcher đã được yêu cầu chạy nền, không gọi capability generation.
 
 Trên trình duyệt đã xác minh: cấu hình RuleSet/track đã xuất bản; tạo component canonical mới; hiển thị component dùng lại với hệ số riêng; đăng ký đề cũ; chọn Trường B + track Vật lí đã xuất bản + Toán chung + curriculum DRAFT và tạo thành công hồ sơ Main Flow 1B (POST `/api/academic/flow/` trả 200, mở ở bước Tài liệu). Console chỉ có lỗi websocket HMR của Vite tạm do lệch host localhost/127.0.0.1, không có lỗi ứng dụng. Việc duyệt/xuất bản thực tế được chứng minh bằng test SQL trên clone, không phát sinh nội dung owner thật.
 
-## 10. Kiểm thử và CI
+## 10. Kiểm thử và CI — bằng chứng lịch sử
 
 - Backend build (API): PASS; runtime readiness hiện BLOCKED bởi acceptance clone mất file vật lý.
 - V3 + Blueprint SQL trên clone: `AdmissionArchitectureV3Tests` 4/4 PASS; xuất bản đa môn PASS; rollback PASS; Setup thiếu quy chế PASS; mock book từ stage đến publish PASS.
 - Toàn bộ backend Debug: 534 passed, 17 skipped (opt-in SQL), 0 failed.
 - Backend Release tương đương CI: 534 passed, 17 skipped, 0 failed.
 - Frontend: build PASS; toàn bộ test 15 files/152 tests PASS.
-- GitHub Actions: workflow chỉ kích hoạt khi push `main` hoặc mở PR vào `main`; API cho thấy 0 run trên branch này. Đây là bản correction local chưa push, nên remote CI cho commit mới đang chờ bước push/PR riêng — không kết luận PASS từ test local.
+- Lượt correction hiện tại: regression `Published_curriculum_resolution_returns_null_without_exactly_one_eligible_candidate` PASS; backend API build PASS; frontend production build PASS.
+- GitHub Actions: workflow chỉ kích hoạt khi push `main` hoặc mở PR vào `main`; API cho thấy 0 run trên branch này. Commit correction đã push lên branch hiện tại nhưng chưa có CI run; không kết luận PASS từ test local.
 
-## 11. Sử dụng AI bên ngoài
+## 11. Sử dụng AI bên ngoài — bằng chứng lịch sử và lượt correction hiện tại
 
 Không gọi DeepTutor hoặc LLM mới trong lượt này; không sinh lại sách; mọi kiểm chứng dùng fixture tất định, SQL thật trên clone và API/browser cục bộ.
 
-## 12. Giới hạn còn lại
+## 12. Xác minh primary runtime hiện tại và bàn giao UAT
+
+### Runtime identity
+
+- TalentPrep backend thật đang chạy tại `http://127.0.0.1:8080`; `/health` và `/ready` đều HTTP 200.
+- Frontend thật đang chạy tại `http://127.0.0.1:5173`; proxy `/api` trỏ vào backend thật.
+- `DB_NAME()` qua connection hiệu lực trả `TalentPrepAI_Review_3NF`.
+- `dbo.TPAI_SqlServerSchemaVersions` có migration 003, 004, 005, 006 và `007_admission_architecture_v3.sql` (áp dụng 2026-12-30 10:31:06). Không cần migration mới cho correction này.
+- DeepTutor thật đang chạy tại `http://127.0.0.1:8001` bằng runtime home hiện hữu; `/health/ready`, `/api/knowledge-bases/health` và `/api/books/health` đều HTTP 200. Knowledge Base hiện hữu được giữ nguyên.
+- 9Router thật tại `http://127.0.0.1:20128/v1` trả 168 model; alias `gpt-6.0-luna_9Router` hiện diện.
+- Ollama thật tại `http://127.0.0.1:11434/api/embed` trả embedding `768` chiều với model `nomic-embed-text:tpai-512`.
+- Primary DB có `0` academic flow và không có generation job đang chờ; không seed dữ liệu, không gọi generation/verifier mới, không tạo sách.
+
+### Authenticated browser checks
+
+- Chrome DevTools MCP mở `http://127.0.0.1:5173/academic`; tài khoản Academic Manager hiện hữu đăng nhập thành công, `POST /api/academic/auth/login` HTTP 200.
+- Sau đăng nhập, các GET `/api/academic/tracks`, `/rulesets`, `/subjects`, `/flow/` đều HTTP 200 và trả `[]`, phù hợp với dữ liệu primary hiện tại.
+- UI hiển thị đúng track/component/curriculum không khả dụng và nút tiếp tục bị vô hiệu hóa; không quảng cáo readiness khi thiếu cấu hình.
+- Reload trang giữ phiên đăng nhập và cùng trạng thái dữ liệu rỗng.
+- Không thể thực hiện selection/Main Flow 1B/review/publication trên owner data vì không có RuleSet, track, component, curriculum hoặc flow đại diện. Đây là giới hạn dữ liệu, không phải lỗi runtime; owner có thể dùng scenario lịch sử ở mục 7 sau khi có dữ liệu đã phê duyệt.
+- Console chỉ ghi nhận `favicon.ico` HTTP 404; không có lỗi ứng dụng trong các flow đã kiểm tra.
+
+### Handoff and safety
+
+- Runtime được để chạy cho owner UAT trên các URL ở trên.
+- Không lặp lại destructive SQL harness trên primary DB; bằng chứng SQL lịch sử trên acceptance clone được giữ ở các mục trước và được đánh dấu lịch sử.
+- Không áp dụng migration, không tạo backup mới vì không có schema change cần thiết; migration journal/schema đã được kiểm tra read-only.
+- Authentication đã thành công; không bootstrap user, reset mật khẩu hoặc in credential.
+- GitHub Actions không có run cho branch này vì workflow chỉ trigger `main`/PR vào `main`; commit đã push nhưng CI chưa được trigger.
+
+## 13. Giới hạn còn lại
 
 - Chưa chạy live generation qua DeepTutor trong lượt này (không cần cho các khẳng định ở trên và không được tự ý phát sinh sách mới).
 - Remote CI chỉ chạy khi owner cho phép push/PR theo trigger hiện tại của workflow.
-- Cần khôi phục hoặc tạo lại acceptance clone từ nguồn hợp lệ trước khi mở URL UAT; không tự động sửa bằng cách chạm vào owner DB.
+- Không có dataset admission đại diện trên primary DB để hoàn tất các bước selection/Main Flow 1B/review/publication; không tự tạo clone hoặc seed dữ liệu để thay thế bằng chứng này.
 
 ## Kết luận
 
-Các P1 đã xác nhận đã được sửa hoặc kiểm chứng giữ nguyên như trên. Correction đã build PASS và đã có bằng chứng test acceptance trước sự cố file LocalDB. Trạng thái vẫn **READY_FOR_REVIEW**; chưa chuyển **READY_FOR_UAT** vì acceptance clone cần được khôi phục trước khi bàn giao URL chạy được.
+Các P1 đã xác nhận đã được sửa hoặc kiểm chứng giữ nguyên như trên. Correction đã build PASS, regression an toàn PASS, primary runtime đã được xác minh và manager đã đăng nhập thành công. Trạng thái **READY_FOR_UAT**; các kiểm tra nghiệp vụ sâu hơn cần dataset admission đại diện trong owner DB và không được tự ý seed trong lượt này.
