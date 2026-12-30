@@ -285,7 +285,11 @@ public class LessonQualityTests
     public void PdfTargets()
     {
         var path = Environment.GetEnvironmentVariable("TPAI_QUALITY_PDF");
-        var pdf = path == null ? new SourceCoverage(["","","","","","Bài A — Hàm số\nBài B — Phương trình\nBài C — Giá vé"])
+        // CI does not provide an external PDF path. Keep the fallback representative
+        // of extracted document text: headings must have body text so they remain
+        // instructional targets after heading-only metadata is filtered out.
+        var pdf = path == null ? new SourceCoverage(["","","","","",
+            "Bài A — Hàm số\nNội dung bài A.\nBài B — Phương trình\nNội dung bài B.\nBài C — Giá vé\nNội dung bài C."])
             : SourceCoverage.Read(path,default);
         var matrix = SourceCoverage.Evaluate(pdf.Targets(), [Row()]);
         foreach (var name in new[] { "Bài A", "Bài B", "Bài C" })

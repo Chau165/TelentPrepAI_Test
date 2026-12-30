@@ -182,8 +182,8 @@ export function ReviewPanel({ row, onApplySuggestion }: {
   const manifest = row.sourceManifest;
   const proposals = manifest?.regenerateProposals ?? [];
   return <div className="lesson-reading">
-    <h3>Chẩn đoán chất lượng thô · {q.state}</h3>
-    <p>Đây là kết quả kiểm tra thô để đối chiếu, không phải trạng thái sẵn sàng phê duyệt của chương trình.</p>
+    <h3>Kiểm định học thuật · {q.state}</h3>
+    <p>Chẩn đoán chất lượng thô; đây không phải trạng thái sẵn sàng phê duyệt của chương trình.</p>
     {q.issues.map((issue,i) => <p key={i}>{issue.severity} · {issue.blockId} · {issue.code} · {issue.evidence}</p>)}
     {q.claims.map((claim,i) => <div key={i}>
       <p>{claim.blockId} · {claim.provenanceOrigin ?? claim.origin}
