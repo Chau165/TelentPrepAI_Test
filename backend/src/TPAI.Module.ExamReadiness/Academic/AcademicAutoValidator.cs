@@ -1000,7 +1000,11 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                     items[i] = items[i] with { MachineVerification = await VerifyCoverage(items[i].RawText, items[i].PdfPage,
                         initialCandidates.GetValueOrDefault(items[i].ItemId)) };
             }
-            var targets = rows[0].Coverage.ToArray();
+            // Older persisted books may still contain a heading-only target created
+            // before SourceCoverage began excluding non-instructional section labels.
+            // Drop only that metadata target during validation; substantive targets
+            // remain unchanged and are still fail-closed.
+            var targets = rows[0].Coverage.Where(target => !SourceCoverage.IsHeadingOnlyTarget(target)).ToArray();
             for (var i = 0; i < targets.Length; i++)
             {
                 if (systemicFailure) break;
@@ -2034,6 +2038,8 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
 
     private async Task<Verdict> CheckAsync(object input, CancellationToken ct, bool coverageTask = false, bool hasInternalContext = false)
     {
+        var preflightFailure = AcademicValidationPreflight.ValidateVerifierEndpoint(options);
+        if (preflightFailure is not null) throw new AcademicValidationException(preflightFailure);
         var key = Environment.GetEnvironmentVariable(options.ApiKeyEnv);
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(options.ComboModel) || string.IsNullOrWhiteSpace(options.BaseUrl))
             throw new AcademicValidationException("Chưa cấu hình academic verifier.");

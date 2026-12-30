@@ -856,3 +856,63 @@ def test_figure_generator_repair_preserving_rebuilds_symbolic_parabola_determini
     )
     assert neg_svg is not None and figure_module._safe_static_svg_error(neg_svg) == ""
     assert "Q550 -30 660 250" in neg_svg
+
+
+def test_figure_generator_initial_generation_enforces_safe_static_svg_rules_and_repairs_class_attr(monkeypatch):
+    from deeptutor.agents.visualize import models as viz_models, pipeline as viz_pipeline
+    from deeptutor.book.blocks import _llm_writer, figure as figure_module
+
+    seen = {"user_input": "", "generic_repair_called": False, "surgical_repair_called": False}
+
+    class FakePipeline:
+        def __init__(self, **kwargs):
+            pass
+
+        async def run_analysis(self, *, user_input, history_context, render_mode):
+            seen["user_input"] = user_input
+            assert render_mode == "figure"
+            return viz_models.VisualizationAnalysis(
+                render_type="svg", chart_type="diagram", description="Sơ đồ mạch điện cơ bản"
+            )
+
+        async def run_code_generation(self, *, user_input, history_context, analysis):
+            return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect class="wire" x="10" y="10" width="80" height="40"/></svg>'
+
+        async def run_repair(self, **kwargs):
+            seen["generic_repair_called"] = True
+            raise AssertionError("Must use surgical static SVG allowlist repair instead of generic run_repair")
+
+    async def fake_llm_json(*, user_prompt, system_prompt, **kwargs):
+        seen["surgical_repair_called"] = True
+        assert "class/id/marker-end" in system_prompt
+        assert "attribute 'class'" in user_prompt
+        return {
+            "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="10" y="10" width="80" height="40" fill="none" stroke="#1f2937" stroke-width="2"/></svg>'
+        }
+
+    monkeypatch.setattr(viz_pipeline, "VisualizePipeline", FakePipeline)
+    monkeypatch.setattr(_llm_writer, "llm_json", fake_llm_json)
+    monkeypatch.setattr(
+        "deeptutor.services.llm.config.get_llm_config",
+        lambda: type("Cfg", (), {"api_key": "k", "base_url": "http://127.0.0.1:1/v1", "api_version": "", "model": "m", "provider": "openai", "binding": "openai"})(),
+    )
+    block = Block(id="blk_ohm", type=BlockType.FIGURE, status=BlockStatus.PENDING, payload={}, params={"focus": "Mạch gồm nguồn U, điện trở R và dòng điện I"})
+    page = Page(id="pg_ohm", book_id="bk_t4", chapter_id="ch_1", status=PageStatus.PENDING, blocks=[block])
+    ctx = blocks_base.BlockContext(
+        book_id="bk_t4", chapter=Chapter(id="ch_1", title="Định luật Ohm", page_ids=["pg_ohm"]),
+        page=page, block=block, language="vi",
+    )
+    res = asyncio.run(figure_module.FigureGenerator().generate(ctx))
+    assert "NO class/id/marker-end" in seen["user_input"]
+    assert not seen["generic_repair_called"]
+    assert seen["surgical_repair_called"]
+    assert res.status == BlockStatus.READY
+    assert figure_module._safe_static_svg_error(res.payload["code"]["content"]) == ""
+
+    # Fail-closed check: if repaired SVG still carries disallowed attribute 'class', generation must fail.
+    async def fake_still_bad(**kwargs):
+        return {"svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect class="still-bad" x="10" y="10" width="80" height="40"/></svg>'}
+
+    monkeypatch.setattr(_llm_writer, "llm_json", fake_still_bad)
+    res_bad = asyncio.run(figure_module.FigureGenerator().generate(ctx))
+    assert res_bad.status == BlockStatus.ERROR

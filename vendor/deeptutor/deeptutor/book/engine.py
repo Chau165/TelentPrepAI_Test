@@ -1873,6 +1873,48 @@ class BookEngine:
                     stage=STAGE_COMPILATION,
                 )
 
+    async def recheck_academic_gate(self, book_id: str) -> Book | None:
+        """Re-evaluate a settled book with the current deterministic gate.
+
+        This is the supported recovery path for books persisted by an older
+        validator build. It may rebuild only the chapter-level concept map
+        from saved raw dependency evidence; page payloads and source files are
+        never rewritten and no generation call is made.
+        """
+        book = self.storage.load_book(book_id)
+        spine = self.storage.load_spine(book_id)
+        pages = self.storage.list_pages(book_id)
+        if book is None or spine is None:
+            return None
+        if not pages or any(page.status in _UNFINISHED_PAGE_STATUSES for page in pages):
+            raise ValueError("Academic gate can be rechecked only after every page has settled.")
+
+        substantive = [chapter for chapter in spine.chapters if not _is_auto_overview(chapter)]
+        if spine.dependency_evidence and substantive:
+            # Rebuild the user-facing map from the raw graph so the shared-
+            # concept guard in _build_chapter_map repairs legacy artificial
+            # chapter edges without touching authoritative page content.
+            from .agents.spine_synthesizer import SpineSynthesizer, _build_chapter_map
+            from .prerequisites import hints_from_manifest, validate_prerequisites
+
+            raw_graph = SpineSynthesizer._coerce_graph(spine.dependency_evidence)
+            rebuilt = _build_chapter_map(substantive, raw_graph, book_title=book.title)
+            if rebuilt.model_dump(mode="json") != spine.concept_graph.model_dump(mode="json"):
+                spine.concept_graph = rebuilt
+                manifests = list(spine.source_manifests or [])
+                if not manifests and spine.source_manifest:
+                    manifests = [spine.source_manifest]
+                spine.prerequisite_audit = validate_prerequisites(
+                    substantive,
+                    concept_graph=rebuilt,
+                    hints=hints_from_manifest(manifests),
+                )
+                spine.updated_at = time.time()
+                self.storage.save_spine(spine)
+
+        await self._maybe_finalize_book(book_id)
+        return self.storage.load_book(book_id)
+
     # ── Block-level controls (Phase 1: regenerate single block) ─────────
 
     @_with_book_sources

@@ -652,6 +652,28 @@ def test_chapter_map_matches_prerequisite_titles_to_chapter_edges() -> None:
     assert ("vectors", "matrices", "depends_on") in {(e.src, e.dst, e.relation) for e in cmap.edges}
 
 
+def test_chapter_map_does_not_lift_shared_concept_into_an_artificial_cycle() -> None:
+    chapters = [
+        Chapter(id="parallel", title="Mạch song song", covers=["parallel", "equivalent"]),
+        Chapter(id="series", title="Mạch nối tiếp", covers=["series", "equivalent"],
+                prerequisite_ids=["parallel"]),
+    ]
+    graph = ConceptGraph(
+        nodes=[
+            ConceptNode(id="series", label="Series"),
+            ConceptNode(id="parallel", label="Parallel"),
+            ConceptNode(id="equivalent", label="Equivalent resistance"),
+        ],
+        edges=[ConceptEdge(src="series", dst="equivalent", relation="depends_on", rationale="series formula")],
+    )
+
+    cmap = _build_chapter_map(chapters, graph)
+
+    edges = {(e.src, e.dst, e.relation) for e in cmap.edges}
+    assert ("mạch_nối_tiếp", "mạch_song_song", "depends_on") not in edges
+    assert ("mạch_song_song", "mạch_nối_tiếp", "depends_on") in edges
+
+
 def test_render_proposal_and_chunks_shape_the_prompts() -> None:
     text = SpineSynthesizer._render_proposal(_proposal())
     assert "title: Linear Algebra" in text

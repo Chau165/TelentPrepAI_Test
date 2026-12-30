@@ -1035,7 +1035,7 @@ def _build_chapter_map(
     # ── Node per chapter ──────────────────────────────────────────────
     slug_of: dict[str, str] = {}  # chapter.id → slug
     title_to_slug: dict[str, str] = {}  # chapter.title.lower() → slug
-    concept_to_slug: dict[str, str] = {}  # concept_id → owning chapter slug
+    concept_owners: dict[str, set[str]] = defaultdict(set)  # concept_id → unambiguous chapter slugs
     nodes: list[ConceptNode] = []
 
     for idx, ch in enumerate(chapters):
@@ -1051,7 +1051,7 @@ def _build_chapter_map(
         title_to_slug[ch.title.strip().lower()] = slug
         title_to_slug[ch.id.lower()] = slug
         for cid in (ch.__pydantic_extra__ or {}).get("covers") or []:
-            concept_to_slug.setdefault(cid, slug)
+            concept_owners[str(cid)].add(slug)
 
         nodes.append(
             ConceptNode(
@@ -1063,6 +1063,12 @@ def _build_chapter_map(
             )
         )
 
+    # ``_ensure_full_coverage`` normally sets these chapter ids, but keeping
+    # the fallback makes this helper safe for direct callers and legacy spines.
+    for node in raw_graph.nodes:
+        if node.chapter_id in slug_of:
+            concept_owners[node.id].add(slug_of[node.chapter_id])
+
     # ── Edges: concept-graph dependencies lifted to chapter level ─────
     seen_edges: set[tuple[str, str]] = set()
     edges: list[ConceptEdge] = []
@@ -1070,9 +1076,17 @@ def _build_chapter_map(
     for edge in raw_graph.edges:
         if edge.relation != "depends_on":
             continue
-        src_slug = concept_to_slug.get(edge.src)
-        dst_slug = concept_to_slug.get(edge.dst)
-        if not src_slug or not dst_slug or src_slug == dst_slug:
+        src_slugs = concept_owners.get(edge.src, set())
+        dst_slugs = concept_owners.get(edge.dst, set())
+        # A shared concept (for example "equivalent resistance" covered by
+        # both series and parallel lessons) cannot establish a directional
+        # chapter prerequisite.  Lifting that edge creates artificial cycles
+        # when an explicit chapter prerequisite points the other way.
+        if len(src_slugs) != 1 or len(dst_slugs) != 1:
+            continue
+        src_slug = next(iter(src_slugs))
+        dst_slug = next(iter(dst_slugs))
+        if src_slug == dst_slug:
             continue
         pair = (src_slug, dst_slug)
         if pair in seen_edges:

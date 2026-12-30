@@ -34,10 +34,21 @@ public sealed class DeepTutorOptions
 public sealed class NineRouterOptions
 {
     public string BaseUrl { get; set; } = "";
+    /// <summary>Optional exact endpoint required by an isolated acceptance runtime. Empty disables the check.</summary>
+    public string ExpectedBaseUrl { get; set; } = "";
+    /// <summary>When enabled, a missing ExpectedBaseUrl fails closed before any verifier request.</summary>
+    public bool RequireExpectedBaseUrl { get; set; }
     public string ComboModel { get; set; } = "";
     public string ApiKeyEnv { get; set; } = "NINEROUTER_API_KEY";
     public int TimeoutSeconds { get; set; } = 30;
     public bool UseResponsesApi { get; set; }
+}
+
+public sealed class AcademicValidationPreflightOptions
+{
+    /// <summary>Require the configured database name to match before an academic validation request can start.</summary>
+    public bool RequireDatabaseMatch { get; set; }
+    public string ExpectedDatabaseName { get; set; } = "";
 }
 
 public sealed class AcademicAuthOptions

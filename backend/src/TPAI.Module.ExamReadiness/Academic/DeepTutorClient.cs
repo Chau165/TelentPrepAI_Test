@@ -37,6 +37,7 @@ public interface IAcademicContentGenerationPort
     Task<JsonElement> ConfirmProposalAsync(string bookId, JsonElement proposal, CancellationToken ct);
     Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false);
     Task<JsonElement?> GetBookAsync(string bookId, CancellationToken ct);
+    Task<JsonElement?> RecheckAcademicGateAsync(string bookId, CancellationToken ct) => GetBookAsync(bookId, ct);
     Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct);
     Task<JsonElement?> GetPageAsync(string bookId, string pageId, CancellationToken ct);
     Task<JsonElement> CompilePageAsync(string bookId, string pageId, CancellationToken ct);
@@ -256,6 +257,14 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
         using var response = await SendAsync(() => null, HttpMethod.Get, path, ct);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         return await ReadJsonOrThrowAsync(response, $"GET {path}", ct);
+    }
+
+    public async Task<JsonElement?> RecheckAcademicGateAsync(string bookId, CancellationToken ct)
+    {
+        var path = $"/api/books/{Uri.EscapeDataString(bookId)}/academic-recheck";
+        using var response = await SendAsync(() => JsonContent.Create(new { }), HttpMethod.Post, path, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        return await ReadJsonOrThrowAsync(response, $"POST {path}", ct);
     }
 
     public async Task<JsonElement?> GetSpineAsync(string bookId, CancellationToken ct)

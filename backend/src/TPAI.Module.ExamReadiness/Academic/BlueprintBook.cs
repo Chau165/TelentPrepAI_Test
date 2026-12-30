@@ -686,11 +686,14 @@ public static class BlueprintBook
             Field(metadata, "academic_status"), Field(metadata, "academic_gate"), blocker);
     }
 
-    private static async Task RequireFinalBookGateAsync(IAcademicContentGenerationPort ai, string book, CancellationToken ct)
+    private static async Task RequireFinalBookGateAsync(IAcademicContentGenerationPort ai, string book, CancellationToken ct,
+        bool recheck = false)
     {
         JsonElement? snapshot;
         try
         {
+            if (recheck)
+                await ai.RecheckAcademicGateAsync(book, ct);
             snapshot = await ai.GetBookAsync(book, ct);
         }
         catch (Exception ex) when (ex is not AcademicValidationException and not DeepTutorContractException
@@ -1298,7 +1301,7 @@ public static class BlueprintBook
             if (result.Sum(x => CitationsForReview(x).Length) > 500 || result.Any(x => CitationsForReview(x).Any(c => c.Text.Length > 2000)))
                 throw new AcademicValidationException("Vượt giới hạn trích dẫn. Hãy chia nhỏ nguồn hoặc rút ngắn đoạn dẫn.");
             Validate(result);
-            await RequireFinalBookGateAsync(ai, book, ct);
+            await RequireFinalBookGateAsync(ai, book, ct, recheck: mode == "REPAIR_METADATA");
             job.CreatedDraftUnits = job.BlueprintPageCheckpoints?.Count ?? rows.Count;
             job.Stage = "CONTENT_RETRIEVED"; job.Status = "COMPLETED"; await staging.SaveJobAsync(job, ct);
             return result;

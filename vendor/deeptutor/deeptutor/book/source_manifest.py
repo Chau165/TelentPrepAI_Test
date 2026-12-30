@@ -77,6 +77,13 @@ def norm_match(value: Any) -> str:
     text = re.sub(r"(?<=[a-zA-Z])_(?:\{([a-zA-Z0-9]+)\}|([0-9]+|[a-zA-Z](?![a-zA-Z0-9_])))", r"\1\2", text)
     text = re.sub(r"\\{1,2}Omega(?![a-zA-Z])", "Ω", text)
     text = re.sub(r"\\{1,2}text(?![a-zA-Z])", "", text)
+    # Markdown emphasis and the small TeX groups left by ``\\text{A}`` or
+    # ``0{,}5`` are presentation only.  Remove only those safe atoms; keep
+    # general braces so expression grouping remains fail-closed.
+    text = re.sub(r"(?<!\*)\*{2}(?!\*)", "", text)
+    text = re.sub(r"(?<!_)_{2}(?!_)", "", text)
+    text = re.sub(r"\{([,.;:])\}", r"\1", text)
+    text = re.sub(r"\{([A-Za-zÀ-ỹΩ])\}", r"\1", text)
     text = text.replace("−", "-").replace("–", "-")
     text = text.replace("≠", "!=")
     text = re.sub(r"\s+", "", text)

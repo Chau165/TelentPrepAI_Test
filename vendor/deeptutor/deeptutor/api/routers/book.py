@@ -288,6 +288,10 @@ class RebuildBookRequest(BaseModel):
     expected_revision: int | None = Field(default=None, ge=1)
 
 
+class AcademicRecheckRequest(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
 class ResumeBookRequest(BaseModel):
     book_id: str
     expected_revision: int | None = Field(default=None, ge=1)
@@ -1864,6 +1868,27 @@ async def refresh_fingerprints(
     if result is None:
         raise HTTPException(status_code=404, detail="Book not found")
     return {**result, "book_revision": revision}
+
+
+@router.post("/books/{book_id}/academic-recheck")
+async def academic_recheck(book_id: str, req: AcademicRecheckRequest | None = None) -> dict[str, Any]:
+    """Re-run the persisted academic gate without generating page content."""
+    resolved = _resolve_book_or_404(book_id, edit=True)
+    engine = resolved.engine
+    revision = _claim_content_mutation(
+        resolved,
+        book_id,
+        req.expected_revision if req else None,
+        "academic_recheck",
+        strict=False,
+    )
+    try:
+        book = await engine.recheck_academic_gate(book_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if book is None:
+        raise HTTPException(status_code=404, detail="Book not found")
+    return {"book": _book_payload(book, resolved), "book_revision": revision}
 
 
 @router.post("/books/supplement")

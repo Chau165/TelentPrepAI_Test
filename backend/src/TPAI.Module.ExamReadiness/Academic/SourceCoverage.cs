@@ -27,6 +27,10 @@ public sealed class SourceCoverage(string[] pages)
     };
     readonly string[] index = pages.Select(Compact).ToArray();
 
+    public static bool IsHeadingOnlyTarget(CoverageItem item) =>
+        !string.IsNullOrWhiteSpace(item.Excerpt) &&
+        string.Equals(item.Excerpt.Trim(), item.Label.Trim(), StringComparison.OrdinalIgnoreCase);
+
     public static SourceCoverage Read(string file, CancellationToken ct)
     {
         if (!file.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return new([]);
@@ -79,6 +83,10 @@ public sealed class SourceCoverage(string[] pages)
                 if (!Regex.IsMatch(lines[j], @"^(Bài\s+(?:[A-Z]|\d+)\s*[—–-]|Ví dụ\s*\d+|Mục tiêu\b|\d{2}\s*/)", RegexOptions.IgnoreCase)) continue;
                 var excerpt = string.Join(" ", lines.Skip(j).Take(4).TakeWhile((s,k) =>
                     k == 0 || !Regex.IsMatch(s, @"^(Bài |Ví dụ |Đáp án|Lời giải|Bước |Kết quả)")));
+                // A section heading followed immediately by an answer/solution marker is
+                // metadata, not an instructional obligation. Sending it to the coverage
+                // verifier creates a false technical failure with no teachable content.
+                if (string.Equals(excerpt.Trim(), lines[j].Trim(), StringComparison.OrdinalIgnoreCase)) continue;
                 rows.Add(new(i+1, lines[j][..Math.Min(80,lines[j].Length)], excerpt[..Math.Min(450,excerpt.Length)], "NEEDS_REVIEW", []));
                 if (rows.Count >= 80) return [.. rows, new(null,"Vượt giới hạn đối chiếu", "", "NOT_VERIFIABLE", [])];
             }

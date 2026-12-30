@@ -95,6 +95,8 @@ public sealed class NativeDeepTutorTests
                                 Mode == "blocked-after-ready-check" && BookReadsAfterPage >= 2
                                 ? new Dictionary<string, string> { ["academic_status"] = "BLOCKED", ["academic_gate"] = "ACADEMIC_BLOCKED" }
                                 : new Dictionary<string, string>() };
+                    case "/api/books/bk_a/academic-recheck":
+                        return new { ok = true };
                     case "/api/books/compile-page": Compiled++; goto case "/api/books/bk_a/pages/pg_a";
                     case "/api/books/bk_a/pages/pg_a":
                         HasReadPage = true;

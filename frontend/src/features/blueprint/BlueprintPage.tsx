@@ -1394,28 +1394,53 @@ export function BlueprintPage() {
                           >
                             Sinh bản thiết kế AI
                           </Button>
-                          {stoppedFlowJob?.lastError?.includes('ACADEMIC_BLOCKED') && (
-                            <Button
-                              variant="secondary"
-                              onClick={() =>
-                                mutate(
-                                  id + '/revisions',
-                                  {
-                                    sourceId: m.id,
-                                    generationMode: 'REGENERATE_NEW_VERSION',
-                                    generationRequestId:
-                                      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-                                        ? crypto.randomUUID()
-                                        : `${Date.now()}-${Math.random().toString(16).slice(2)}`
-                                  },
-                                  2,
-                                  'DeepTutor đang tạo sách mới và soạn bài…',
-                                  m.knowledgeBaseName ?? undefined
-                                )
-                              }
-                            >
-                              Sinh lại sách mới
-                            </Button>
+                          {stoppedFlowJob?.stage === 'COMPILING_PAGES' && (
+                            <>
+                              {stoppedFlowJob.externalBookId && (
+                                <Button
+                                  variant="secondary"
+                                  onClick={() =>
+                                    mutate(
+                                      id + '/revisions',
+                                      {
+                                        sourceId: m.id,
+                                        target: null,
+                                        feedback: null,
+                                        lessons: null,
+                                        generationMode: 'REPAIR_METADATA',
+                                        generationJobId: stoppedFlowJob.id
+                                      },
+                                      2,
+                                      'Đang rà lại metadata DeepTutor…',
+                                      m.knowledgeBaseName ?? undefined
+                                    )
+                                  }
+                                >
+                                  Rà lại metadata từ DeepTutor
+                                </Button>
+                              )}
+                              <Button
+                                variant="secondary"
+                                onClick={() =>
+                                  mutate(
+                                    id + '/revisions',
+                                    {
+                                      sourceId: m.id,
+                                      generationMode: 'REGENERATE_NEW_VERSION',
+                                      generationRequestId:
+                                        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+                                          ? crypto.randomUUID()
+                                          : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+                                    },
+                                    2,
+                                    'DeepTutor đang tạo sách mới và soạn bài…',
+                                    m.knowledgeBaseName ?? undefined
+                                  )
+                                }
+                              >
+                                Sinh lại sách mới
+                              </Button>
+                            </>
                           )}
                         </>
                       ) : (

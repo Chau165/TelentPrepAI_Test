@@ -1,6 +1,7 @@
 import re
 import pytest
 from deeptutor.book.coverage_plan import build_coverage_plan, audit_obligations, _check_subpart_tokens
+from deeptutor.book.source_manifest import coverage_audit
 from deeptutor.book.blocks.figure import _parabola_table
 from deeptutor.book.parabola_integrity import check_parabola_svg
 
@@ -12,6 +13,71 @@ def test_variable_declaration_is_not_verbatim_question_requirement():
     assert _check_subpart_tokens(source,text)[0]
     assert not _check_subpart_tokens(source,text.replace('nghìnđồng','đồng'))[0]
     assert not _check_subpart_tokens(source,text.replace('ylàgiámộtchiếcbút','ylàgiámộtquyểnvở'))[0]
+
+
+def test_physics_worked_example_presentation_normalization_preserves_fail_closed_values():
+    item = {
+        "id": "worked_example-2",
+        "kind": "WORKED_EXAMPLE",
+        "label": "2",
+        "required": True,
+        "quote": "Ví dụ 2: Một điện trở có dòng điện 0,5 A khi đặt dưới hiệu điện thế 9 V. Điện trở R = U/I = 9/0,5 = 18 Ω.",
+        "required_tokens": ["0,5", "0,5a", "18", "18ω", "9v", "=9/0,5=18ω"],
+    }
+    chapter = {"id": "series", "title": "Mạch nối tiếp", "source_item_ids": [item["id"]]}
+    plan = build_coverage_plan([chapter], [{"items": [item]}])
+    body = r"**Ví dụ 2:** Một điện trở có dòng điện 0{,}5\,\text{A} khi đặt dưới hiệu điện thế 9 V. Điện trở R = U/I = 9/0,5 = 18 Ω."
+    page = {"id": "page", "chapter_id": "series", "blocks": [{
+        "id": "section", "type": "section", "status": "ready", "params": {}, "payload": {"body": body}
+    }]}
+    audit = audit_obligations(plan, [page])
+    assert audit["rows"][0]["status"] in {"EXACT", "EQUIVALENT_VERIFIED"}
+    assert not audit["blocked"]
+    source = coverage_audit({"items": [item]}, [("page/section", body)])
+    assert not source["blocked"]
+
+    wrong = audit_obligations(plan, [{**page, "blocks": [{**page["blocks"][0], "payload": {"body": body.replace("0{,}5", "0{,}6")}}]}])
+    assert wrong["blocked"]
+    assert "0,5a" in wrong["rows"][0]["missing_tokens"]
+
+
+def test_learning_objectives_require_explicit_block_metadata_and_teaching_bodies():
+    items = [
+        {"id": "lo1", "kind": "LEARNING_OBJECTIVE", "label": "1", "required": True,
+         "quote": "Skill 1: Nhận diện đại lượng điện và áp dụng định luật Ohm. Objective: tính đúng U, I hoặc R từ hai đại lượng còn lại, kèm đơn vị."},
+        {"id": "lo2", "kind": "LEARNING_OBJECTIVE", "label": "2", "required": True,
+         "quote": "Skill 2: Phân tích mạch điện trở nối tiếp và song song. Objective: chọn đúng công thức và tính điện trở tương đương."},
+        {"id": "lo3", "kind": "LEARNING_OBJECTIVE", "label": "3", "required": True,
+         "quote": "Skill 3: Tính công suất và điện năng. Objective: chuyển đổi đúng W/kW, giờ/giây và kWh/J."},
+    ]
+    chapters = [{"id": f"c{i}", "title": f"Lesson {i}", "source_item_ids": []} for i in range(5)]
+    def page(pid, objectives, body):
+        return {"id": pid, "chapter_id": pid, "blocks": [{
+            "id": f"b-{pid}", "type": "section", "status": "ready",
+            "params": {"objectives": objectives}, "payload": {"body": body},
+        }]}
+    pages = [
+        page("c0", ["Tính đúng U, I hoặc R từ hai đại lượng còn lại, kèm đơn vị."],
+             "Hiệu điện thế U, cường độ dòng điện I và điện trở R trong định luật Ohm."),
+        page("c1", ["Nhận biết cách tính điện trở tương đương của mạch nối tiếp."],
+             "Mạch điện trở nối tiếp có công thức điện trở tương đương."),
+        page("c2", ["Nhận biết công thức tính điện trở tương đương của hai điện trở mắc song song."],
+             "Mạch điện trở song song có công thức điện trở tương đương."),
+        page("c3", ["Tính công suất điện bằng P = U×I, ghi kết quả W."],
+             "Công suất điện P, đơn vị W và kW."),
+        page("c4", ["Tính điện năng theo E = P×t, dùng kWh và J."],
+             "Điện năng E, công suất, thời gian giờ và giây, kWh và J."),
+    ]
+    plan = build_coverage_plan(chapters, [{"items": items}])
+    audit = audit_obligations(plan, pages)
+    assert [row["status"] for row in audit["rows"]] == ["EQUIVALENT_VERIFIED"] * 3
+    assert not audit["blocked"]
+
+    title_only = audit_obligations(plan, [{"id": "c0", "chapter_id": "c0", "title": "Skill 1: Định luật Ohm", "blocks": [{
+        "id": "b", "type": "section", "status": "ready", "params": {}, "payload": {"body": "Nội dung chung."}
+    }]}])
+    assert title_only["blocked"]
+    assert title_only["rows"][0]["reason"] == "OBJECTIVE_METADATA_NOT_BOUND_TO_TEACHING_BLOCK"
 
 
 def test_viete_chain_preserves_all_equalities():

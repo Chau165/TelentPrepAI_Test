@@ -96,7 +96,15 @@ function prose(input:unknown) {
   if (text.length > 100000) return <p>Đoạn quá dài để xem trước.</p>;
   const clean = artifact.test(text) ? text.split(/\n\s*\n/).map(s =>
     artifact.test(s) ? '⚠ Đoạn kỹ thuật đã ẩn. Cần kiểm tra bản gốc.' : s).join('\n\n') : text;
-  const normalized = clean.replace(/\\\((.*?)\\\)/g,(_,s) => '$'+s+'$')
+  const normalized = clean.replace(/R_\{tđ\}/g, 'R_{\\text{tđ}}')
+    // KaTeX strict mode rejects the Vietnamese ờ glyph inside \text{}. Keep
+    // the visible word while expressing that character through its codepoint.
+    .replace(/\\text\{giờ\}/g, String.raw`\text{gi\char"1EDD}`)
+    // Keep display math delimiters on their own lines. DeepTutor may emit
+    // `$$...$$` without the line breaks required by remark-math, which would
+    // otherwise route the expression through the generic code path.
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_,s) => '\n$$\n'+s.trim()+'\n$$\n')
+    .replace(/\\\((.*?)\\\)/g,(_,s) => '$'+s+'$')
     .replace(/\\\[([\s\S]*?)\\\]/g,(_,s) => '\n$$\n'+s+'\n$$\n');
   return <Markdown skipHtml remarkPlugins={[gfm,math]}
     components={{ img: () => null, a: ({children}) => <span>{children}</span>,
@@ -108,6 +116,18 @@ function prose(input:unknown) {
               throwOnError:true,trust:false,maxExpand:200,maxSize:15,strict:'error'});
           } catch { el.textContent = 'Công thức lỗi, cần kiểm tra.'; }
         }} /> : <code>{children}</code> }}>{normalized}</Markdown>;
+}
+
+function quizQuestion(input: unknown, questionType: unknown) {
+  const text = str(input);
+  if (str(questionType).toLowerCase() !== 'fill_in_blank') return text;
+  // A generated fill-in question may use an underscore run as the answer slot
+  // inside TeX (for example `$U=____$`). KaTeX treats that as an invalid
+  // subscript. Replace only that pedagogical blank with a valid square; other
+  // malformed formulas still go through the normal fail-closed renderer.
+  return text
+    .replace(/(\$[^$]*?)_{2,}([^$]*\$)/g, '$1\\square$2')
+    .replace(/(\\\([^)]*?)_{2,}([^)]*\\\))/g, '$1\\square$2');
 }
 
 function Block({ block }: { block:LessonBlock }) {
@@ -127,7 +147,7 @@ function Block({ block }: { block:LessonBlock }) {
     case 'quiz': return <aside>
       <strong>Chưa kiểm định · Đã khóa đáp án và chấm điểm.</strong>
       <ol>{list(p.questions).map((q,i) => <li key={i}>
-        {/\[generation failed\]/i.test(str(q.question)) ? 'Câu lỗi đã cách ly.' : prose(q.question || q.stem)}
+        {/\[generation failed\]/i.test(str(q.question)) ? 'Câu lỗi đã cách ly.' : prose(quizQuestion(q.question || q.stem, q.question_type))}
       </li>)}</ol>
     </aside>;
     case 'flash_cards': case 'flashcards': return <>{list(p.cards).map((c,i) =>

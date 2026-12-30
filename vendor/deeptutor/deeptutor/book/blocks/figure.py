@@ -35,6 +35,15 @@ _ALLOWED_SVG_ATTRS = {
     "cx", "cy", "r", "rx", "ry", "points", "d", "fill", "stroke", "stroke-width",
     "font-size", "text-anchor", "opacity",
 }
+_SAFE_STATIC_SVG_RULES = (
+    "STRICT SAFE STATIC SVG REQUIREMENTS (when rendering as svg):\n"
+    "1. Use ONLY these SVG elements: svg, g, line, rect, circle, ellipse, polyline, polygon, path, text, title.\n"
+    "2. Use ONLY these attributes: xmlns, viewBox, width, height, x, y, x1, x2, y1, y2, cx, cy, r, rx, ry, "
+    "points, d, fill, stroke, stroke-width, font-size, text-anchor, opacity.\n"
+    "3. NO <defs>, <marker>, <style>, <foreignObject>, NO class/id/marker-end/marker-start/font-weight, "
+    "NO XML entities (&gt;, &lt;, &amp;). Inline fill/stroke/stroke-width directly on elements; "
+    "draw arrowheads as small plain <polygon> triangles; use literal '>' or Vietnamese words instead of entities."
+)
 
 
 def _safe_static_svg_error(svg_code: str) -> str:
@@ -285,6 +294,8 @@ class FigureGenerator(BlockGenerator):
                 chapter_title=chapter_title,
                 focus_clause=focus_clause,
             )
+            + "\n\n"
+            + _SAFE_STATIC_SVG_RULES
         )
 
         try:
@@ -322,12 +333,22 @@ class FigureGenerator(BlockGenerator):
                     review_notes="Passed local validation.",
                 )
             else:
-                review = await pipeline.run_repair(
-                    user_input=user_input,
-                    analysis=analysis,
-                    code=code,
-                    error=validation_error,
-                )
+                if analysis.render_type == "svg" and _safe_static_svg_error(code):
+                    repaired_svg = await self._repair_static_svg(
+                        ctx, code, analysis.description, validation_error
+                    )
+                    review = ReviewResult(
+                        optimized_code=repaired_svg,
+                        changed=repaired_svg != code,
+                        review_notes="Targeted safe static SVG allowlist repair.",
+                    )
+                else:
+                    review = await pipeline.run_repair(
+                        user_input=user_input,
+                        analysis=analysis,
+                        code=code,
+                        error=validation_error,
+                    )
         except Exception as exc:
             logger.warning(f"FigureGenerator failed: {exc}", exc_info=True)
             raise GenerationFailure(f"figure generation failed: {exc}") from exc
@@ -369,6 +390,48 @@ class FigureGenerator(BlockGenerator):
             },
         )
 
+    async def _repair_static_svg(
+        self,
+        ctx: BlockContext,
+        orig_svg: str,
+        description: str,
+        recovery_hint: str,
+    ) -> str:
+        """Ask the LLM for a surgical static SVG rewrite that obeys TalentPrep's strict allowlist."""
+        import json
+
+        from ._llm_writer import llm_json
+
+        orig_json = json.dumps(
+            {"svg": orig_svg, "description": description},
+            ensure_ascii=False,
+        )
+        system_prompt = (
+            "You are performing a surgical static SVG repair for a textbook figure. "
+            "Output STRICT JSON: {\"svg\": string}. "
+            "RULES:\n"
+            + _SAFE_STATIC_SVG_RULES
+            + "\n4. Preserve ALL educational content, table cells, axis labels, vertex labels, and coordinates verbatim.\n"
+            "5. For a parabola y = ax² through vertex (ox, oy) and symmetric endpoints (ox - 2*sx, oy - h) and "
+            "(ox + 2*sx, oy - h), use ONE quadratic Bezier curve: M (ox-2*sx) (oy-h) Q ox (oy+h) (ox+2*sx) (oy-h) "
+            "so the curve passes EXACTLY through (ox, oy) and (ox ± sx, oy - h/4)."
+        )
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n\n"
+            f"[Authoritative original SVG JSON]\n{orig_json}\n\n"
+            "Return the repaired safe static SVG JSON only."
+        )
+        data = await llm_json(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=min(4000, max(1600, int(len(orig_json) * 1.5))),
+            temperature=0.0,
+            language=ctx.language,
+            expected_key="svg",
+            reasoning_effort="none",
+        )
+        return _strip_outer_fence(str((data or {}).get("svg") or "")) if isinstance(data, dict) else ""
+
     async def _repair_preserving(
         self,
         ctx: BlockContext,
@@ -377,52 +440,22 @@ class FigureGenerator(BlockGenerator):
     ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
         """Perform a surgical repair on an existing SVG figure to meet strict safe static rendering."""
         import copy
-        import json
 
         from deeptutor.agents.visualize.utils import validate_visualization
 
         from ..integrity import interactive_safety
-        from ._llm_writer import llm_json
 
         orig_svg = str((original_payload.get("code") or {}).get("content") or "")
         deterministic_svg = _symbolic_parabola_table(orig_svg)
         if deterministic_svg is not None:
             new_svg = deterministic_svg
         else:
-            orig_json = json.dumps(
-                {"svg": orig_svg, "description": str(original_payload.get("description") or "")},
-                ensure_ascii=False,
+            new_svg = await self._repair_static_svg(
+                ctx,
+                orig_svg,
+                str(original_payload.get("description") or ""),
+                recovery_hint,
             )
-            system_prompt = (
-                "You are performing a surgical static SVG repair for a textbook figure. "
-                "Output STRICT JSON: {\"svg\": string}. "
-                "RULES:\n"
-                "1. Keep ONLY these SVG elements: svg, g, line, rect, circle, ellipse, polyline, polygon, path, text, title.\n"
-                "2. Keep ONLY these attributes: xmlns, viewBox, width, height, x, y, x1, x2, y1, y2, cx, cy, r, rx, ry, "
-                "points, d, fill, stroke, stroke-width, font-size, text-anchor, opacity.\n"
-                "3. NO <defs>, <marker>, <style>, <foreignObject>, NO class/id/marker-end/marker-start/font-weight, "
-                "NO XML entities (&gt;, &lt;, &amp;). Draw arrowheads as small plain <polygon> triangles. "
-                "Use literal '>' or words instead of entities.\n"
-                "4. Preserve ALL educational content, table cells, axis labels, vertex labels, and coordinates verbatim.\n"
-                "5. For a parabola y = ax² through vertex (ox, oy) and symmetric endpoints (ox - 2*sx, oy - h) and "
-                "(ox + 2*sx, oy - h), use ONE quadratic Bezier curve: M (ox-2*sx) (oy-h) Q ox (oy+h) (ox+2*sx) (oy-h) "
-                "so the curve passes EXACTLY through (ox, oy) and (ox ± sx, oy - h/4)."
-            )
-            user_prompt = (
-                f"[Recovery constraint]\n{recovery_hint}\n\n"
-                f"[Authoritative original SVG JSON]\n{orig_json}\n\n"
-                "Return the repaired safe static SVG JSON only."
-            )
-            data = await llm_json(
-                user_prompt=user_prompt,
-                system_prompt=system_prompt,
-                max_tokens=min(4000, max(1600, int(len(orig_json) * 1.5))),
-                temperature=0.0,
-                language=ctx.language,
-                expected_key="svg",
-                reasoning_effort="none",
-            )
-            new_svg = _strip_outer_fence(str((data or {}).get("svg") or "")) if isinstance(data, dict) else ""
         if not new_svg:
             raise GenerationFailure("LLM returned empty SVG during localized figure repair.")
         ok, err = validate_visualization(new_svg, "svg")

@@ -263,7 +263,8 @@ public sealed class SourceCoverageManifest
         if (IsOperationalMetadataHeading(trimmed)) return "CONCEPT";
         // Labels introduce a collection; they do not themselves teach or ask anything.
         // Keep their text in the manifest as CONCEPT instead of deleting source content.
-        if (Regex.IsMatch(trimmed, @"^(?:Bài tập(?:\s*\([^)]*\))?|Đáp án(?:\s+kèm\s+lập\s+luận)?|Lời giải|Exercises?|Answers?)\s*:?$", RegexOptions.IgnoreCase)) return "CONCEPT";
+        if (Regex.IsMatch(trimmed, @"^Bài tập\s+Đáp án(?:\s+đúng)?\s*:?$", RegexOptions.IgnoreCase)) return "ANSWER";
+        if (Regex.IsMatch(trimmed, @"^(?:Bài tập(?:\s*\([^)]*\))?|Bài tập\s+Đáp án(?:\s+đúng)?|Đáp án(?:\s+kèm\s+lập\s+luận)?|Lời giải|Exercises?|Answers?)\s*:?$", RegexOptions.IgnoreCase)) return "CONCEPT";
         if (Regex.IsMatch(trimmed, @"^Bài\s+(?:[A-Z]|\d+)\s*:", RegexOptions.IgnoreCase)) return "ANSWER";
         if (Regex.IsMatch(trimmed, @"^(?:Mục tiêu|Objective)\b|^Skill\s+\d+\s*[:–—-]", RegexOptions.IgnoreCase)) return "OBJECTIVE";
         if (Regex.IsMatch(trimmed, @"^(?:Định nghĩa|Khái niệm|Definition|Concept)\b", RegexOptions.IgnoreCase)) return "DEFINITION";

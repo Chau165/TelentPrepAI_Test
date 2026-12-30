@@ -198,6 +198,33 @@ it('cô lập ảnh, liên kết và công thức lỗi', () => {
   expect(view).toHaveTextContent('Công thức lỗi');
 });
 
+it('hiển thị ô trống của câu điền khuyết mà không làm hỏng công thức', () => {
+  const view = preview('quiz', { questions: [
+    { question: String.raw`Theo định luật Ohm, ta có $U=____$.`, question_type: 'fill_in_blank' },
+  ] });
+  expect(view).toHaveTextContent('Theo định luật Ohm');
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view.querySelector('.katex')).toBeTruthy();
+});
+
+it('chuẩn hóa chỉ số tiếng Việt của điện trở tương đương', () => {
+  const view = preview('text', { body: String.raw`Công thức: \(R_{tđ}=R_1+R_2\).` });
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view.querySelector('.katex')).toBeTruthy();
+});
+
+it('giữ công thức display emit trên một dòng trong luồng KaTeX', () => {
+  const view = preview('text', { body: String.raw`$$R_{\text{tđ}}=\frac{12\times6}{12+6}=4\,\Omega$$` });
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view.querySelector('.katex')).toBeTruthy();
+});
+
+it('hiển thị đơn vị giờ tiếng Việt trong công thức', () => {
+  const view = preview('text', { body: String.raw`$3\ \text{giờ}=10\,800\ \text{s}$` });
+  expect(view).not.toHaveTextContent('Công thức lỗi');
+  expect(view).toHaveTextContent('giờ');
+});
+
 it.each([
   [true, '{"type":"line","data":{"datasets":[{"label":"y=x²","data":[{"x":-2,"y":4},{"x":0,"y":0},{"x":2,"y":4}]}]}}'],
   [true, '{"type":"scatter","data":{"datasets":[{"data":[{"x":3,"y":-1},{"x":-2,"y":4}]},{"data":[{"x":0,"y":1}]}]}}'],

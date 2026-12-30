@@ -304,6 +304,21 @@ public class AutomaticAcademicValidationTests
     }
 
     [Fact]
+    public void Answer_section_heading_does_not_become_an_exercise_obligation()
+    {
+        Assert.Equal("ANSWER", SourceCoverageManifest.ClassifyLine("Bài tập Đáp án đúng"));
+
+        var manifest = SourceCoverageManifest.BuildFromPages(
+            ["Bài tập Đáp án đúng\nA\nI = 30/15 = 2 A\nB\nU = 0,2 × 40 = 8 V"],
+            new string('a', 64));
+
+        Assert.DoesNotContain(manifest.Items, item => item.ContentType == "EXERCISE" &&
+            item.RawText.StartsWith("Bài tập Đáp án đúng", StringComparison.Ordinal));
+        Assert.Contains(manifest.Items, item => item.ContentType == "ANSWER" &&
+            item.RawText.StartsWith("Bài tập Đáp án đúng", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Test_guidance_and_author_attribution_are_preserved_as_metadata_not_answer_or_example()
     {
         var page = "Bài C: x = 60, y = 30.\nKết quả mong đợi khi kiểm thử hệ thống\nTừ tài liệu này có thể tạo bài học.\n" +

@@ -339,9 +339,13 @@ public static class BlueprintFlow
         });
 
     private static async Task<IResult> ResumeValidation(Guid id, AcademicValidationResumeRequest body, HttpContext h,
-        ExamReadinessDbContext db, SourceStagingService staging, IAcademicContentGenerationPort ai, AcademicAuthService auth, CancellationToken ct)
+        ExamReadinessDbContext db, SourceStagingService staging, IAcademicContentGenerationPort ai, AcademicAuthService auth,
+        NineRouterOptions nineRouter, AcademicValidationPreflightOptions validationPreflight, CancellationToken ct)
     {
         var actor = Actor(h);
+        var preflightFailure = AcademicValidationPreflight.ValidateVerifierEndpoint(nineRouter) ??
+            AcademicValidationPreflight.ValidateDatabase(db.Database.GetDbConnection().Database, validationPreflight);
+        if (preflightFailure is not null) return Conflict(preflightFailure);
         var flow = await Load(db, actor, id, ct);
         if (flow == null) return NotFound("Hồ sơ");
         if (body.Revision < 1) return Validation("Phiên bản không hợp lệ.");

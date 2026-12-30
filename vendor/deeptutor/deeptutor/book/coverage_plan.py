@@ -305,6 +305,11 @@ def _filter_need_tokens(tokens: Iterable[str]) -> list[str]:
     cleaned: list[str] = []
     for raw in tokens or []:
         t = str(raw or "").strip()
+        # ``distinctive_tokens`` may retain the numeric ``Ví dụ N:`` marker
+        # when the first assignment is extracted.  It is a source-label
+        # artifact, not a required mathematical assertion.  Strip only this
+        # narrow prefix so genuine ratios/identifiers stay fail-closed.
+        t = re.sub(r"^\d{1,3}[:.](?=[a-z])", "", t)
         if t.count("=") > 1 and re.search(r",[a-z][a-z0-9_]*=", t):
             for assignment in re.split(r",(?=[a-z][a-z0-9_]*=)", t):
                 if 2 <= len(assignment) <= 44 and assignment.count("=") == 1:
@@ -362,6 +367,12 @@ def _mark_math_boundaries(value: str) -> str:
                 return ""
             return "|"
         after = match.end()
+        # A closing math delimiter immediately followed by a TeX word macro
+        # (for example ``\)\text{m}``) still belongs to the same expression;
+        # do not insert a boundary that would let a bare fraction match before
+        # its trailing unit.
+        if after < len(value) and re.match(r"\\(?:text|mathrm|mathbf)\b", value[after:]):
+            return ""
         if after < len(value) and (value[after].isalnum() or value[after] == "_"):
             return ""
         return "|"
@@ -443,6 +454,122 @@ def _teaching_bodies(payload: Any) -> list[str]:
         if isinstance(subsection, dict) and isinstance(subsection.get("body"), str):
             bodies.append(subsection["body"])
     return bodies
+
+
+# Objective text contains instructional verbs and workflow prose in addition
+# to the domain terms a lesson must actually teach.  Keep this list narrow so
+# the matcher cannot pass on a generic title or a single verb.
+_OBJECTIVE_GENERIC_WORDS = {
+    "skill", "objective", "nhận", "diện", "tính", "đúng", "chọn", "phân", "tích",
+    "áp", "dụng", "kèm", "đơn", "vị", "từ", "hai", "còn", "lại", "chuyển", "đổi",
+    "quan", "hệ", "tiên", "quyết", "có", "thể", "đề", "xuất", "người", "quản", "lý",
+    "kiểm", "tra", "đây", "là", "không", "phải", "quy", "định", "bắt", "buộc", "của",
+    "bộ", "gdđt",
+}
+_OBJECTIVE_SYMBOL_RE = re.compile(
+    r"(?<![A-Za-zÀ-ỹ])(?:kWh|kW|W|J|V|A|Ω|U|I|R|P|E|t|h|s|giờ|giây)(?![A-Za-zÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+
+def _objective_components(value: Any) -> tuple[set[str], set[str]]:
+    """Return conservative domain words and symbols from a source objective."""
+    text = str(value or "")
+    text = re.split(r"(?i)\bquan\s*hệ\s+tiên\s+quyết\b", text, maxsplit=1)[0]
+    text = re.sub(r"(?i)\bskill\s+\d+\s*:\s*|\bobjective\s*:\s*", "", text)
+    words = {
+        token.casefold()
+        for token in re.findall(r"[A-Za-zÀ-ỹĐđ]{2,}", text)
+        if token.casefold() not in _OBJECTIVE_GENERIC_WORDS
+    }
+    symbols = {token.casefold() for token in _OBJECTIVE_SYMBOL_RE.findall(text)}
+    return words, symbols
+
+
+def _audit_learning_objective(ob: dict[str, Any], page_list: list[Any]) -> dict[str, Any]:
+    """Verify an objective from explicit block metadata plus teaching bodies.
+
+    Objectives can intentionally span a small set of lessons (for example the
+    source's series-and-parallel skill).  We therefore select only teaching
+    blocks whose explicit ``params.objectives`` share at least two domain words
+    or two source symbols, then require the same evidence in their bodies.
+    Page titles, chapter titles, summaries, and generated prose outside those
+    bodies are never used as proof.
+    """
+    source_words, source_symbols = _objective_components(ob.get("quote", ""))
+    if not source_words and not source_symbols:
+        return {"status": "UNVERIFIED", "reason": "NO_DETERMINISTIC_OBJECTIVE_TERMS", "pointer": "", "missing_tokens": []}
+
+    selected: list[tuple[str, set[str], set[str], set[str], set[str]]] = []
+    min_word_hits = 1 if len(source_words) <= 1 else 2
+    min_symbol_hits = 1 if len(source_symbols) <= 1 else 2
+    for page in page_list:
+        pid = str(_page_field(page, "id", "") or "")
+        for block in _page_field(page, "blocks", []) or []:
+            bid = str(_page_field(block, "id", "") or "")
+            raw_type = _page_field(block, "type", "")
+            block_type = str(getattr(raw_type, "value", raw_type) or "").casefold()
+            if block_type not in {"section", "text", "example"}:
+                continue
+            params = _page_field(block, "params", {}) or {}
+            explicit = params.get("objectives") if isinstance(params, dict) else None
+            if not isinstance(explicit, list) or not explicit:
+                continue
+            explicit_words: set[str] = set()
+            explicit_symbols: set[str] = set()
+            for objective in explicit:
+                words, symbols = _objective_components(objective)
+                explicit_words.update(words)
+                explicit_symbols.update(symbols)
+            word_hits = len(source_words & explicit_words)
+            symbol_hits = len(source_symbols & explicit_symbols)
+            if word_hits < min_word_hits and symbol_hits < min_symbol_hits:
+                continue
+            payload = _page_field(block, "payload", {}) or {}
+            body_text = "\n".join(_teaching_bodies(payload))
+            body_words, body_symbols = _objective_components(body_text)
+            selected.append((f"{pid}/{bid}", explicit_words, explicit_symbols, body_words, body_symbols))
+
+    if not selected:
+        return {
+            "status": "MISSING",
+            "reason": "OBJECTIVE_METADATA_NOT_BOUND_TO_TEACHING_BLOCK",
+            "pointer": "",
+            "missing_tokens": sorted(source_words | source_symbols),
+        }
+
+    explicit_words = set().union(*(row[1] for row in selected))
+    explicit_symbols = set().union(*(row[2] for row in selected))
+    body_words = set().union(*(row[3] for row in selected))
+    body_symbols = set().union(*(row[4] for row in selected))
+    word_ratio = len(source_words & body_words) / max(1, len(source_words))
+    symbol_ratio = len(source_symbols & body_symbols) / max(1, len(source_symbols))
+    explicit_ok = (
+        len(source_words & explicit_words) >= min_word_hits
+        or len(source_symbols & explicit_symbols) >= min_symbol_hits
+    )
+    symbol_backed = len(source_symbols) >= 2 and symbol_ratio >= 0.6
+    body_ok = (symbol_backed or not source_words or word_ratio >= 0.6) and (
+        not source_symbols or symbol_ratio >= 0.6
+    )
+    best = max(
+        selected,
+        key=lambda row: (len(source_words & row[1]) + len(source_symbols & row[2]), row[0]),
+    )
+    if explicit_ok and body_ok:
+        return {
+            "status": "EQUIVALENT_VERIFIED",
+            "reason": "OBJECTIVE_METADATA_AND_TEACHING_EVIDENCE_VERIFIED",
+            "pointer": best[0],
+            "missing_tokens": [],
+        }
+    missing = sorted((source_words - body_words) | (source_symbols - body_symbols))
+    return {
+        "status": "PARTIAL",
+        "reason": "OBJECTIVE_TEACHING_EVIDENCE_INCOMPLETE",
+        "pointer": best[0],
+        "missing_tokens": missing,
+    }
 
 
 def _is_viete_outputs_subpart(subpart: str) -> bool:
@@ -630,6 +757,23 @@ def audit_obligations(plan: dict[str, Any], pages: Iterable[Any]) -> dict[str, A
                 "pointer": f"{pid}/{bid}/{q.get('question_id', '')}",
                 "method": "deterministic_token_and_output_check",
                 "missing_tokens": list(dict.fromkeys(missing_stem + missing_ans)),
+            })
+            continue
+
+        if ob["kind"] == "LEARNING_OBJECTIVE":
+            objective = _audit_learning_objective(ob, page_list)
+            rows.append({
+                "obligation_id": ob["obligation_id"],
+                "source_item_id": sid,
+                "kind": ob["kind"],
+                "label": ob.get("label", ""),
+                "obligation_type": "exposition",
+                "owner_chapter_id": ob.get("owner_chapter_id", ""),
+                "status": objective["status"],
+                "reason": objective["reason"],
+                "pointer": objective["pointer"],
+                "method": "deterministic_objective_metadata_and_body_check",
+                "missing_tokens": objective["missing_tokens"],
             })
             continue
 
