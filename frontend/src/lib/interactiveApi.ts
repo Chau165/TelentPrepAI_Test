@@ -23,7 +23,7 @@ export function setStudentToken(token: string | null): void {
   else sessionStorage.removeItem(STUDENT_TOKEN_KEY);
 }
 
-async function studentRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function studentRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStudentToken();
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);

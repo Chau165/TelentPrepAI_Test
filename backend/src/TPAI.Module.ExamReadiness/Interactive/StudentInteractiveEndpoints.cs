@@ -2,7 +2,9 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using TPAI.Module.ExamReadiness.Academic;
+using TPAI.Module.ExamReadiness.Infrastructure;
 using TPAI.Module.ExamReadiness.Interactive.Infrastructure;
 using TPAI.Module.PlatformWorkspaces.Features;
 using TPAI.SharedKernel.Security;
@@ -52,6 +54,27 @@ public static class StudentInteractiveEndpoints
             return Results.Ok(new { id = principal!.UserId, fullName = principal.FullName, roles = principal.Roles });
         });
 
+        group.MapGet("/programs", async (HttpContext http, IInteractivePrincipalResolver principals,
+            SignedTokenService tokens, [Microsoft.AspNetCore.Mvc.FromServices] ExamReadinessDbContext db,
+            ISourcePublicationGate gate, Guid? offeringId, Guid? curriculumId, CancellationToken ct) =>
+        {
+            var (principal, error) = await RequireStudentAsync(http, principals, tokens, ct);
+            return error ?? await AcademicEndpoints.StudentPrograms(db, gate, principal!.UserId, offeringId, curriculumId, ct);
+        });
+
+        group.MapPost("/programs/{offeringId:guid}/select", async (HttpContext http, IInteractivePrincipalResolver principals,
+            SignedTokenService tokens, [Microsoft.AspNetCore.Mvc.FromServices] ExamReadinessDbContext db, Guid offeringId, CancellationToken ct) =>
+        {
+            var (principal, error) = await RequireStudentAsync(http, principals, tokens, ct);
+            if (error != null) return error;
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            var program = (await AcademicEndpoints.PublishedPrograms(db, offeringId, ct)).Find(p => p.Id == offeringId);
+            if (program == null) return NotFound("Chương trình");
+            await AcademicEndpoints.SelectProgram(db, principal!.UserId, program, ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new { offeringId });
+        });
+
         group.MapGet("/activities", async (
             HttpContext http,
             IInteractivePrincipalResolver principals,
@@ -79,6 +102,8 @@ public static class StudentInteractiveEndpoints
                 if (act.ValidationState != ActivityValidationStates.AcademicallyVerified) continue;
                 var sourceCheck = await sourceGate.CheckSourcePublishedAsync(act.CurriculumVersionId, act.LessonContentId, ct);
                 if (!sourceCheck.AllPassed) continue;
+                if (sourceGate is SqlSourcePublicationGate sqlGate &&
+                    !await sqlGate.ReleasedForStudents(act.ExamTrackId, act.CurriculumVersionId, ct)) continue;
                 if (!await sourceGate.IsStudentAuthorizedForTrackAsync(principal.UserId, act.ExamTrackId, act.CurriculumVersionId, ct))
                     continue;
 
@@ -350,6 +375,9 @@ public static class StudentInteractiveEndpoints
         if (!sourceCheck.AllPassed)
             return (null, null, NotFound("Hoạt động tương tác"));
 
+        if (sourceGate is SqlSourcePublicationGate sqlGate &&
+            !await sqlGate.ReleasedForStudents(activity.ExamTrackId, activity.CurriculumVersionId, ct))
+            return (null, null, NotFound("Hoạt động tương tác"));
         var trackAllowed = await sourceGate.IsStudentAuthorizedForTrackAsync(studentId, activity.ExamTrackId, activity.CurriculumVersionId, ct);
         if (!trackAllowed)
             return (null, null, Error(403, "Hoạt động này không nằm trong phạm vi trường/lộ trình học của bạn.", "FORBIDDEN_SCOPE"));

@@ -13,13 +13,14 @@ using static TPAI.Module.ExamReadiness.Academic.AcademicEndpointHelpers;
 namespace TPAI.Module.ExamReadiness.Academic;
 
 /// <summary>Academic Manager slice: auth, schools/offerings, RuleSets, tracks/components, taxonomy. All mutations require ACADEMIC_MANAGER/PLATFORM_ADMIN.</summary>
-public static class AcademicEndpoints
+public static partial class AcademicEndpoints
 {
     public static IEndpointRouteBuilder MapAcademicEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/academic").WithTags("Academic Manager (Main Flow 1)");
 
         BlueprintFlow.Map(group);
+        MapAdmissions(group);
         group.MapPost("/auth/login", async (LoginRequest body, AcademicAuthService auth, SignedTokenService tokens, AcademicAuthOptions options, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Password))
@@ -49,12 +50,17 @@ public static class AcademicEndpoints
         group.MapPost("/schools", async (HttpContext http, ExamReadinessDbContext db, AcademicAuthService auth, SignedTokenService tokens, SchoolRequest body, CancellationToken ct) =>
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
-            if (!ValidCode(body.Code) || !NonEmpty(body.Name, 500)) return Validation("Mã trường (1-64 ký tự) và tên trường là bắt buộc.");
+            if (!ValidCode(body.Code) || !NonEmpty(body.Name, 250) || body.Address?.Length > 500 || body.ProvinceCode?.Length > 32)
+                return Validation("Kiểm tra mã trường, tên trường (tối đa 250 ký tự), mã tỉnh và địa chỉ.");
             if (body.SchoolType is not null and not ("UNKNOWN" or "OTHER" or "GENERAL" or "SPECIALIZED")) return Validation("schoolType phải thuộc UNKNOWN/OTHER/GENERAL/SPECIALIZED (CK_schools_school_type).");
-            if (await db.Schools.AnyAsync(s => s.Code == body.Code.Trim(), ct)) return Conflict("Mã trường đã tồn tại (UQ_schools_code).");
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            if (await db.Schools.AnyAsync(s => s.Code == body.Code.Trim(), ct)) return Conflict("Mã trường đã tồn tại.");
+            if (await db.Schools.AnyAsync(s => s.Name == body.Name.Trim() && s.ProvinceCode == body.ProvinceCode && s.Address == body.Address, ct))
+                return Conflict("Trường này đã có trong danh mục.");
             var school = new School { Id = Guid.NewGuid(), Code = body.Code.Trim(), Name = body.Name.Trim(), ProvinceCode = body.ProvinceCode, Address = body.Address, SchoolType = body.SchoolType, ManagingAuthority = body.ManagingAuthority, LevelCode = body.LevelCode?.Trim().ToUpperInvariant() ?? "OTHER", IsActive = body.IsActive ?? true, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
             db.Schools.Add(school);
             await SaveOrConflictAsync(db, ct);
+            await tx.CommitAsync(ct);
             await AuditQuietlyAsync(auth, principal!.UserId, "SCHOOL_CREATED", "schools", school.Id, new { school.Code }, ct);
             return Results.Created($"/api/academic/schools/{school.Id}", PublicSchool(school));
         });
@@ -132,7 +138,7 @@ public static class AcademicEndpoints
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             var ruleSet = await db.AdmissionRuleSets.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (ruleSet is null) return NotFound("RuleSet");
-            if (ruleSet.Code.StartsWith("BP-") && await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
+            if (await BlueprintFlow.Managed(db, ruleSet.Id, ct) || ruleSet.BlueprintSourceReviewedAt != null) return Conflict("Quy chế đã rà soát hoặc đang biên soạn. Hãy tạo phiên bản mới.");
             if (ruleSet.Status != "DRAFT") return Conflict("Chỉ sửa RuleSet ở trạng thái DRAFT; bản đã xuất bản là bất biến (hãy tạo version mới).");
             var validation = ValidateRuleSet(body); if (validation is not null) return validation;
             ruleSet.Name = body.Name.Trim(); ruleSet.AcademicYear = body.AcademicYear; ruleSet.ScopeType = body.ScopeType;
@@ -147,29 +153,12 @@ public static class AcademicEndpoints
         group.MapPost("/rulesets/{id:guid}/publish", async (Guid id, HttpContext http, ExamReadinessDbContext db, AcademicAuthService auth, SignedTokenService tokens, CancellationToken ct) =>
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
             var ruleSet = await db.AdmissionRuleSets.FirstOrDefaultAsync(r => r.Id == id, ct);
             if (ruleSet is null) return NotFound("RuleSet");
-            if (await BlueprintFlow.Managed(db, ruleSet.Id, ct)) return Conflict("Dùng quy trình biên soạn để quản lý bản này.");
-            if (ruleSet.Status != "DRAFT") return Conflict($"Không thể xuất bản RuleSet đang ở trạng thái {ruleSet.Status}.");
-            var trackIds = await db.ExamTracks.AsNoTracking()
-                .Where(track => track.RuleSetId == id && track.IsActive)
-                .Select(track => track.Id)
-                .ToListAsync(ct);
-            if (trackIds.Count == 0) return Conflict("RuleSet cần ít nhất một track hoạt động trước khi xuất bản.");
-            var trackLinks = await db.ExamTrackComponents.AsNoTracking()
-                .Where(link => trackIds.Contains(link.ExamTrackId) && link.IsActive)
-                .ToListAsync(ct);
-            if (trackIds.Any(trackId => !trackLinks.Any(link => link.ExamTrackId == trackId)))
-                return Conflict("Mỗi track hoạt động cần ít nhất một exam component.");
-            var componentIds = trackLinks.Select(link => link.ExamComponentId).Distinct().ToArray();
-            if (await db.ExamComponentCurricula.AsNoTracking()
-                    .Where(link => componentIds.Contains(link.ExamComponentId) && link.IsActive)
-                    .Select(link => link.ExamComponentId)
-                    .Distinct()
-                    .CountAsync(ct) != componentIds.Length)
-                return Conflict("Mỗi exam component cần ít nhất một curriculum hoạt động trước khi xuất bản.");
-            ruleSet.Status = "PUBLISHED"; ruleSet.PublishedAt = DateTime.UtcNow; ruleSet.PublishedBy = principal!.UserId;
-            await SaveOrConflictAsync(db, ct);
+            var failure = await PublishAdmissions(db, ruleSet, principal!.UserId, ct);
+            if (failure != null) return failure;
+            await tx.CommitAsync(ct);
             await AuditQuietlyAsync(auth, principal.UserId, "RULESET_PUBLISHED", "admission_rule_sets", id, new { ruleSet.Code }, ct);
             return Results.Ok(PublicRuleSet(ruleSet));
         });
@@ -382,10 +371,12 @@ public static class AcademicEndpoints
         group.MapPost("/subjects", async (HttpContext http, LearningDbContext db, AcademicAuthService auth, SignedTokenService tokens, TaxonomySubjectRequest body, CancellationToken ct) =>
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
-            if (!ValidCode(body.Code) || !NonEmpty(body.Name, 300)) return Validation("Mã và tên môn học là bắt buộc.");
-            if (await db.Subjects.AnyAsync(s => s.Code == body.Code.Trim(), ct)) return Conflict("Mã môn học đã tồn tại.");
+            if (!ValidCode(body.Code) || !NonEmpty(body.Name, 150)) return Validation("Kiểm tra mã và tên môn học (tối đa 150 ký tự).");
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            if (await db.Subjects.AnyAsync(s => s.Code == body.Code.Trim() || s.Name == body.Name.Trim(), ct)) return Conflict("Mã hoặc tên môn học đã tồn tại.");
             var subject = new Subject { Id = Guid.NewGuid(), Code = body.Code.Trim(), Name = body.Name.Trim(), IsActive = body.IsActive ?? true };
             db.Subjects.Add(subject); await SaveOrConflictAsync(db, ct);
+            await tx.CommitAsync(ct);
             await AuditQuietlyAsync(auth, principal!.UserId, "SUBJECT_CREATED", "subjects", subject.Id, new { subject.Code }, ct);
             return Results.Created($"/api/academic/subjects", new { subject.Id, subject.Code, subject.Name, subject.IsActive });
         });

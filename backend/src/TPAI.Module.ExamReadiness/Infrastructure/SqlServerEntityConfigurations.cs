@@ -153,7 +153,7 @@ internal sealed class ExamTrackComponentConfiguration : IEntityTypeConfiguration
         builder.Property(x => x.Weight).HasColumnName("weight").HasColumnType("decimal(6,2)").HasPrecision(6, 2).IsRequired(true);
         builder.Property(x => x.Weight).HasDefaultValueSql(@"((1))");
         builder.Property(x => x.IsRequired).HasColumnName("is_required").HasColumnType("bit").IsRequired(true);
-        builder.Property(x => x.IsRequired).HasDefaultValueSql(@"((1))");
+        builder.Property(x => x.IsRequired).HasDefaultValueSql(@"((1))").ValueGeneratedNever();
         builder.Property(x => x.DisplayOrder).HasColumnName("display_order").HasColumnType("int").IsRequired(true);
         builder.Property(x => x.DisplayOrder).HasDefaultValueSql(@"((1))");
         builder.Property(x => x.IsActive).HasColumnName("is_active").HasColumnType("bit").IsRequired(true);

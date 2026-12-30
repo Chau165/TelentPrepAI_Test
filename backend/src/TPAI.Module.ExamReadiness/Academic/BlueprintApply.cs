@@ -143,7 +143,7 @@ public static class BlueprintApply
                         var publishedLessons = publishedHistory[member.Revision - 1].Lessons;
                         BlueprintBook.Validate(publishedLessons);
                         await ValidatePublishedFlowLessonsAsync(db, memberCurriculumId, publishedLessons, ct);
-                        publishedFlowsToMark.Add(member);
+                        if (member.PublishedAt == null) publishedFlowsToMark.Add(member);
                     }
                     else if (isCurrent || (isRequired && !draftSatisfiedComponentIds.Contains(memberComponentId)))
                     {
@@ -248,13 +248,7 @@ public static class BlueprintApply
             }
             await db.SaveChangesAsync(ct);
             }
-            if (rule.Status == "DRAFT")
-            {
-                rule.Status = "PUBLISHED";
-                rule.PublishedAt = now;
-                rule.PublishedBy = actor;
-            }
-            await db.SaveChangesAsync(ct);
+            // Admission visibility requires a separate, rule-wide manager decision.
             foreach (var member in cohortRows.Select(x => x.Flow).Concat(publishedFlowsToMark))
             {
                 var updated = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET PublishedAt={now} WHERE Id={member.Id} AND PublishedAt IS NULL", ct);
@@ -546,7 +540,7 @@ public static class BlueprintApply
         return true;
     }
 
-    private static async Task<Guid?> ResolvePublishedReusableCurriculumAsync(ExamReadinessDbContext db, Guid componentId, CancellationToken ct)
+    internal static async Task<Guid?> ResolvePublishedReusableCurriculumAsync(ExamReadinessDbContext db, Guid componentId, CancellationToken ct)
     {
         var links = await (from link in db.ExamComponentCurricula.AsNoTracking()
                            join curriculum in db.CurriculumVersions.AsNoTracking() on link.CurriculumVersionId equals curriculum.Id

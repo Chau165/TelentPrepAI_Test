@@ -18,18 +18,23 @@ interface NavigationItem {
 }
 
 const primaryNavItems: NavigationItem[] = [
-  { label: 'Biên soạn học liệu', to: '/academic', icon: BookOpen, end: true },
-  { label: 'Hoạt động tương tác', to: '/academic/interactive', icon: Sparkles },
-  { label: 'Kiểm duyệt', to: '/academic/review', icon: ClipboardCheck }
+  { label: 'Tổng quan học thuật', to: '/academic', icon: Activity, end: true },
+  { label: '1. Thiết lập tuyển sinh', to: '/academic/setup', icon: GraduationCap },
+  { label: '2. Biên soạn học liệu', to: '/academic/materials', icon: BookOpen },
+  { label: '3. Duyệt và xuất bản', to: '/academic/release', icon: ClipboardCheck },
+  { label: 'Hoạt động tương tác', to: '/academic/interactive', icon: Sparkles }
 ];
 
 const advancedNavItems: NavigationItem[] = [
-  { label: 'Trường học', to: '/academic/schools', icon: Building2 },
-  { label: 'Kỳ thi & cấu hình', to: '/academic/exams', icon: GraduationCap },
+  { label: 'Danh mục trường học', to: '/academic/schools', icon: Building2 },
+  { label: 'Danh mục môn học', to: '/academic/subjects', icon: BookOpen },
+  { label: 'Quy chế tuyển sinh', to: '/academic/exams', icon: GraduationCap },
   { label: 'Kho kiến thức', to: '/academic/knowledge', icon: Network },
   { label: 'Chương trình học', to: '/academic/curricula', icon: BookCopy },
   { label: 'Ngân hàng câu hỏi', to: '/academic/questions', icon: Library },
-  { label: 'Nguồn tài liệu (lưu trữ)', to: '/academic/sources', icon: FileStack }
+  { label: 'Kho tài liệu nguồn', to: '/academic/sources', icon: FileStack },
+  { label: 'Đề thi các năm', to: '/academic/papers', icon: FileStack },
+  { label: 'Kiểm duyệt', to: '/academic/review', icon: ClipboardCheck }
 ];
 
 const systemNavItems: NavigationItem[] = [

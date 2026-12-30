@@ -214,6 +214,7 @@ public static class BlueprintFlow
             var flow = await Load(db, Actor(h), id, ct);
             if (flow == null) return NotFound("Hồ sơ");
             var track = await db.ExamTracks.SingleAsync(t => t.Id == flow.TrackId, ct);
+            var paper = await db.ExamComponents.AsNoTracking().SingleOrDefaultAsync(c => c.Id == flow.ExamComponentId, ct);
             var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
             var school = await db.Schools.SingleAsync(s => s.Id == flow.SchoolId, ct);
             var history = BlueprintHistory.Read(flow.History, flow.Revision);
@@ -230,6 +231,7 @@ public static class BlueprintFlow
             return Results.Ok(new
             {
                 flow.Id, flow.Subject, flow.Grade, trackId = track.Id, ruleSetId = rule.Id,
+                paperName = paper?.Name, maxScore = paper?.MaxScore, authority = paper?.AuthorityName,
                 academicYear = flow.AcademicYear, flow.Revision, flow.ApprovedAt, flow.PublishedAt,
                 school = school.Name, schoolProvince = school.ProvinceCode, exam = track.Name,
                 rule.SourceReference, ruleAcademicYear = rule.AcademicYear, rule.ScopeType, rule.ProvinceCode, rule.TargetSchoolName,
@@ -587,6 +589,7 @@ public static class BlueprintFlow
             return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản.");
         var track = await db.ExamTracks.SingleAsync(x => x.Id == flow.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
+        if (rule.Status != "DRAFT") return Conflict("Quy chế đã công bố, không thể thay đổi căn cứ.");
         var school = await db.Schools.SingleAsync(x => x.Id == flow.SchoolId, ct);
         var now = DateTime.UtcNow;
         var evidence = new BlueprintRuleSourceEvidence(body.SourceType, rule.ScopeType, rule.AcademicYear,
@@ -947,14 +950,19 @@ public static class BlueprintFlow
             !string.Equals(selected.Rule.SourceReference, reference, StringComparison.Ordinal))
             return Conflict("Căn cứ quy chế không khớp RuleSet đã chọn.");
 
+        var shared = await db.Database.SqlQuery<ExistingFlow>(
+            $"SELECT Id,OwnerId FROM dbo.academic_flows WHERE CurriculumId={selectedCurriculumId} AND ExamComponentId={selectedComponentId}")
+            .ToListAsync(ct);
+        if (shared.Count > 0)
+            return shared.Count == 1 && shared[0].OwnerId == actor
+                ? Results.Ok(new { id = shared[0].Id })
+                : Conflict("Học liệu đang được biên soạn trong hồ sơ khác.");
         var duplicate = await db.Database.SqlQuery<ExistingFlow>(
             $"SELECT Id,OwnerId FROM dbo.academic_flows WHERE SchoolId={school.Id} AND TrackId={selectedTrackId} AND ExamComponentId={selectedComponentId} AND Grade={body.Grade}")
             .SingleOrDefaultAsync(ct);
         if (duplicate != null)
         {
-            if (duplicate.OwnerId != actor) return Conflict("Component này đã có hồ sơ trong kỳ thi.");
-            await tx.CommitAsync(ct);
-            return Results.Ok(new { id = duplicate.Id });
+            return Conflict("Hướng này đã có hồ sơ cho phiên bản học liệu khác.");
         }
 
         var id = Guid.NewGuid();

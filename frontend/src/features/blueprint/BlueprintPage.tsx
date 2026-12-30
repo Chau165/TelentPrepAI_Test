@@ -187,6 +187,9 @@ type Summary = {
   publishedAt: string | null;
 };
 type Flow = Summary & {
+  paperName?: string;
+  authority?: string;
+  maxScore?: number;
   subject: string;
   grade: number;
   academicYear: number;
@@ -868,6 +871,7 @@ function ReviewWorkspace(props: {
 }
 
 export function BlueprintPage() {
+  const admission = new URLSearchParams(window.location.search).get('admission');
   const cache = useQueryClient();
   const initialFlowId = useRef(
     typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('flowId') ?? '') : ''
@@ -1000,6 +1004,7 @@ export function BlueprintPage() {
   useEffect(() => {
     if (!flow || initialStepApplied.current || flow.id !== initialFlowId.current) return;
     initialStepApplied.current = true;
+    if (flow.maxScore) setScore(flow.maxScore);
     setStep(flow.approvedAt ? 4 : flow.revision ? 2 : 1);
   }, [flow]);
 
@@ -1213,13 +1218,14 @@ export function BlueprintPage() {
         <div>
           <small>HỌC THUẬT / BIÊN SOẠN</small>
           <h1>{flow?.exam || 'Biên soạn chương trình'}</h1>
+          {admission && flow?.paperName && <p>{flow.paperName} · {flow.authority}</p>}
           <p>
             {flow
               ? flow.school + ' · ' + flow.subject + ' lớp ' + flow.grade + ' · ' + flow.academicYear
               : 'Từ tài liệu nguồn đến bài học sẵn sàng xuất bản.'}
           </p>
         </div>
-        <select
+        {admission ? <a className="text-blue-700" href={`/academic/materials?id=${encodeURIComponent(admission)}`}>← Danh sách học liệu</a> : <select
           aria-label="Mở hồ sơ"
           disabled={!!busy || !!edits || reviewDirty}
           value={id}
@@ -1234,18 +1240,18 @@ export function BlueprintPage() {
               {s.school} · {s.exam} · {status(s)}
             </option>
           ))}
-        </select>
+        </select>}
       </div>
-      <nav aria-label="Tiến độ">
-        {steps.map((title, i) => (
+      <nav aria-label="Tiến độ" className={admission ? 'bp-context' : undefined}>
+        {steps.map((title, i) => admission && i === 0 ? null : (
           <button
             key={i}
             aria-current={step === i ? 'step' : undefined}
             disabled={i > max || !!busy || !!edits || reviewDirty || !!feedback.trim() || (approved && i === 1)}
             onClick={() => go(i)}
           >
-            <span>{step > i ? '✓' : i + 1}</span>
-            {title}
+            <span>{step > i ? '✓' : i + (admission ? 0 : 1)}</span>
+            {admission && i === 4 ? 'Phê duyệt học liệu' : title}
           </button>
         ))}
       </nav>
@@ -1292,7 +1298,7 @@ export function BlueprintPage() {
         ))}
       {(error || queryError) && <p role="alert">{error || toUserMessage(queryError)}</p>}
       <fieldset disabled={!!busy}>
-        {step === 0 &&
+        {step === 0 && !admission &&
           (!id ? (
             <Setup create={(body) => mutate('', body, 1, 'Đang lưu hồ sơ…')} />
           ) : (
@@ -2039,6 +2045,7 @@ export function BlueprintPage() {
                     min="1"
                     max="1000"
                     value={score}
+                    readOnly={!!admission}
                     onChange={(e) => setScore(+e.target.value)}
                   />
                 </label>
@@ -2073,16 +2080,16 @@ export function BlueprintPage() {
             ) : (
               !flow.publishedAt && (
                 <>
-                  <p>Xuất bản sẽ công bố chương trình và các bài học đã duyệt; quy chế chỉ được công bố khi thuộc phạm vi áp dụng đã rà soát.</p>
+                  <p>Thao tác này xuất bản học liệu đã duyệt cùng hướng tại trường. Học sinh chỉ thấy chương trình sau khi quản lý công bố quy chế ở bước 3.</p>
                   {!canPublish && <p role="alert">Chưa thể xuất bản: còn ngoại lệ chưa xử lý, lỗi chặn, trích dẫn chưa xác minh hoặc chưa hoàn tất rà soát quy chế áp dụng.</p>}
                   <Button
                     disabled={!canPublish || reviewDirty}
                     onClick={() => {
-                      if (window.confirm('Xác nhận xuất bản quy chế và chương trình này?'))
+                      if (window.confirm('Xác nhận xuất bản nhóm học liệu đã duyệt của hướng này?'))
                         void mutate(id + '/publish', {}, 4, 'Đang xuất bản…');
                     }}
                   >
-                    Xuất bản chương trình
+                    Xuất bản học liệu
                   </Button>
                 </>
               )

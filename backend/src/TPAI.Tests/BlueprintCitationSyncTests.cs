@@ -417,7 +417,8 @@ public sealed class BlueprintCitationSyncTests
         var stateAfterFirstPublish = await harness.ReadPublicationStateDirectFromSqlAsync([mathFlow.Id, litFlow.Id]);
         Assert.Equal("PUBLISHED", stateAfterFirstPublish.CurriculumStatus);
         Assert.Equal("PUBLISHED", (await harness.ReadPublicationStateDirectFromSqlAsync([litFlow.Id])).CurriculumStatus);
-        Assert.Equal("PUBLISHED", stateAfterFirstPublish.RuleSetStatus);
+        // Publishing learning materials must leave the explicit admissions decision to the manager.
+        Assert.Equal("DRAFT", stateAfterFirstPublish.RuleSetStatus);
         Assert.All(stateAfterFirstPublish.FlowPublishedAt.Values, publishedAt => Assert.NotNull(publishedAt));
 
         // Repeated Publish on either flow must be idempotent without duplicates or modifications.

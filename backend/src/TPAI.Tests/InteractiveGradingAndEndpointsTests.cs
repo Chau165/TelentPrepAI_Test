@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using TPAI.Module.ExamReadiness.Infrastructure;
 using TPAI.Module.ExamReadiness.Interactive;
 using TPAI.Module.ExamReadiness.Interactive.Infrastructure;
 using TPAI.Module.PlatformWorkspaces.Features;
@@ -265,7 +267,7 @@ public sealed class InteractiveGradingAndEndpointsTests
         Assert.True(limiter.TryAcquire(s2, act, maxPerMinute: 2));
     }
 
-    private sealed class InteractiveTestHost : IAsyncDisposable
+    internal sealed class InteractiveTestHost : IAsyncDisposable
     {
         private readonly WebApplication app;
         private readonly SignedTokenService tokens;
@@ -293,7 +295,7 @@ public sealed class InteractiveGradingAndEndpointsTests
             EvidenceRecorder = evidenceRecorder;
         }
 
-        public static async Task<InteractiveTestHost> StartAsync()
+        public static async Task<InteractiveTestHost> StartAsync(DbContextOptions<ExamReadinessDbContext>? examOptions = null)
         {
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -317,7 +319,12 @@ public sealed class InteractiveGradingAndEndpointsTests
             builder.Services.AddSingleton<IInteractiveActivityRepository>(repo);
             builder.Services.AddSingleton<IInteractiveSpecProvider>(provider);
             builder.Services.AddSingleton(outbox);
-            builder.Services.AddSingleton<ISourcePublicationGate>(sourceGate);
+            if (examOptions == null) builder.Services.AddSingleton<ISourcePublicationGate>(sourceGate);
+            else
+            {
+                builder.Services.AddScoped(_ => new ExamReadinessDbContext(examOptions));
+                builder.Services.AddScoped<ISourcePublicationGate, SqlSourcePublicationGate>();
+            }
             builder.Services.AddSingleton<ILearningEvidenceRecorder>(evidenceRecorder);
             builder.Services.AddSingleton<IInteractivePrincipalResolver>(identityLookup);
             builder.Services.AddSingleton<InteractiveRateLimiter>();
@@ -330,6 +337,9 @@ public sealed class InteractiveGradingAndEndpointsTests
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
             return new InteractiveTestHost(app, tokens, new Uri(address), repo, outbox, sourceGate, evidenceRecorder);
         }
+
+        public HttpClient StudentClient() => ClientAs(StudentAId, ["STUDENT"]);
+        public HttpClient ManagerClient() => ClientAs(ManagerId, ["ACADEMIC_MANAGER"]);
 
         public HttpClient ClientAs(Guid userId, IReadOnlyList<string> roles)
         {

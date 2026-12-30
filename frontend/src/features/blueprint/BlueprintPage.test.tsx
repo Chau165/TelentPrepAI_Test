@@ -6,6 +6,28 @@ import { BlueprintPage } from './BlueprintPage';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('tải lại hồ sơ từ danh sách học liệu mở thẳng tài liệu, không khởi tạo tác vụ mới', async () => {
+  const original = window.location.href;
+  const flow = { id: 'existing', exam: 'Chuyên Hóa', school: 'Trường A', subject: 'Toán', paperName: 'Toán chung',
+    grade: 9, academicYear: 2027, revision: 0, history: [], authority: 'Sở', maxScore: 10 };
+  const writes: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (init.method && init.method !== 'GET') writes.push(url);
+    return new Response(JSON.stringify(url.endsWith('/flow/existing') ? flow : []));
+  }));
+  try {
+    window.history.replaceState({}, '', '/academic/materials/author?flowId=existing&admission=r');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><BlueprintPage /></QueryClientProvider>);
+    await screen.findByText('Toán chung · Sở');
+    await waitFor(() => expect(screen.getByRole('button', { name: /1 Tài liệu/ })).toHaveAttribute('aria-current', 'step'));
+    expect(screen.getByRole('button', { name: /4 Phê duyệt học liệu/ })).toBeDisabled();
+    expect(screen.queryByLabelText('Mở hồ sơ')).toBeNull();
+    expect(screen.queryByText('Cấu hình')).toBeNull();
+    expect(writes).toEqual([]);
+  } finally { window.history.replaceState({}, '', original); }
+});
+
 it('hiển thị tên chương và bài một lần khi trùng, giữ cả hai khi khác nhau', async () => {
   const user = userEvent.setup();
   const makeLesson = (id: string, chapter: string, title: string) => ({
@@ -140,9 +162,9 @@ it('mở lại hồ sơ, đọc bài và tách duyệt khỏi xuất bản', asy
   await user.click(screen.getByRole('button', { name: 'Học liệu' }));
   expect(screen.getByRole('article')).toHaveTextContent('Nội dung có ví dụ.');
   await user.click(screen.getByRole('button', { name: /Đến bước phê duyệt/ }));
-  expect(screen.queryByRole('button', { name: 'Xuất bản chương trình' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Xuất bản học liệu' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Phê duyệt và lưu bản nháp' }));
-  expect(await screen.findByRole('button', { name: 'Xuất bản chương trình' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Xuất bản học liệu' })).toBeVisible();
   expect(actions).toEqual(['abc/approve']);
 });
 
@@ -180,7 +202,7 @@ it('hiển thị trích dẫn chưa xác minh và chặn xuất bản cho đến
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'review-flow');
 
   expect((await screen.findAllByText(/Chưa xác minh/)).length).toBeGreaterThan(0);
-  expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Xuất bản học liệu' })).toBeDisabled();
 });
 
 it('rà soát nguồn quy chế áp dụng, xử lý ngoại lệ trong hàng đợi rồi mới xuất bản được', async () => {
@@ -242,7 +264,7 @@ it('rà soát nguồn quy chế áp dụng, xử lý ngoại lệ trong hàng đ
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'review-flow');
 
   // Step 4 keeps the regulation review because this program declares a source reference.
-  expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Xuất bản học liệu' })).toBeDisabled();
   await user.selectOptions(screen.getByLabelText('Quyết định rà soát quy chế'), 'ACCEPTED_UNRESOLVED');
   fireEvent.change(screen.getByLabelText('Ghi chú rà soát quy chế'), { target: { value: 'Đã ghi nhận văn bản chưa đối chiếu.' } });
   await user.click(screen.getByRole('button', { name: 'Lưu rà soát nguồn quy chế' }));
@@ -261,8 +283,8 @@ it('rà soát nguồn quy chế áp dụng, xử lý ngoại lệ trong hàng đ
   await user.click(screen.getByRole('button', { name: 'Chấp nhận kèm căn cứ' }));
 
   await user.click(screen.getByRole('button', { name: /Duyệt và xuất bản/ }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Xuất bản chương trình' })).toBeEnabled());
-  await user.click(screen.getByRole('button', { name: 'Xuất bản chương trình' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Xuất bản học liệu' })).toBeEnabled());
+  await user.click(screen.getByRole('button', { name: 'Xuất bản học liệu' }));
   expect(actions).toEqual([
     'review-flow/rule-source/review',
     'review-flow/exceptions/review',
@@ -768,7 +790,7 @@ it('công thức và mã trang AI không phải trích dẫn; claim khớp nguy�
   await user.click(screen.getByRole('button', { name: 'Phê duyệt chương trình' }));
   expect(screen.getByText(/không phát sinh căn cứ quy chế/)).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Phê duyệt và lưu bản nháp' }));
-  expect(await screen.findByRole('button', { name: 'Xuất bản chương trình' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Xuất bản học liệu' })).toBeVisible();
   expect(actions).toEqual(['auto-flow/approve']);
 });
 

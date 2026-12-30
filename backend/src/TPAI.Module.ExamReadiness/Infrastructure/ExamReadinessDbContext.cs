@@ -3,6 +3,10 @@ using TPAI.Module.ExamReadiness.Domain;
 
 namespace TPAI.Module.ExamReadiness.Infrastructure;
 
+// Read-only projection. BlueprintFlow owns writes to the existing academic_flows table.
+internal sealed record AdmissionFlowState(Guid Id, Guid TrackId, Guid? CurriculumId, int Revision,
+    DateTime? ApprovedAt, DateTime? PublishedAt);
+
 /// <summary>Read-only schema synchronization context. SQL Server DDL remains authoritative.</summary>
 public sealed class ExamReadinessDbContext(DbContextOptions<ExamReadinessDbContext> options) : DbContext(options)
 {
@@ -58,6 +62,7 @@ public sealed class ExamReadinessDbContext(DbContextOptions<ExamReadinessDbConte
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<AdmissionFlowState>().ToView("academic_flows", "dbo").HasKey(x => x.Id);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ExamReadinessDbContext).Assembly);
         foreach (var entity in modelBuilder.Model.GetEntityTypes())
         {

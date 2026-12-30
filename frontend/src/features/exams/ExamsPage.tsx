@@ -109,7 +109,10 @@ export const ExamsPage: React.FC = () => {
   });
 
   const publish = useMutation({
-    mutationFn: academicApi.publishRuleSet,
+    mutationFn: async (id: string) => {
+      if (!window.confirm('Công bố tất cả các hướng của quy chế này cho học sinh?')) throw new Error('Đã hủy xuất bản.');
+      return academicApi.publishRuleSet(id);
+    },
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: queryKeys.ruleSets }); toast.notify('RuleSet đã xuất bản.'); },
     onError: (cause) => toast.notify(toUserMessage(cause), 'error')
   });

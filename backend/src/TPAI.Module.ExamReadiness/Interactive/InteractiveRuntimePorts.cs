@@ -58,6 +58,18 @@ public sealed class InMemorySourcePublicationGate : ISourcePublicationGate
 
 public sealed class SqlSourcePublicationGate(ExamReadinessDbContext db) : ISourcePublicationGate
 {
+    private List<AcademicEndpoints.ProgramView>? publishedPrograms;
+
+    internal async Task<bool> ReleasedForStudents(Guid trackId, Guid curriculumId, CancellationToken ct)
+    {
+        // The service is request-scoped. Keep the list and direct activity checks aligned.
+        publishedPrograms ??= await AcademicEndpoints.PublishedPrograms(db, null, ct);
+        if (publishedPrograms.Any(p => p.TrackId == trackId && p.Papers.Any(x => x.CurriculumId == curriculumId))) return true;
+        // Standalone activities without an admissions track retain their original source gates.
+        return !await db.ExamTracks.AnyAsync(t => t.Id == trackId, ct)
+            && !await db.ExamComponentCurricula.AnyAsync(x => x.CurriculumVersionId == curriculumId, ct);
+    }
+
     public async Task<SourcePublicationCheckResult> CheckSourcePublishedAsync(Guid curriculumVersionId, Guid lessonContentId, CancellationToken ct)
     {
         var curriculum = await db.CurriculumVersions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == curriculumVersionId, ct);
@@ -97,7 +109,7 @@ public sealed class SqlSourcePublicationGate(ExamReadinessDbContext db) : ISourc
                       select trackComponent.Id).AnyAsync(ct);
     }
 
-    private static bool AreLessonCitationsReviewed(string? contentJson)
+    internal static bool AreLessonCitationsReviewed(string? contentJson, bool requireVerified = false, bool publishedFlow = false)
     {
         if (string.IsNullOrWhiteSpace(contentJson)) return false;
         try
@@ -108,12 +120,16 @@ public sealed class SqlSourcePublicationGate(ExamReadinessDbContext db) : ISourc
             foreach (var item in arr.EnumerateArray())
             {
                 var status = item.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
-                if (status is not ("VERIFIED" or "ACCEPTED_UNRESOLVED" or "VERIFIED_SOURCE_MATCH"))
+                if (publishedFlow && status != "ACCEPTED_UNRESOLVED" && item.TryGetProperty("classification", out var category)
+                    && category.GetString() is BlueprintReviewCategories.AutoChecked or BlueprintReviewCategories.NonSource)
+                    continue;
+                if (status is not ("VERIFIED" or "ACCEPTED_UNRESOLVED" or "VERIFIED_SOURCE_MATCH") ||
+                    requireVerified && status == "ACCEPTED_UNRESOLVED")
                     return false;
             }
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
