@@ -319,13 +319,15 @@ public static class AcademicEndpoints
         {
             var (principal, error) = await RequireManagerAsync(http, auth, tokens, ct); if (error is not null) return error;
             if (!await db.ExamComponents.AnyAsync(c => c.Id == componentId, ct)) return NotFound("Exam component");
-            if (await (from componentLink in db.ExamTrackComponents
-                       join track in db.ExamTracks on componentLink.ExamTrackId equals track.Id
-                       join rule in db.AdmissionRuleSets on track.RuleSetId equals rule.Id
-                       where componentLink.ExamComponentId == componentId && rule.Status == "PUBLISHED"
-                       select componentLink.Id).AnyAsync(ct))
-                return Conflict("Component đã được dùng trong RuleSet xuất bản; không thể thay đổi curriculum mapping.");
-            if (!await db.CurriculumVersions.AnyAsync(c => c.Id == body.CurriculumVersionId, ct)) return Validation("curriculumVersionId không tồn tại.");
+            var curriculum = await db.CurriculumVersions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == body.CurriculumVersionId, ct);
+            if (curriculum is null) return Validation("curriculumVersionId không tồn tại.");
+            var inPublishedRuleSet = await (from componentLink in db.ExamTrackComponents
+                                            join track in db.ExamTracks on componentLink.ExamTrackId equals track.Id
+                                            join rule in db.AdmissionRuleSets on track.RuleSetId equals rule.Id
+                                            where componentLink.ExamComponentId == componentId && rule.Status == "PUBLISHED"
+                                            select componentLink.Id).AnyAsync(ct);
+            if (inPublishedRuleSet && (curriculum.Status != "DRAFT" || body.IsPrimary))
+                return Conflict("Component đã được dùng trong RuleSet xuất bản; chỉ được gắn thêm curriculum DRAFT không chính để chuẩn bị phiên bản mới, không thay đổi cấu hình đã xuất bản.");
             if (await db.ExamComponentCurricula.AnyAsync(x => x.ExamComponentId == componentId && x.CurriculumVersionId == body.CurriculumVersionId, ct))
                 return Conflict("Chương trình đã được gắn với component này.");
             if (body.IsPrimary && await db.ExamComponentCurricula.AnyAsync(x => x.ExamComponentId == componentId && x.IsPrimary && x.IsActive, ct))

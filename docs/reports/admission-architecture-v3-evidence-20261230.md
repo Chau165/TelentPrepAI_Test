@@ -1,9 +1,9 @@
 # Admission Architecture V3 — Báo cáo bằng chứng nghiệm thu
 
-**Trạng thái:** READY_FOR_REVIEW
+**Trạng thái:** READY_FOR_REVIEW · CHỜ KHÔI PHỤC ACCEPTANCE CLONE TRƯỚC UAT
 **Ngày:** 30/12/2026
 **Branch:** `feat/admission-architecture-v3`
-**HEAD đã push:** `0c5b21b` · Commit correction: tạo local trong lượt này, chưa push
+**HEAD đã push:** `80baa943ef4daca24c698da45de693391acf2209` · Correction hiện tại chưa commit/push
 
 > Không tìm thấy `IMPLEMENTATION_REPORT_TEMPLATE.md` trong repository tại các đường dẫn đã kiểm tra; báo cáo dùng cấu trúc theo yêu cầu của nhiệm vụ và không tạo báo cáo trùng lặp.
 
@@ -22,7 +22,7 @@
 
 **Bằng chứng:** Test SQL `SqlServer_Publish_SynchronizesMultiSubjectCitations_IsIdempotent_AndPersistsToSql` trên clone LocalDB PASS; test khẳng định hai flow dùng component và curriculum khác nhau nhưng cùng xuất bản thành công, cả hai curriculum đều PUBLISHED. Test rollback `SqlServer_Publish_RejectsAndRollsBackOnMissingInvalidOrMismatchedLessonIdentity` PASS.
 
-## 2. Tái sử dụng curriculum qua nhiều trường/track (P1) — SỬA MỘT PHẦN, GIỮ CƠ CHẾ DANH MỤC
+## 2. Tái sử dụng curriculum qua nhiều trường/track (P1) — ĐÃ SỬA, CHỜ UAT
 
 **Hành vi đã xác minh:** Liên kết component–curriculum và offering dùng chung đã đúng. Rủi ro còn lại nằm ở approval: `BlueprintApply.Commit` (nhánh duyệt) luôn tạo mới unit/lesson/material, nên duyệt lại cùng nội dung vào cùng curriculum dùng chung có thể tạo bản sao hoặc xung đột khóa chính.
 
@@ -30,7 +30,7 @@
 
 **Ranh giới tái sử dụng:** Tạo hồ sơ biên soạn mới vẫn yêu cầu curriculum DRAFT. Curriculum đã PUBLISHED được tái sử dụng qua liên kết component–curriculum/offering hiện có và qua quyền truy cập học sinh; không sửa nội dung đã xuất bản tại Main Flow 1B. Muốn biên soạn tiếp phải dùng phiên bản curriculum DRAFT mới.
 
-**Bằng chứng:** Dataset đại diện (mục 7) cho thấy cùng component Toán chung được hai track dùng với hệ số khác nhau; test xuất bản đa môn không nhân đôi lesson khi lặp lại publish. Không gọi DeepTutor và không sinh sách mới.
+**Bằng chứng:** Test tuần tự `SqlServer_SequentialPublication_ReusesPublishedCommonCurriculaAcrossTracksAndSchools` và test required/optional đều PASS trong lần chạy acceptance gần nhất trước khi LocalDB bị mất file vật lý. Nhóm test publication/rollback hiện có cũng PASS trong lần chạy đó. Không gọi DeepTutor để sinh nội dung và không sinh sách mới.
 
 ## 3. Vòng đời RuleSet/curriculum (P1) — ĐÃ SỬA CHẶN CHẶN LƯU LƯỢNG
 
@@ -83,13 +83,13 @@ Clone LocalDB riêng `TalentPrepAI_V3Acceptance_Test` được tạo từ backup
 
 ## 9. Nghiệm thu trình duyệt bằng Chrome DevTools MCP
 
-Đã kiểm tra tiến trình/cổng: Ollama và 9Router đang chạy; DeepTutor (8001) không chạy và không cần thiết cho các kiểm chứng CRUD/phân quyền/xuất bản tất định này. Đã khởi động backend+frontend tạm trỏ vào clone, đăng nhập bằng thao tác thủ công của owner (không trích xuất mật khẩu, không giả lập xác thực). Frontend mặc định ở 5173/proxy 8080 và proxy DeepTutor test đang chiếm 8080 được giữ nguyên; bản tạm ở 5174/5102 đã dừng sau nghiệm thu.
+Đã build lại backend/frontend PASS. Backend/frontend tạm đã được khởi động lại trên 5102/5174, nhưng không đạt readiness vì acceptance clone còn metadata database trong LocalDB nhưng mất các file vật lý `TalentPrepAI_V3Acceptance_Test.mdf/.ldf` dưới thư mục tạm được dùng cho clone. DeepTutor launcher đã được yêu cầu chạy nền, không gọi capability generation.
 
 Trên trình duyệt đã xác minh: cấu hình RuleSet/track đã xuất bản; tạo component canonical mới; hiển thị component dùng lại với hệ số riêng; đăng ký đề cũ; chọn Trường B + track Vật lí đã xuất bản + Toán chung + curriculum DRAFT và tạo thành công hồ sơ Main Flow 1B (POST `/api/academic/flow/` trả 200, mở ở bước Tài liệu). Console chỉ có lỗi websocket HMR của Vite tạm do lệch host localhost/127.0.0.1, không có lỗi ứng dụng. Việc duyệt/xuất bản thực tế được chứng minh bằng test SQL trên clone, không phát sinh nội dung owner thật.
 
 ## 10. Kiểm thử và CI
 
-- Backend build (API): PASS.
+- Backend build (API): PASS; runtime readiness hiện BLOCKED bởi acceptance clone mất file vật lý.
 - V3 + Blueprint SQL trên clone: `AdmissionArchitectureV3Tests` 4/4 PASS; xuất bản đa môn PASS; rollback PASS; Setup thiếu quy chế PASS; mock book từ stage đến publish PASS.
 - Toàn bộ backend Debug: 534 passed, 17 skipped (opt-in SQL), 0 failed.
 - Backend Release tương đương CI: 534 passed, 17 skipped, 0 failed.
@@ -104,7 +104,8 @@ Không gọi DeepTutor hoặc LLM mới trong lượt này; không sinh lại s�
 
 - Chưa chạy live generation qua DeepTutor trong lượt này (không cần cho các khẳng định ở trên và không được tự ý phát sinh sách mới).
 - Remote CI chỉ chạy khi owner cho phép push/PR theo trigger hiện tại của workflow.
+- Cần khôi phục hoặc tạo lại acceptance clone từ nguồn hợp lệ trước khi mở URL UAT; không tự động sửa bằng cách chạm vào owner DB.
 
 ## Kết luận
 
-Các P1 đã xác nhận đã được sửa hoặc kiểm chứng giữ nguyên như trên. Trạng thái là **READY_FOR_REVIEW**; cổng phát hành còn lại duy nhất là push commit correction và chạy remote CI qua PR.
+Các P1 đã xác nhận đã được sửa hoặc kiểm chứng giữ nguyên như trên. Correction đã build PASS và đã có bằng chứng test acceptance trước sự cố file LocalDB. Trạng thái vẫn **READY_FOR_REVIEW**; chưa chuyển **READY_FOR_UAT** vì acceptance clone cần được khôi phục trước khi bàn giao URL chạy được.
