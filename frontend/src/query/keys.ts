@@ -10,6 +10,7 @@ export const queryKeys = {
   componentSkills: (trackId: string, componentId: string) =>
     ['tracks', trackId, 'components', componentId, 'skills'] as const,
   componentCurricula: (componentId: string) => ['components', componentId, 'curricula'] as const,
+  componentPapers: (componentId: string) => ['components', componentId, 'historical-papers'] as const,
   subjects: ['subjects'] as const,
   domains: ['domains'] as const,
   topics: ['topics'] as const,

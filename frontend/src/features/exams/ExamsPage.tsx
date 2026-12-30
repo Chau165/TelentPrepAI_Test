@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, Plus } from 'lucide-react';
 import { academicApi } from '../../lib/academicApi';
 import { CODE_PATTERN, formatDate, rulesetStatusLabel, rulesetStatusTone, scopeTypeLabel, toUserMessage } from '../../lib/format';
-import { useCanonicalComponents, useComponents, useComponentCurricula, useCurricula, useRuleSets, useSchools, useSkills, useSubjects, useTracks } from '../../query/academicHooks';
+import { useCanonicalComponents, useComponents, useComponentCurricula, useCurricula, useHistoricalPapers, useRuleSets, useSchools, useSkills, useSources, useSubjects, useTracks } from '../../query/academicHooks';
 import { queryKeys } from '../../query/keys';
 import { useToast } from '../../components/ui/Toast';
 import { Button, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, Select, StatusBadge, TableWrapper, Td, TextInput, Th } from '../../components/ui/primitives';
@@ -56,9 +56,16 @@ export const ExamsPage: React.FC = () => {
         return academicApi.createTrack({ ruleSetId: form.ruleSetId, code: form.code.trim(), name: form.name.trim(), targetSchoolGroup: form.targetSchoolGroup.trim() || null });
       }
       if (kind === 'component') {
-        const weight = Number(form.weight), maxScore = Number(form.maxScore), subjectId = form.subjectId;
-        if (!selectedTrackId || !subjectId || !form.code?.trim() || !form.name?.trim() || !(weight > 0) || !(maxScore > 0)) throw new Error('Chọn track, môn thi và nhập các trường bắt buộc.');
-        return academicApi.createComponent(selectedTrackId, { code: form.code.trim(), name: form.name.trim(), subjectId, weight, maxScore, durationMinutes: form.durationMinutes ? Number(form.durationMinutes) : null, questionCount: form.questionCount ? Number(form.questionCount) : null });
+        const weight = Number(form.weight), maxScore = Number(form.maxScore), displayOrder = Number(form.displayOrder), subjectId = form.subjectId;
+        if (!selectedTrackId || !subjectId || !form.code?.trim() || !form.name?.trim() || !form.authorityName?.trim() || !form.examVersion?.trim() || !(weight > 0) || !(maxScore > 0) || !Number.isInteger(displayOrder) || displayOrder <= 0) throw new Error('Chọn track, môn thi và nhập đầy đủ thuộc tính canonical, trọng số, thứ tự hợp lệ.');
+        return academicApi.createComponent(selectedTrackId, {
+          code: form.code.trim(), name: form.name.trim(), subjectId, weight, maxScore,
+          durationMinutes: form.durationMinutes ? Number(form.durationMinutes) : null,
+          questionCount: form.questionCount ? Number(form.questionCount) : null,
+          displayOrder, isRequired: form.isRequired !== 'false',
+          examType: form.examType || 'COMMON', authorityScope: form.authorityScope || 'UNSPECIFIED',
+          authorityName: form.authorityName.trim(), examVersion: form.examVersion.trim()
+        });
       }
       if (kind === 'component-link') {
         const weight = Number(form.weight), displayOrder = Number(form.displayOrder);
@@ -107,7 +114,7 @@ export const ExamsPage: React.FC = () => {
     onError: (cause) => toast.notify(toUserMessage(cause), 'error')
   });
 
-  const open = (nextKind: Exclude<SetupKind, null>) => { setKind(nextKind); setForm({ academicYear: String(currentYear), scopeType: 'NATIONAL', isPilot: 'false', weight: '1', maxScore: '100', priorityWeight: '1', displayOrder: '1', isRequired: 'true', isPrimary: 'true' }); setError(null); };
+  const open = (nextKind: Exclude<SetupKind, null>) => { setKind(nextKind); setForm({ academicYear: String(currentYear), scopeType: 'NATIONAL', isPilot: 'false', weight: '1', maxScore: '100', priorityWeight: '1', displayOrder: '1', isRequired: 'true', isPrimary: 'true', examType: 'COMMON', authorityScope: 'UNSPECIFIED', examVersion: '1' }); setError(null); };
   const requiredDataLoading = [rulesets, tracks, canonicalComponents, subjects, schools, skills, curricula].some((query) => query.isPending);
   const failed = [rulesets, tracks, canonicalComponents, subjects, schools, skills, curricula].some((query) => query.isError);
   const selectedTrack = tracks.data?.find((track) => track.id === selectedTrackId);
@@ -129,7 +136,7 @@ export const ExamsPage: React.FC = () => {
         <div className="grid gap-5 xl:grid-cols-2">
           <SectionCard title="Môn thi theo track" description="Chọn track để xem môn thi, trọng số và năng lực được gán.">
             <div className="mb-4 max-w-sm"><FormField id="component-track" label="Track kỳ thi"><Select id="component-track" value={selectedTrackId} onChange={(event) => { setSelectedTrackId(event.target.value); setSelectedComponentId(''); }}><option value="">Chọn track…</option>{tracks.data?.map((track) => <option key={track.id} value={track.id}>{track.code} · {track.name}</option>)}</Select></FormField></div>
-             {!selectedTrack ? <p className="text-sm text-slate-500">Chọn track để xem các môn thi.</p> : components.isPending ? <LoadingState label="Đang tải môn thi…" rows={2} /> : components.isError ? <ErrorState message={toUserMessage(components.error)} onRetry={() => void components.refetch()} /> : !components.data?.length ? <EmptyState title="Track chưa có môn thi" description="Tạo hoặc gắn một component canonical để hoàn thiện cấu hình." action={<div className="flex gap-2"><Button onClick={() => open('component')}>Tạo component</Button><Button variant="secondary" onClick={() => open('component-link')}>Gắn component có sẵn</Button></div>} /> : <div className="space-y-2">{components.data?.map((component) => <ComponentRow key={component.id} component={component} trackId={selectedTrack.id} onLinkSkill={() => { setSelectedComponentId(component.id); open('component-skill'); }} onLinkCurriculum={() => { setSelectedComponentId(component.id); open('component-curriculum'); }} />)}<div className="flex gap-2"><Button size="sm" variant="secondary" onClick={() => open('component')}>Tạo component</Button><Button size="sm" variant="secondary" onClick={() => open('component-link')}>Gắn component có sẵn</Button></div></div>}
+             {!selectedTrack ? <p className="text-sm text-slate-500">Chọn track để xem các môn thi.</p> : components.isPending ? <LoadingState label="Đang tải môn thi…" rows={2} /> : components.isError ? <ErrorState message={toUserMessage(components.error)} onRetry={() => void components.refetch()} /> : !components.data?.length ? <EmptyState title="Track chưa có môn thi" description="Tạo hoặc gắn một component canonical để hoàn thiện cấu hình." action={<div className="flex gap-2"><Button onClick={() => open('component')}>Tạo component</Button><Button variant="secondary" onClick={() => open('component-link')}>Gắn component có sẵn</Button></div>} /> : <div className="space-y-2">{components.data?.map((component) => <ComponentRow key={component.id} component={component} trackId={selectedTrack.id} subjectName={subjects.data?.find((subject) => subject.id === component.subjectId)?.name} onLinkSkill={() => { setSelectedComponentId(component.id); open('component-skill'); }} onLinkCurriculum={() => { setSelectedComponentId(component.id); open('component-curriculum'); }} />)}<div className="flex gap-2"><Button size="sm" variant="secondary" onClick={() => open('component')}>Tạo component</Button><Button size="sm" variant="secondary" onClick={() => open('component-link')}>Gắn component có sẵn</Button></div></div>}
           </SectionCard>
           <SectionCard title="Kỳ thi áp dụng tại trường" description="Tạo offering để gắn track vào một trường cụ thể.">
             <div className="mb-4 max-w-sm"><FormField id="offering-school" label="Trường học"><Select id="offering-school" value={selectedSchoolId} onChange={(event) => setSelectedSchoolId(event.target.value)}><option value="">Chọn trường…</option>{schools.data?.map((school) => <option key={school.id} value={school.id}>{school.code} · {school.name}</option>)}</Select></FormField></div>
@@ -160,14 +167,20 @@ export const ExamsPage: React.FC = () => {
             <FormField id="component-code" label="Mã môn thi" required><TextInput id="component-code" value={form.code ?? ''} onChange={(event) => setForm({ ...form, code: event.target.value })} /></FormField>
             <FormField id="component-name" label="Tên môn thi" required><TextInput id="component-name" value={form.name ?? ''} onChange={(event) => setForm({ ...form, name: event.target.value })} /></FormField>
             <FormField id="component-subject" label="Môn học" required><Select id="component-subject" value={form.subjectId ?? ''} onChange={(event) => setForm({ ...form, subjectId: event.target.value })}><option value="">Chọn môn…</option>{subjects.data?.map((subject) => <option key={subject.id} value={subject.id}>{subject.code} · {subject.name}</option>)}</Select></FormField>
-            <FormField id="component-weight" label="Trọng số" required><TextInput id="component-weight" type="number" min="0.01" step="0.01" value={form.weight ?? '1'} onChange={(event) => setForm({ ...form, weight: event.target.value })} /></FormField>
+            <FormField id="component-type" label="Loại kỳ thi của component" required><Select id="component-type" value={form.examType ?? 'COMMON'} onChange={(event) => setForm({ ...form, examType: event.target.value })}><option value="COMMON">Chung</option><option value="SPECIALIZED">Chuyên biệt</option><option value="SCHOOL_SPECIFIC">Riêng của trường</option><option value="OTHER">Khác</option></Select></FormField>
+             <FormField id="component-authority-scope" label="Phạm vi cơ quan ra đề" required><Select id="component-authority-scope" value={form.authorityScope ?? 'UNSPECIFIED'} onChange={(event) => setForm({ ...form, authorityScope: event.target.value })}><option value="UNSPECIFIED">Chưa xác định</option><option value="NATIONAL">Toàn quốc</option><option value="PROVINCE">Cấp tỉnh/thành phố</option><option value="SCHOOL">Cấp trường</option><option value="OTHER">Khác</option></Select></FormField>
+             <FormField id="component-authority-name" label="Cơ quan ra đề" required><TextInput id="component-authority-name" value={form.authorityName ?? ''} onChange={(event) => setForm({ ...form, authorityName: event.target.value })} placeholder="Ví dụ: Sở GDĐT / Bộ GDĐT" /></FormField>
+             <FormField id="component-version" label="Phiên bản kỳ thi" required><TextInput id="component-version" value={form.examVersion ?? '1'} onChange={(event) => setForm({ ...form, examVersion: event.target.value })} /></FormField>
+             <FormField id="component-weight" label="Trọng số trong track" required><TextInput id="component-weight" type="number" min="0.01" step="0.01" value={form.weight ?? '1'} onChange={(event) => setForm({ ...form, weight: event.target.value })} /></FormField>
+             <FormField id="component-order" label="Thứ tự trong track" required><TextInput id="component-order" type="number" min="1" step="1" value={form.displayOrder ?? '1'} onChange={(event) => setForm({ ...form, displayOrder: event.target.value })} /></FormField>
+             <FormField id="component-required" label="Bắt buộc trong track"><Select id="component-required" value={form.isRequired ?? 'true'} onChange={(event) => setForm({ ...form, isRequired: event.target.value })}><option value="true">Bắt buộc</option><option value="false">Tùy chọn</option></Select></FormField>
             <FormField id="component-score" label="Điểm tối đa" required><TextInput id="component-score" type="number" min="0.01" step="0.01" value={form.maxScore ?? '100'} onChange={(event) => setForm({ ...form, maxScore: event.target.value })} /></FormField>
             <FormField id="component-duration" label="Thời lượng (phút)"><TextInput id="component-duration" type="number" min="1" value={form.durationMinutes ?? ''} onChange={(event) => setForm({ ...form, durationMinutes: event.target.value })} /></FormField>
              <FormField id="component-count" label="Số câu dự kiến"><TextInput id="component-count" type="number" min="1" value={form.questionCount ?? ''} onChange={(event) => setForm({ ...form, questionCount: event.target.value })} /></FormField>
            </>}
            {kind === 'component-link' && <>
              <p className="sm:col-span-2 text-sm text-slate-600">Chọn một component intrinsic đã có; trọng số và thứ tự chỉ thuộc track này.</p>
-             <FormField id="component-link-existing" label="Component canonical" required className="sm:col-span-2"><Select id="component-link-existing" value={form.componentId ?? ''} onChange={(event) => setForm({ ...form, componentId: event.target.value })}><option value="">Chọn component…</option>{canonicalComponents.data?.map((component) => <option key={component.id} value={component.id}>{component.code} · {component.name} · {component.authorityScope}</option>)}</Select></FormField>
+             <FormField id="component-link-existing" label="Component canonical" required className="sm:col-span-2"><Select id="component-link-existing" value={form.componentId ?? ''} onChange={(event) => setForm({ ...form, componentId: event.target.value })}><option value="">Chọn component…</option>{canonicalComponents.data?.map((component) => <option key={component.id} value={component.id}>{component.code} · {component.name} · {component.examType} · {component.authorityName} · v{component.examVersion}</option>)}</Select></FormField>
              <FormField id="component-link-weight" label="Trọng số của track" required><TextInput id="component-link-weight" type="number" min="0.01" step="0.01" value={form.weight ?? '1'} onChange={(event) => setForm({ ...form, weight: event.target.value })} /></FormField>
              <FormField id="component-link-order" label="Thứ tự hiển thị" required><TextInput id="component-link-order" type="number" min="1" step="1" value={form.displayOrder ?? '1'} onChange={(event) => setForm({ ...form, displayOrder: event.target.value })} /></FormField>
              <FormField id="component-link-required" label="Bắt buộc"><Select id="component-link-required" value={form.isRequired ?? 'true'} onChange={(event) => setForm({ ...form, isRequired: event.target.value })}><option value="true">Bắt buộc</option><option value="false">Tùy chọn</option></Select></FormField>
@@ -194,15 +207,48 @@ export const ExamsPage: React.FC = () => {
   );
 };
 
-const ComponentRow: React.FC<{ component: ExamComponent; trackId: string; onLinkSkill: () => void; onLinkCurriculum: () => void }> = ({ component, trackId, onLinkSkill, onLinkCurriculum }) => {
+const ComponentRow: React.FC<{ component: ExamComponent; trackId: string; subjectName?: string; onLinkSkill: () => void; onLinkCurriculum: () => void }> = ({ component, trackId, subjectName, onLinkSkill, onLinkCurriculum }) => {
   const [expanded, setExpanded] = useState(false);
+  const [paperYear, setPaperYear] = useState(String(new Date().getFullYear()));
+  const [paperSession, setPaperSession] = useState('');
+  const [paperCode, setPaperCode] = useState('');
+  const [paperCitation, setPaperCitation] = useState('');
+  const [paperMaterialId, setPaperMaterialId] = useState('');
+  const [paperError, setPaperError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const toast = useToast();
   const links = useQuery({ queryKey: queryKeys.componentSkills(trackId, component.id), queryFn: () => academicApi.listComponentSkills(trackId, component.id), enabled: expanded });
   const curricula = useComponentCurricula(component.id, expanded);
+  const papers = useHistoricalPapers(component.id, expanded);
+  const sources = useSources();
+  const linkedSources = (sources.data ?? []).filter((source) => !!source.learningMaterialId);
+  const savePaper = useMutation({
+    mutationFn: async () => {
+      const examYear = Number(paperYear);
+      if (!Number.isInteger(examYear) || examYear < 2000 || examYear > 2100 || (!paperCode.trim() && !paperSession.trim()))
+        throw new Error('Nhập năm thi 2000–2100 và mã đề hoặc mã đợt thi.');
+      return academicApi.createHistoricalPaper(component.id, {
+        examYear,
+        sessionCode: paperSession.trim() || null,
+        paperCode: paperCode.trim() || null,
+        authorityName: component.authorityName,
+        examVersion: component.examVersion,
+        sourceMaterialId: paperMaterialId || null,
+        sourceCitation: paperCitation.trim() || null
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.componentPapers(component.id) });
+      setPaperSession(''); setPaperCode(''); setPaperCitation(''); setPaperMaterialId(''); setPaperError(null);
+      toast.notify('Đã đăng ký đề thi cũ cho component.');
+    },
+    onError: (cause) => setPaperError(toUserMessage(cause))
+  });
   return <div className="rounded-lg border border-slate-200">
     <div className="flex flex-wrap items-center justify-between gap-2 p-3">
       <button type="button" className="min-w-0 text-left" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
         <span className="block text-sm font-semibold text-slate-900">{component.name}</span>
-        <span className="mt-0.5 block text-xs text-slate-500">{component.code} · {component.weight ?? '—'}× trọng số · {component.maxScore} điểm · thứ tự {component.displayOrder ?? '—'}</span>
+        <span className="mt-0.5 block text-xs text-slate-500">{component.code} · {subjectName ?? 'Chưa rõ môn'} · {component.examType} · {component.authorityName} ({component.authorityScope}) · v{component.examVersion} · {component.weight ?? '—'}× trọng số · {component.maxScore} điểm · thứ tự {component.displayOrder ?? '—'} · {component.isRequired ? 'Bắt buộc' : 'Tùy chọn'}</span>
       </button>
       <div className="flex gap-1">
         <Button size="sm" variant="ghost" onClick={onLinkCurriculum}>Gắn curriculum</Button>
@@ -217,6 +263,19 @@ const ComponentRow: React.FC<{ component: ExamComponent; trackId: string; onLink
       <div>
         <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Kỹ năng</p>
         {links.isPending ? <p className="text-xs text-slate-500">Đang tải kỹ năng…</p> : links.isError ? <p className="text-xs text-red-700">{toUserMessage(links.error)}</p> : !links.data?.length ? <p className="text-xs text-slate-500">Chưa gán kỹ năng.</p> : <ul className="space-y-1">{links.data.map((link) => <li key={link.id} className="flex items-center justify-between gap-2 text-xs"><span className="truncate font-medium text-slate-700">{link.skillCode} · {link.skillName}</span><StatusBadge tone={link.isRequired ? 'info' : 'neutral'}>{link.isRequired ? 'Bắt buộc' : 'Tùy chọn'}</StatusBadge></li>)}</ul>}
+      </div>
+      <div>
+        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Đề thi cũ của component</p>
+        {papers.isPending ? <p className="text-xs text-slate-500">Đang tải đề thi cũ…</p> : papers.isError ? <p className="text-xs text-red-700">{toUserMessage(papers.error)}</p> : !papers.data?.length ? <p className="text-xs text-slate-500">Chưa đăng ký đề thi cũ.</p> : <ul className="space-y-1">{papers.data.map((paper) => <li key={paper.id} className="flex items-center justify-between gap-2 text-xs"><span className="truncate font-medium text-slate-700">{paper.examYear} · {paper.paperCode ?? paper.sessionCode ?? 'Không mã'} · {paper.authorityName ?? '—'}</span><StatusBadge tone="neutral">{paper.approvalStatus}</StatusBadge></li>)}</ul>}
+        <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); setPaperError(null); savePaper.mutate(); }}>
+          <FormField id={`paper-year-${component.id}`} label="Năm thi" required><TextInput id={`paper-year-${component.id}`} type="number" min="2000" max="2100" value={paperYear} onChange={(event) => setPaperYear(event.target.value)} /></FormField>
+          <FormField id={`paper-code-${component.id}`} label="Mã đề"><TextInput id={`paper-code-${component.id}`} value={paperCode} onChange={(event) => setPaperCode(event.target.value)} /></FormField>
+          <FormField id={`paper-session-${component.id}`} label="Mã đợt thi"><TextInput id={`paper-session-${component.id}`} value={paperSession} onChange={(event) => setPaperSession(event.target.value)} /></FormField>
+          <FormField id={`paper-material-${component.id}`} label="Học liệu nguồn"><Select id={`paper-material-${component.id}`} value={paperMaterialId} onChange={(event) => setPaperMaterialId(event.target.value)}><option value="">Không gắn học liệu</option>{linkedSources.map((source) => <option key={source.id} value={source.learningMaterialId!}>{source.title || source.originalFileName}</option>)}</Select></FormField>
+          <FormField id={`paper-citation-${component.id}`} label="Trích dẫn nguồn" className="sm:col-span-2"><TextInput id={`paper-citation-${component.id}`} value={paperCitation} onChange={(event) => setPaperCitation(event.target.value)} /></FormField>
+          {paperError && <p role="alert" className="text-sm text-red-700 sm:col-span-2">{paperError}</p>}
+          <div className="sm:col-span-2"><Button size="sm" variant="secondary" loading={savePaper.isPending} onClick={() => { setPaperError(null); savePaper.mutate(); }}>Đăng ký đề thi cũ</Button></div>
+        </form>
       </div>
     </div>}
   </div>;

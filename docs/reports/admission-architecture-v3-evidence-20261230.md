@@ -1,66 +1,110 @@
-# Admission Architecture V3 — Evidence Report
+# Admission Architecture V3 — Báo cáo bằng chứng nghiệm thu
 
-**Status:** READY_FOR_REVIEW
-**Date:** 2026-12-30
+**Trạng thái:** READY_FOR_REVIEW
+**Ngày:** 30/12/2026
 **Branch:** `feat/admission-architecture-v3`
+**HEAD đã push:** `0c5b21b` · Commit correction: tạo local trong lượt này, chưa push
 
-## Scope
+> Không tìm thấy `IMPLEMENTATION_REPORT_TEMPLATE.md` trong repository tại các đường dẫn đã kiểm tra; báo cáo dùng cấu trúc theo yêu cầu của nhiệm vụ và không tạo báo cáo trùng lặp.
 
-- Main Flow 1A owns canonical admission configuration.
-- Main Flow 1B selects an existing track, track-component association, and component-curriculum mapping.
-- `ExamTrackComponent` owns track-specific coefficient, order, required, and active values.
-- `ExamComponentCurriculum` owns reusable component-to-curriculum mappings.
-- Historical papers are component-scoped.
-- School directory provenance is stored on `schools`; `school_directory_profiles` is contracted.
-- Published RuleSets/components/curriculum mappings are protected from mutation.
-- No Test 5/6 was created and no separate Test 3/4 revalidation was performed.
+## 1. Xuất bản đa-component với curriculum riêng (P1) — ĐÃ SỬA
 
-## Database evidence
+**Nguyên nhân gốc đã xác nhận:** `BlueprintApply.Commit` (nhánh `publish`) vẫn giữ guard một curriculum dùng chung (`Cac mon chua cung tro toi chuong trinh hoc duoc chia se`), truy vấn unit chỉ theo curriculum của flow hiện tại và chỉ xuất bản curriculum đó. Guard này mâu thuẫn V3 vì các component khác nhau trong cùng track được dùng curriculum khác nhau.
 
-### Backup and rehearsal
+**Thay đổi tối thiểu:**
 
-- Backup: `C:\Program Files\Microsoft SQL Server\MSSQL15.MSSQLSERVER19\MSSQL\Backup\TalentPrepAI_Review_3NF_before_v3_20261230.bak`
-- `RESTORE VERIFYONLY`: PASS.
-- Current migration: `backend/migrations/sqlserver/007_admission_architecture_v3.sql`
-- Rehearsal clone: `TalentPrepAI_Review_3NF_V3_Rehearsal2`
-- Rehearsal migration: PASS, including a representative legacy flow.
-- Rehearsal data checks:
-  - `academic_flows`: 1 row, 1 `ExamComponentId`
-  - `exam_track_components`: 1 link
-  - `exam_component_curricula`: 1 link
-  - `school_directory_profiles`: absent
-  - legacy `exam_components.exam_track_id`: absent
-  - legacy `exam_tracks.curriculum_version_id`: absent
-  - `DBCC CHECKCONSTRAINTS`: no violations
+- `backend/src/TPAI.Module.ExamReadiness/Academic/BlueprintApply.cs` — `Commit`:
+  - Mỗi flow được kiểm tra theo đúng liên kết `ExamTrackComponent` + `ExamComponentCurriculum` của chính nó.
+  - Bổ sung kiểm tra component bắt buộc/tùy chọn theo `ExamTrackComponent.IsRequired`: thiếu hồ sơ cho component bắt buộc thì chặn xuất bản; flow tùy chọn chưa duyệt/không phải flow hiện tại thì loại khỏi đợt xuất bản thay vì chặn toàn bộ.
+  - Nhóm các bài học theo curriculum của từng flow; unit phải thuộc đúng curriculum của component tương ứng; đồng bộ trích dẫn theo đúng lesson/curriculum.
+  - Xuất bản mọi curriculum DRAFT thuộc đợt gồm các flow được đưa vào xuất bản; RuleSet chỉ chuyển PUBLISHED khi đang DRAFT.
+- Giữ nguyên toàn bộ kiểm tra claim, trích dẫn, độ phủ nguồn, xử lý ngoại lệ và rollback của transaction.
 
-### Target
+**Bằng chứng:** Test SQL `SqlServer_Publish_SynchronizesMultiSubjectCitations_IsIdempotent_AndPersistsToSql` trên clone LocalDB PASS; test khẳng định hai flow dùng component và curriculum khác nhau nhưng cùng xuất bản thành công, cả hai curriculum đều PUBLISHED. Test rollback `SqlServer_Publish_RejectsAndRollsBackOnMissingInvalidOrMismatchedLessonIdentity` PASS.
 
-- Target: `TalentPrepAI_Review_3NF`
-- Migration 007 applied and recorded in `dbo.TPAI_SqlServerSchemaVersions`.
-- Re-running the current migration script: PASS (idempotence smoke).
-- V3 tables present: `exam_track_components`, `exam_component_curricula`, `past_exam_papers`.
-- `school_directory_profiles`: absent.
-- Contracted legacy columns: absent.
-- `academic_flows.ExamComponentId`: present.
-- Missing required school provenance rows: 0.
-- `DBCC CHECKCONSTRAINTS`: no violations.
-- Target V3 catalog row counts are currently 0; no admission data was seeded into the target.
+## 2. Tái sử dụng curriculum qua nhiều trường/track (P1) — SỬA MỘT PHẦN, GIỮ CƠ CHẾ DANH MỤC
 
-## Runtime and test evidence
+**Hành vi đã xác minh:** Liên kết component–curriculum và offering dùng chung đã đúng. Rủi ro còn lại nằm ở approval: `BlueprintApply.Commit` (nhánh duyệt) luôn tạo mới unit/lesson/material, nên duyệt lại cùng nội dung vào cùng curriculum dùng chung có thể tạo bản sao hoặc xung đột khóa chính.
 
-- API smoke against the target with a read-only bearer token:
-  - `/health`: `200`, `ok`
-  - `/ready`: `200`, `ready`, database connected
-  - canonical tracks: 0
-  - canonical components: 0
-  - RuleSets: 0
-- `dotnet build backend/src/TPAI.Api/TPAI.Api.csproj --no-restore`: PASS.
-- `dotnet test ... --filter FullyQualifiedName~AdmissionArchitectureV3Tests`: PASS, 3/3.
-- Frontend `npm run build`: PASS.
-- Frontend `npm test -- --run`: PASS, 15 files / 152 tests.
-- `git diff --check`: PASS; only normal LF/CRLF conversion warnings were reported.
+**Thay đổi tối thiểu:** Trong nhánh duyệt, nạp unit/lesson đã tồn tại theo ID bài học; nếu unit đã thuộc curriculum khác, không phải LESSON, không active, hoặc tiêu đề khác thì từ chối. Nếu lesson đã tồn tại đúng trong cùng curriculum thì tái sử dụng unit/lesson/material liên quan thay vì tạo trùng. Kỹ năng của component và cạnh tiên quyết đã có cơ chế chống trùng từ trước và được giữ nguyên.
 
-## Release boundary
+**Ranh giới tái sử dụng:** Tạo hồ sơ biên soạn mới vẫn yêu cầu curriculum DRAFT. Curriculum đã PUBLISHED được tái sử dụng qua liên kết component–curriculum/offering hiện có và qua quyền truy cập học sinh; không sửa nội dung đã xuất bản tại Main Flow 1B. Muốn biên soạn tiếp phải dùng phiên bản curriculum DRAFT mới.
 
-- No push, merge, or publication was performed.
-- The branch remains local and requires review of the final diff and evidence before integration.
+**Bằng chứng:** Dataset đại diện (mục 7) cho thấy cùng component Toán chung được hai track dùng với hệ số khác nhau; test xuất bản đa môn không nhân đôi lesson khi lặp lại publish. Không gọi DeepTutor và không sinh sách mới.
+
+## 3. Vòng đời RuleSet/curriculum (P1) — ĐÃ SỬA CHẶN CHẶN LƯU LƯỢNG
+
+**Nguyên nhân gốc đã xác nhận:** `BlueprintFlow.Create` và `BlueprintApply.Commit` bắt buộc RuleSet ở trạng thái DRAFT, nên không thể mở hồ sơ biên soạn từ cấu hình tuyển sinh đã xuất bản dù thao tác này chỉ *dùng* cấu hình chứ không sửa nó.
+
+**Thay đổi tối thiểu:**
+
+- `BlueprintFlow.Create`: chấp nhận RuleSet `DRAFT` hoặc `PUBLISHED` để mở hồ sơ; vẫn yêu cầu curriculum biên soạn ở trạng thái DRAFT và báo lỗi rõ ràng khi dùng curriculum đã xuất bản để biên soạn thêm.
+- `BlueprintApply.Commit`: cho phép duyệt/xuất bản khi RuleSet đã PUBLISHED; khi xuất bản, RuleSet chỉ được chuyển trạng thái nếu đang DRAFT. Mọi đường sửa cấu hình đã xuất bản (thêm track, gắn component vào track đã xuất bản, gắn thêm curriculum cho component thuộc RuleSet đã xuất bản, gắn kỹ năng dùng chung) vẫn bị chặn như trước.
+
+**Bằng chứng API trên clone:** Sau khi xuất bản hai RuleSet, ba thao tác sửa cấu hình đều trả `409`; gắn Toán chung vào track nháp mới thành công với trọng số riêng; tạo Main Flow 1B từ track đã xuất bản thành công.
+
+## 4. Hoàn thiện Academic Manager UI (P1) — ĐÃ BỔ SUNG
+
+**Khoảng trống đã xác nhận:** Form tạo component chưa gửi/loại kỳ thi, phạm vi và cơ quan ra đề, phiên bản kỳ thi, thứ tự và thuộc tính bắt buộc trong track.
+
+**Thay đổi:**
+
+- `frontend/src/features/exams/ExamsPage.tsx`: thêm các trường canonical trên; payload gửi đầy đủ `examType`, `authorityScope`, `authorityName`, `examVersion`, `displayOrder`, `isRequired`; hàng component hiển thị môn học, loại kỳ thi, cơ quan/phạm vi, phiên bản, trọng số/thứ tự/bắt buộc.
+- `frontend/src/features/blueprint/Setup.tsx`: nhãn track kèm năm/trạng thái RuleSet; nhãn component kèm loại, hệ số và bắt buộc/tùy chọn; curriculum đã xuất bản bị vô hiệu hóa ở bộ chọn biên soạn kèm ghi chú tái sử dụng.
+- Giữ nguyên các màn hình hiện có; không thêm màn hình mới.
+
+**Bằng chứng trình duyệt:** Đã mở form tạo component và tạo thành công `UI-COMP-1` (Toán UI, COMMON, SỞ GDĐT UI, v1) trong track nháp trên clone.
+
+## 5. Đề thi cũ theo component (P1) — BACKEND GIỮ NGUYÊN, UI BỔ SUNG TỐI THIỂU
+
+**Đã có từ trước:** API `GET/POST /api/academic/components/{id}/historical-papers` dùng `ComponentId`, không có `OfferingId`, kiểm tra trùng theo năm/mã đợt/mã đề.
+
+**Thay đổi:** Thêm type/API/hook (`PastExamPaper`) và mục “Đề thi cũ của component” ngay trong chi tiết component hiện có: liệt kê đề, đăng ký đề mới với năm, mã đề/đợt, học liệu nguồn đã liên kết (nếu có) và trích dẫn.
+
+**Bằng chứng:** Qua API, đăng ký một đề rồi đăng lại cùng danh tính bị `409`, danh sách theo component có đúng một bản ghi. Trên trình duyệt, đăng ký thêm đề `UITEST1` (2024) thành công và hiển thị cùng danh sách với đề 2025 trước đó. Một bản ghi theo component được dùng chung qua mọi track/offering hợp lệ chứa component đó.
+
+## 6. Phân quyền Interactive theo track (P1) — GIỮ NGUYÊN, ĐÃ KIỂM CHỨNG
+
+**Kết quả truy vết:** `SqlSourcePublicationGate.IsStudentAuthorizedForTrackAsync` join đúng `ExamTrackComponents` → `ExamComponentCurricula` theo curriculum được yêu cầu, có kiểm tra active ở track/link/curriculum. Không phát hiện hồi quy cần sửa production code.
+
+**Bằng chứng SQL (`AdmissionArchitectureV3Tests.SqlServer_RepresentativeDataset_...`):** học sinh thuộc track Vật lí chuyên được truy cập trực tiếp track của mình; được truy cập curriculum Toán chung/Ngữ văn chung dùng chung; bị từ chối curriculum Toán chuyên không liên quan; bị từ chối khi liên kết Tiếng Anh bị đặt inactive và được phép lại khi kích hoạt lại.
+
+## 7. Dataset nghiệm thu đại diện trên dữ liệu thật
+
+Clone LocalDB riêng `TalentPrepAI_V3Acceptance_Test` được tạo từ backup trước V3 và áp migration 007 chỉ trên clone. Dataset API dùng hậu tố `0e0ae478` gồm Trường A/B, track Chuyên Toán/Chuyên Vật lí, đúng 5 component canonical (Toán/Ngữ văn/Tiếng Anh chung, Toán chuyên, Vật lí chuyên), mỗi component một curriculum riêng, hệ số riêng theo track (ví dụ Toán chung: 1 ở track Toán, 1.5 ở track Vật lí, 3 ở track nháp dùng lại), offering cho cả hai trường.
+
+Đã chứng minh: dùng chung component giữa nhiều track/offering; hệ số độc lập; mỗi component dùng curriculum riêng; approval/publication đa-curriculum thành công (test SQL); nội dung dùng chung không nhân đôi khi xuất bản lặp lại; đề cũ dùng chung không trùng bản ghi; liên kết trùng bị DB từ chối; cấu hình đã xuất bản không sửa được qua các đường trái phép; quyền học sinh đúng phạm vi.
+
+## 8. An toàn dữ liệu và migration
+
+- Không sửa migration 007 đã áp dụng; không cần migration mới vì các correction không đổi schema.
+- Không seed dữ liệu nghiệm thu vào owner DB `TalentPrepAI_Review_3NF`.
+- Kiểm tra lại owner DB: journal vẫn có `007_admission_architecture_v3.sql` (2026-12-30 10:31:06), `school_directory_profiles` và cột legacy không tồn tại, các bảng V3 và danh mục tuyển sinh vẫn 0 dòng. Backend đã sửa khởi động được với owner DB (`/health` ok, `/ready` connected) rồi được dừng.
+
+## 9. Nghiệm thu trình duyệt bằng Chrome DevTools MCP
+
+Đã kiểm tra tiến trình/cổng: Ollama và 9Router đang chạy; DeepTutor (8001) không chạy và không cần thiết cho các kiểm chứng CRUD/phân quyền/xuất bản tất định này. Đã khởi động backend+frontend tạm trỏ vào clone, đăng nhập bằng thao tác thủ công của owner (không trích xuất mật khẩu, không giả lập xác thực). Frontend mặc định ở 5173/proxy 8080 và proxy DeepTutor test đang chiếm 8080 được giữ nguyên; bản tạm ở 5174/5102 đã dừng sau nghiệm thu.
+
+Trên trình duyệt đã xác minh: cấu hình RuleSet/track đã xuất bản; tạo component canonical mới; hiển thị component dùng lại với hệ số riêng; đăng ký đề cũ; chọn Trường B + track Vật lí đã xuất bản + Toán chung + curriculum DRAFT và tạo thành công hồ sơ Main Flow 1B (POST `/api/academic/flow/` trả 200, mở ở bước Tài liệu). Console chỉ có lỗi websocket HMR của Vite tạm do lệch host localhost/127.0.0.1, không có lỗi ứng dụng. Việc duyệt/xuất bản thực tế được chứng minh bằng test SQL trên clone, không phát sinh nội dung owner thật.
+
+## 10. Kiểm thử và CI
+
+- Backend build (API): PASS.
+- V3 + Blueprint SQL trên clone: `AdmissionArchitectureV3Tests` 4/4 PASS; xuất bản đa môn PASS; rollback PASS; Setup thiếu quy chế PASS; mock book từ stage đến publish PASS.
+- Toàn bộ backend Debug: 534 passed, 17 skipped (opt-in SQL), 0 failed.
+- Backend Release tương đương CI: 534 passed, 17 skipped, 0 failed.
+- Frontend: build PASS; toàn bộ test 15 files/152 tests PASS.
+- GitHub Actions: workflow chỉ kích hoạt khi push `main` hoặc mở PR vào `main`; API cho thấy 0 run trên branch này. Đây là bản correction local chưa push, nên remote CI cho commit mới đang chờ bước push/PR riêng — không kết luận PASS từ test local.
+
+## 11. Sử dụng AI bên ngoài
+
+Không gọi DeepTutor hoặc LLM mới trong lượt này; không sinh lại sách; mọi kiểm chứng dùng fixture tất định, SQL thật trên clone và API/browser cục bộ.
+
+## 12. Giới hạn còn lại
+
+- Chưa chạy live generation qua DeepTutor trong lượt này (không cần cho các khẳng định ở trên và không được tự ý phát sinh sách mới).
+- Remote CI chỉ chạy khi owner cho phép push/PR theo trigger hiện tại của workflow.
+
+## Kết luận
+
+Các P1 đã xác nhận đã được sửa hoặc kiểm chứng giữ nguyên như trên. Trạng thái là **READY_FOR_REVIEW**; cổng phát hành còn lại duy nhất là push commit correction và chạy remote CI qua PR.

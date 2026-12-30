@@ -150,6 +150,21 @@ export interface ComponentCurriculumLink {
   status: string;
 }
 
+export interface PastExamPaper {
+  id: string;
+  componentId: string;
+  examYear: number;
+  sessionCode: string | null;
+  paperCode: string | null;
+  authorityName: string | null;
+  examVersion: string | null;
+  sourceMaterialId: string | null;
+  sourceCitation: string | null;
+  provenanceJson: string | null;
+  approvalStatus: string;
+  createdAt: string;
+}
+
 export interface ComponentSkillLink {
   id: string;
   examComponentId: string;

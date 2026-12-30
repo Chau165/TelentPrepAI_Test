@@ -412,8 +412,11 @@ public sealed class BlueprintCitationSyncTests
         AssertSingleVerifiedLesson(publishedRows[mathLesson2.Id], mathLesson2, "SGK Toán 9, trang 18", "https://example.edu.vn/toan9#18", "Khớp trang 18 SGK.");
         AssertLitLesson1(publishedRows[litLesson1.Id], litLesson1);
 
+        Assert.NotEqual(mathFlow.ComponentId, litFlow.ComponentId);
+        Assert.NotEqual(mathFlow.CurriculumId, litFlow.CurriculumId);
         var stateAfterFirstPublish = await harness.ReadPublicationStateDirectFromSqlAsync([mathFlow.Id, litFlow.Id]);
         Assert.Equal("PUBLISHED", stateAfterFirstPublish.CurriculumStatus);
+        Assert.Equal("PUBLISHED", (await harness.ReadPublicationStateDirectFromSqlAsync([litFlow.Id])).CurriculumStatus);
         Assert.Equal("PUBLISHED", stateAfterFirstPublish.RuleSetStatus);
         Assert.All(stateAfterFirstPublish.FlowPublishedAt.Values, publishedAt => Assert.NotNull(publishedAt));
 
@@ -1370,7 +1373,7 @@ public sealed class BlueprintCitationSyncTests
         string RuleSetStatus,
         Dictionary<Guid, DateTime?> FlowPublishedAt);
 
-    private sealed record SubjectFlowSetup(Guid Id, BlueprintLesson[] Lessons);
+    private sealed record SubjectFlowSetup(Guid Id, BlueprintLesson[] Lessons, Guid ComponentId, Guid CurriculumId);
 
     private class FakeVerifierHandler : HttpMessageHandler
     {
@@ -1532,6 +1535,7 @@ public sealed class BlueprintCitationSyncTests
         private Guid _schoolId;
         private Guid _ruleSetId;
         private Guid _trackId;
+        private string _trackName = "";
 
         public HttpClient Client => _http!;
         public SourceStagingService Staging => _app!.Services.GetRequiredService<SourceStagingService>();
@@ -1547,13 +1551,78 @@ public sealed class BlueprintCitationSyncTests
         public Guid UserId { get; private set; }
         public IReadOnlyCollection<Guid> AllLessonIds => _lessonIds;
 
+        private async Task<Guid> EnsureSubjectRowAsync(string subjectName)
+        {
+            await using var learning = new LearningDbContext(
+                new DbContextOptionsBuilder<LearningDbContext>().UseSqlServer(connectionString).Options);
+            var subjectRow = await learning.Subjects.SingleOrDefaultAsync(s => s.Name == subjectName);
+            if (subjectRow is null)
+            {
+                subjectRow = new Subject { Id = Guid.NewGuid(), Code = $"SB-{Guid.NewGuid():N}"[..20], Name = subjectName, IsActive = true };
+                learning.Subjects.Add(subjectRow);
+                await learning.SaveChangesAsync();
+            }
+            return subjectRow.Id;
+        }
+
+        private async Task<(Guid ComponentId, Guid CurriculumId)> EnsureCanonicalPrerequisitesAsync(string subjectName, Guid subjectId)
+        {
+            await using var exam = new ExamReadinessDbContext(_examOptions);
+            var componentCode = $"C{subjectId:N}"[..20];
+            var component = await exam.ExamComponents.FirstOrDefaultAsync(c => c.SubjectId == subjectId && c.Code == componentCode);
+            if (component is null)
+            {
+                component = new ExamComponent
+                {
+                    Id = Guid.NewGuid(), Code = componentCode, Name = subjectName, SubjectId = subjectId,
+                    AuthorityScope = "PROVINCE", AuthorityName = "SỞ GDĐT TEST", ExamType = "COMMON", ExamVersion = "2027",
+                    MaxScore = 10m, IsActive = true
+                };
+                exam.ExamComponents.Add(component);
+                await exam.SaveChangesAsync();
+            }
+            if (!await exam.ExamTrackComponents.AnyAsync(x => x.ExamTrackId == _trackId && x.ExamComponentId == component.Id))
+            {
+                var displayOrder = await exam.ExamTrackComponents.Where(x => x.ExamTrackId == _trackId).Select(x => (int?)x.DisplayOrder).MaxAsync() ?? 0;
+                exam.ExamTrackComponents.Add(new ExamTrackComponent
+                {
+                    Id = Guid.NewGuid(), ExamTrackId = _trackId, ExamComponentId = component.Id,
+                    Weight = 1m, IsRequired = true, DisplayOrder = displayOrder + 1, IsActive = true, CreatedAt = DateTime.UtcNow
+                });
+                await exam.SaveChangesAsync();
+            }
+            var curriculum = await (from link in exam.ExamComponentCurricula
+                                    join version in exam.CurriculumVersions on link.CurriculumVersionId equals version.Id
+                                    where link.ExamComponentId == component.Id && link.IsActive
+                                    orderby link.IsPrimary descending, version.VersionNo descending
+                                    select version).FirstOrDefaultAsync();
+            if (curriculum is null)
+            {
+                var curriculumId = Guid.NewGuid();
+                curriculum = new CurriculumVersion
+                {
+                    Id = curriculumId, Code = $"CT-{curriculumId:N}"[..20], Name = $"Chương trình {subjectName}",
+                    VersionNo = 1, Status = "DRAFT", CreatedBy = UserId, CreatedAt = DateTime.UtcNow
+                };
+                exam.CurriculumVersions.Add(curriculum);
+                exam.ExamComponentCurricula.Add(new ExamComponentCurriculum
+                {
+                    Id = Guid.NewGuid(), ExamComponentId = component.Id, CurriculumVersionId = curriculum.Id,
+                    IsPrimary = true, IsActive = true, CreatedAt = DateTime.UtcNow
+                });
+                await exam.SaveChangesAsync();
+            }
+            return (component.Id, curriculum.Id);
+        }
+
         public async Task<Guid> CreateMathFlowAsync(string reference = "Quyết định 123/QĐ-SGDĐT")
         {
             var subject = $"Toán_{Suffix}";
-            var examName = string.IsNullOrEmpty(reference) ? $"Kỳ thi Không Quy Chế {Suffix}" : $"Kỳ thi Test {Suffix}";
+            var subjectId = await EnsureSubjectRowAsync(subject);
+            var (componentId, curriculumId) = await EnsureCanonicalPrerequisitesAsync(subject, subjectId);
             var response = await Client.PostAsJsonAsync("/api/academic/flow/",
-                new BlueprintFlow.Setup(_schoolId.ToString(),"","","","","",examName,
-                    2027,reference,subject,9));
+                new BlueprintFlow.Setup(_schoolId.ToString(),"","","","","",_trackName,
+                    2027,reference,subject,9,_trackId,componentId,curriculumId));
             response.EnsureSuccessStatusCode();
             var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
             _flowIds.Add(id);
@@ -1698,6 +1767,7 @@ public sealed class BlueprintCitationSyncTests
             _schoolId = school.Id;
             _ruleSetId = ruleSet.Id;
             _trackId = track.Id;
+            _trackName = track.Name;
         }
 
         public async Task<SubjectFlowSetup> CreateSubjectFlowAsync(
@@ -1756,10 +1826,12 @@ public sealed class BlueprintCitationSyncTests
                 };
             }).ToArray();
 
+            var prerequisiteSubjectId = await EnsureSubjectRowAsync(subject);
+            var (componentId, curriculumId) = await EnsureCanonicalPrerequisitesAsync(subject, prerequisiteSubjectId);
             var historyJson = JsonSerializer.Serialize(new[] { new BlueprintRevision("Khởi tạo kiểm thử", lessons) });
             await using var exam = new ExamReadinessDbContext(_examOptions);
             await exam.Database.ExecuteSqlAsync(
-                $"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade,AcademicYear,Revision,History) VALUES({flowId},{actor},{_schoolId},{_trackId},{subject},{(byte)9},{(short)2027},{1},{historyJson})");
+                $"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,ExamComponentId,CurriculumId,Subject,Grade,AcademicYear,Revision,History) VALUES({flowId},{actor},{_schoolId},{_trackId},{componentId},{curriculumId},{subject},{(byte)9},{(short)2027},{1},{historyJson})");
 
             await using (var learning = new LearningDbContext(
                 new DbContextOptionsBuilder<LearningDbContext>().UseSqlServer(connectionString).Options))
@@ -1792,7 +1864,7 @@ public sealed class BlueprintCitationSyncTests
             _flowIds.Add(flowId);
             _lessonIds.AddRange(lessons.Select(l => l.Id));
             _subjectNames.Add(subject);
-            return new SubjectFlowSetup(flowId, lessons);
+            return new SubjectFlowSetup(flowId, lessons, componentId, curriculumId);
         }
 
         public async Task<Guid> CreateResumeQaFlowAsync(string marker)
@@ -2008,9 +2080,18 @@ public sealed class BlueprintCitationSyncTests
         {
             await using var conn = new SqlConnection(connectionString);
             await conn.OpenAsync();
-            var curriculumId = Guid.NewGuid();
-            await using (var insert = conn.CreateCommand())
+            Guid? existingCurriculumId;
+            await using (var select = conn.CreateCommand())
             {
+                select.CommandText = "SELECT CurriculumId FROM dbo.academic_flows WHERE Id = @id";
+                select.Parameters.AddWithValue("@id", flowId);
+                var raw = await select.ExecuteScalarAsync();
+                existingCurriculumId = raw is Guid existing ? existing : null;
+            }
+            var curriculumId = existingCurriculumId ?? Guid.NewGuid();
+            if (existingCurriculumId is null)
+            {
+                await using var insert = conn.CreateCommand();
                 insert.CommandText = """
                     INSERT dbo.curriculum_versions(id,code,name,created_by)
                     VALUES(@cid,@code,@name,@createdBy)
@@ -2107,15 +2188,16 @@ public sealed class BlueprintCitationSyncTests
         {
             await using var conn = new SqlConnection(connectionString);
             await conn.OpenAsync();
-            var curriculumId = await GetFlowCurriculumIdAsync(conn, _flowIds[0]);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT COUNT(*)
                 FROM dbo.lesson_contents lc
                 JOIN dbo.curriculum_units cu ON cu.id = lc.curriculum_unit_id
-                WHERE cu.curriculum_version_id = @cid
+                WHERE cu.curriculum_version_id IN (
+                    SELECT DISTINCT CurriculumId FROM dbo.academic_flows
+                    WHERE TrackId = @tid AND CurriculumId IS NOT NULL)
                 """;
-            cmd.Parameters.AddWithValue("@cid", curriculumId);
+            cmd.Parameters.AddWithValue("@tid", _trackId);
             return (int)(await cmd.ExecuteScalarAsync())!;
         }
 
@@ -2156,16 +2238,18 @@ public sealed class BlueprintCitationSyncTests
                 await using var conn = new SqlConnection(connectionString);
                 await conn.OpenAsync();
 
-                Guid? curriculumId = null;
+                var curriculumIds = new List<Guid>();
                 if (_flowIds.Count > 0)
                 {
                     await using var cidCmd = conn.CreateCommand();
-                    cidCmd.CommandText = "SELECT TOP 1 CurriculumId FROM dbo.academic_flows WHERE TrackId = @tid AND CurriculumId IS NOT NULL";
+                    cidCmd.CommandText = "SELECT DISTINCT CurriculumId FROM dbo.academic_flows WHERE TrackId = @tid AND CurriculumId IS NOT NULL";
                     cidCmd.Parameters.AddWithValue("@tid", _trackId);
-                    var raw = await cidCmd.ExecuteScalarAsync();
-                    if (raw is Guid g) curriculumId = g;
+                    await using var reader = await cidCmd.ExecuteReaderAsync();
+                    while (await reader.ReadAsync()) curriculumIds.Add(reader.GetGuid(0));
                 }
 
+                foreach (var curriculumId in curriculumIds)
+                {
                 await ExecuteCleanupAsync(conn, """
                     IF @cid IS NOT NULL
                     BEGIN
@@ -2213,7 +2297,8 @@ public sealed class BlueprintCitationSyncTests
                         JOIN dbo.curriculum_units cu ON cu.id = lm.curriculum_unit_id
                         WHERE cu.curriculum_version_id = @cid;
                     END
-                    """, cmd => cmd.Parameters.AddWithValue("@cid", (object?)curriculumId ?? DBNull.Value));
+                    """, cmd => cmd.Parameters.AddWithValue("@cid", curriculumId));
+                }
 
                 await ExecuteCleanupAsync(conn, """
                     DECLARE @tracks TABLE (id uniqueidentifier PRIMARY KEY, rule_set_id uniqueidentifier);
@@ -2245,6 +2330,7 @@ public sealed class BlueprintCitationSyncTests
                         WHERE tc.exam_component_id = c.id
                     );
 
+                    DELETE FROM dbo.academic_flows WHERE SchoolId = @sid OR TrackId IN (SELECT id FROM @tracks);
                     DELETE ecs
                     FROM dbo.exam_component_skills ecs
                     WHERE ecs.exam_component_id IN (SELECT id FROM @deletableComponents);
@@ -2257,7 +2343,6 @@ public sealed class BlueprintCitationSyncTests
                     DELETE FROM dbo.exam_components
                     WHERE id IN (SELECT id FROM @deletableComponents);
                     DELETE FROM dbo.school_exam_offerings WHERE school_id = @sid OR exam_track_id IN (SELECT id FROM @tracks);
-                    DELETE FROM dbo.academic_flows WHERE SchoolId = @sid OR TrackId IN (SELECT id FROM @tracks);
                     DELETE FROM dbo.exam_tracks WHERE id IN (SELECT id FROM @tracks);
                     DELETE FROM dbo.admission_rule_sets WHERE id = @rsid OR id IN (SELECT rule_set_id FROM @tracks);
                     """, cmd =>
@@ -2267,7 +2352,7 @@ public sealed class BlueprintCitationSyncTests
                     cmd.Parameters.AddWithValue("@sid", _schoolId);
                 });
 
-                if (curriculumId is Guid cid)
+                foreach (var cid in curriculumIds)
                 {
                     await ExecuteCleanupAsync(conn, """
                         DELETE FROM dbo.curriculum_units WHERE curriculum_version_id = @cid AND parent_unit_id IS NOT NULL;

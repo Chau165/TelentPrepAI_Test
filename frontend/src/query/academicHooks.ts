@@ -58,6 +58,14 @@ export function useComponentCurricula(componentId: string, enabled = true) {
   });
 }
 
+export function useHistoricalPapers(componentId: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.componentPapers(componentId),
+    queryFn: () => academicApi.listHistoricalPapers(componentId),
+    enabled
+  });
+}
+
 export function useSubjects() {
   return useQuery({ queryKey: queryKeys.subjects, queryFn: academicApi.listSubjects });
 }

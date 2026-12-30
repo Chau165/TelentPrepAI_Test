@@ -20,6 +20,7 @@ import type {
   LinkSourceResult,
   LoginResult,
   MeInfo,
+  PastExamPaper,
   PatchSchoolBody,
   QuestionDetail,
   QuestionSummary,
@@ -172,6 +173,22 @@ export const academicApi = {
       `/api/academic/components/${componentId}/curricula`,
       jsonBody('POST', body)
     ),
+  listHistoricalPapers: (componentId: string) =>
+    request<PastExamPaper[]>(`/api/academic/components/${componentId}/historical-papers`),
+  createHistoricalPaper: (
+    componentId: string,
+    body: {
+      examYear: number;
+      sessionCode?: string | null;
+      paperCode?: string | null;
+      authorityName?: string | null;
+      examVersion?: string | null;
+      sourceMaterialId?: string | null;
+      sourceCitation?: string | null;
+      provenanceJson?: string | null;
+    }
+  ) =>
+    request<PastExamPaper>(`/api/academic/components/${componentId}/historical-papers`, jsonBody('POST', body)),
 
   // Taxonomy
   listSubjects: () => request<Subject[]>('/api/academic/subjects'),

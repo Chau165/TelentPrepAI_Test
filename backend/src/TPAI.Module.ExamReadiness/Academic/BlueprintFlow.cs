@@ -920,8 +920,8 @@ public static class BlueprintFlow
         if (selected is null || !selected.Track.IsActive) return NotFound("Track đã chọn");
         if (selected.Rule.AcademicYear != body.Year || !string.Equals(selected.Track.Name, exam, StringComparison.Ordinal))
             return Validation("Kỳ thi, năm học và track đã chọn không khớp.");
-        if (selected.Rule.Status != "DRAFT")
-            return Conflict("Main Flow 1B chỉ mở hồ sơ từ RuleSet nháp; cấu hình đã xuất bản là bất biến.");
+        if (selected.Rule.Status is not ("DRAFT" or "PUBLISHED"))
+            return Conflict("RuleSet đã chọn không còn hiệu lực để mở hồ sơ biên soạn.");
         if (!await db.SchoolExamOfferings.AnyAsync(o => o.SchoolId == school.Id && o.ExamTrackId == selectedTrackId && o.IsActive, ct))
             return Validation("Track chưa được gán cho trường đã chọn.");
 
@@ -942,7 +942,7 @@ public static class BlueprintFlow
         var curriculum = await db.CurriculumVersions.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == selectedCurriculumId, ct);
         if (curriculum is null || curriculum.Status != "DRAFT")
-            return Conflict("Main Flow 1B chỉ sử dụng curriculum nháp; bản đã xuất bản là bất biến.");
+            return Conflict("Chỉ tạo hồ sơ biên soạn từ curriculum DRAFT; curriculum đã xuất bản được tái sử dụng qua liên kết component–curriculum hiện có và không thể sửa tại đây.");
         if (!string.IsNullOrWhiteSpace(reference) &&
             !string.Equals(selected.Rule.SourceReference, reference, StringComparison.Ordinal))
             return Conflict("Căn cứ quy chế không khớp RuleSet đã chọn.");

@@ -583,23 +583,24 @@ export function Setup({ create }: { create: (body: object) => void }) {
            Track kỳ thi
             <select name="trackId" value={trackId} onChange={(e) => { selectTrack(e.target.value); selectComponent(''); selectCurriculum(''); }} disabled={tracks.isLoading} required={trackRows.length > 0}>
               <option value="">{tracks.isLoading ? 'Đang tải track…' : 'Chọn track đã cấu hình'}</option>
-              {trackRows.map((track) => <option key={track.id} value={track.id}>{track.code} · {track.name}</option>)}
+              {trackRows.map((track) => { const rs = ruleSetRows.find((rule) => rule.id === track.ruleSetId); return <option key={track.id} value={track.id}>{track.code} · {track.name}{rs ? ` · ${rs.academicYear} · ${rs.status}` : ''}</option>; })}
            </select>
          </label>
          <label>
            Component môn thi
             <select name="componentId" value={componentId} onChange={(e) => { selectComponent(e.target.value); selectCurriculum(''); }} disabled={!trackId || components.isLoading} required={componentRows.length > 0}>
               <option value="">{components.isLoading ? 'Đang tải component…' : 'Chọn component dùng lại'}</option>
-              {componentRows.map((component) => <option key={component.id} value={component.id}>{component.code} · {component.name}</option>)}
+              {componentRows.map((component) => <option key={component.id} value={component.id}>{component.code} · {component.name} · {component.examType} · {component.weight ?? '—'}× · {component.isRequired ? 'Bắt buộc' : 'Tùy chọn'}</option>)}
            </select>
          </label>
          <label>
            Curriculum của component
-            <select name="curriculumVersionId" value={curriculumVersionId} onChange={(e) => selectCurriculum(e.target.value)} disabled={!componentId || curricula.isLoading} required={curriculumRows.length > 0}>
+            <select name="curriculumVersionId" value={curriculumVersionId} onChange={(e) => selectCurriculum(e.target.value)} disabled={!componentId || curricula.isLoading} required={curriculumRows.some((curriculum) => curriculum.status === 'DRAFT')}>
               <option value="">{curricula.isLoading ? 'Đang tải curriculum…' : 'Chọn curriculum đã gắn'}</option>
-              {curriculumRows.map((curriculum) => <option key={curriculum.curriculumVersionId} value={curriculum.curriculumVersionId}>{curriculum.code} · {curriculum.name} (v{curriculum.versionNo})</option>)}
+              {curriculumRows.map((curriculum) => <option key={curriculum.curriculumVersionId} value={curriculum.curriculumVersionId} disabled={curriculum.status !== 'DRAFT'}>{curriculum.code} · {curriculum.name} (v{curriculum.versionNo}, {curriculum.status})</option>)}
             </select>
             {componentId && !curricula.isLoading && !curriculumRows.length && <small>Component chưa có curriculum mapping hoạt động.</small>}
+            {componentId && !curricula.isLoading && curriculumRows.length > 0 && !curriculumRows.some((curriculum) => curriculum.status === 'DRAFT') && <small>Component chỉ có curriculum đã xuất bản; nội dung đó được tái sử dụng qua liên kết hiện có, không biên soạn thêm tại đây.</small>}
          </label>
          <label>
            Tên kỳ thi
