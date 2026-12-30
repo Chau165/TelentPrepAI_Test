@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
 using TPAI.Module.ExamReadiness.Domain;
 using TPAI.Module.ExamReadiness.Infrastructure;
+using TPAI.Module.ExamReadiness.Academic;
 using TPAI.Module.ExamReadiness.Interactive;
 using TPAI.Module.Learning.Domain;
 using TPAI.Module.Learning.Infrastructure;
@@ -114,6 +115,16 @@ public sealed class AdmissionArchitectureV3Tests
         Assert.NotNull(paper.FindProperty(nameof(PastExamPaper.ComponentId)));
         Assert.NotNull(paper.FindProperty(nameof(PastExamPaper.ExamYear)));
         Assert.Null(paper.FindProperty(nameof(PastExamPaper.OfferingId)));
+    }
+
+    [Fact]
+    public void Published_curriculum_resolution_returns_null_without_exactly_one_eligible_candidate()
+    {
+        var eligible = Guid.NewGuid();
+
+        Assert.Null(BlueprintApply.SelectSingleEligiblePublishedCurriculum([]));
+        Assert.Null(BlueprintApply.SelectSingleEligiblePublishedCurriculum([Guid.NewGuid(), Guid.NewGuid()]));
+        Assert.Equal(eligible, BlueprintApply.SelectSingleEligiblePublishedCurriculum([eligible]));
     }
 
     private static string GetRequiredLocalDbCrudConnectionString()

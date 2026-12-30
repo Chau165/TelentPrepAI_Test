@@ -570,8 +570,11 @@ public static class BlueprintApply
         if (candidates.Count > 1)
             throw new AcademicValidationException(
                 "Component có nhiều curriculum đã xuất bản đủ điều kiện nhưng chưa có curriculum chính; hãy đặt một curriculum chính trong Main Flow 1A trước khi xuất bản.");
-        return candidates.FirstOrDefault();
+        return SelectSingleEligiblePublishedCurriculum(candidates);
     }
+
+    internal static Guid? SelectSingleEligiblePublishedCurriculum(IReadOnlyCollection<Guid> candidates) =>
+        candidates.Count == 1 ? candidates.Single() : (Guid?)null;
 
     private static async Task<bool> HasApprovedPublishedContentAsync(ExamReadinessDbContext db, Guid curriculumId, CancellationToken ct)
     {
