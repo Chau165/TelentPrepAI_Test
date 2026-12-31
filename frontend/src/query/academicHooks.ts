@@ -30,6 +30,10 @@ export function useTracks() {
   return useQuery({ queryKey: queryKeys.tracks, queryFn: academicApi.listTracks });
 }
 
+export function useCanonicalComponents() {
+  return useQuery({ queryKey: queryKeys.canonicalComponents, queryFn: () => academicApi.listCanonicalComponents() });
+}
+
 export function useComponents(trackId: string | null) {
   return useQuery({
     queryKey: queryKeys.components(trackId ?? ''),
@@ -42,6 +46,22 @@ export function useComponentSkills(trackId: string, componentId: string, enabled
   return useQuery({
     queryKey: queryKeys.componentSkills(trackId, componentId),
     queryFn: () => academicApi.listComponentSkills(trackId, componentId),
+    enabled
+  });
+}
+
+export function useComponentCurricula(componentId: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.componentCurricula(componentId),
+    queryFn: () => academicApi.listComponentCurricula(componentId),
+    enabled
+  });
+}
+
+export function useHistoricalPapers(componentId: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.componentPapers(componentId),
+    queryFn: () => academicApi.listHistoricalPapers(componentId),
     enabled
   });
 }

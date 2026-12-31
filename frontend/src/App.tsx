@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { academicApi, getToken, setToken } from './lib/academicApi';
+import { academicApi, ApiError, getToken, setToken } from './lib/academicApi';
 import type { MeInfo } from './lib/types';
 import { ToastProvider } from './components/ui/Toast';
 import { Button, FormField, InlineAlert, TextInput } from './components/ui/primitives';
@@ -10,6 +10,7 @@ import { WorkspaceShell } from './app/WorkspaceShell';
 import { OverviewPage } from './features/overview/OverviewPage';
 import { SchoolsPage } from './features/schools/SchoolsPage';
 import { ExamsPage } from './features/exams/ExamsPage';
+import { Admissions } from './features/admissions/Admissions';
 import { KnowledgePage } from './features/knowledge/KnowledgePage';
 import { SourcesPage } from './features/sources/SourcesPage';
 import { IntegrationsPage } from './features/settings/IntegrationsPage';
@@ -102,7 +103,7 @@ const LoginPage: React.FC = () => {
       const destination = (location.state as { from?: string } | null)?.from ?? (location.pathname === '/academic' ? '/academic' : location.pathname);
       navigate(destination, { replace: true });
     } catch (cause) {
-      setError(toUserMessage(cause));
+      setError(cause instanceof ApiError && cause.status === 401 ? cause.message : toUserMessage(cause));
     } finally {
       setBusy(false);
       setPassword('');
@@ -173,7 +174,13 @@ const RoutedApp: React.FC = () => (
     <Route path="/" element={<Navigate to="/academic" replace />} />
     <Route path="/academic" element={<RequireAuth />}>
       <Route element={<WorkspaceShellRoute />}>
-        <Route index element={<BlueprintPage />} />
+        <Route index element={new URLSearchParams(useLocation().search).has('flowId') ? <BlueprintPage /> : <Admissions mode="home" />} />
+        <Route path="setup" element={<Admissions mode="setup" />} />
+        <Route path="materials" element={<Admissions mode="materials" />} />
+        <Route path="materials/author" element={<BlueprintPage />} />
+        <Route path="release" element={<Admissions mode="release" />} />
+        <Route path="subjects" element={<Admissions mode="subjects" />} />
+        <Route path="papers" element={<Admissions mode="papers" />} />
         <Route path="interactive" element={<AcademicInteractivePage />} />
         <Route path="overview" element={<OverviewPage />} />
         <Route path="schools" element={<SchoolsPage />} />
@@ -182,7 +189,7 @@ const RoutedApp: React.FC = () => (
         <Route path="curricula" element={<CurriculaPage />} />
         <Route path="curricula/:id" element={<CurriculumDetailPage />} />
         <Route path="sources" element={<SourcesPage />} />
-        <Route path="ai-studio" element={<Navigate to="/academic" replace />} />
+        <Route path="ai-studio" element={<Navigate to="/academic/materials/author" replace />} />
         <Route path="ai-studio/jobs/:id" element={<GenerationJobPage />} />
         <Route path="questions" element={<QuestionsPage />} />
         <Route path="review" element={<ReviewPage />} />

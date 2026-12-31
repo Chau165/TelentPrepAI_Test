@@ -56,10 +56,82 @@ _VI_STOPWORDS = {
 }
 
 
+_TEX_FRACTION_RE = re.compile(r"\\{1,2}(?:d?frac)\b")
+
+
+def _balanced_brace_end(value: str, start: int) -> int:
+    if start >= len(value) or value[start] != "{":
+        return -1
+    depth = 0
+    for index in range(start, len(value)):
+        if value[index] == "{":
+            depth += 1
+        elif value[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+
+def _strip_simple_tex_groups(value: str) -> str:
+    text = re.sub(
+        r"\\u([0-9a-fA-F]{4})",
+        lambda match: chr(int(match.group(1), 16)),
+        value,
+    )
+    text = re.sub(r"\\{1,2}(?:text|mathrm|mathbf)\s*\{([^{}]*)\}", r"\1", text)
+    text = re.sub(r"(?<=[A-Za-zÀ-ỹ])_\{([^{}]+)\}", r"\1", text)
+    return re.sub(r"(?<=[A-Za-zÀ-ỹ])_([A-Za-z0-9À-ỹ])", r"\1", text)
+
+
+def _simple_tex_fraction_operand(value: str) -> str | None:
+    text = _strip_simple_tex_groups(str(value or ""))
+    text = re.sub(r"\\{1,2}(?:left|right)\b", "", text)
+    text = re.sub(r"\\{1,2}(?:[,;:! ])", "", text)
+    compact = re.sub(r"\s+", "", text)
+    if not re.fullmatch(r"[A-Za-zÀ-ỹΩ0-9]+", compact):
+        return None
+    return compact
+
+
+def _canonicalize_reciprocal_tex_fractions(value: str) -> str:
+    """Flatten only safe ``1/R`` TeX fractions; leave grouped expressions fail-closed."""
+    text = str(value or "")
+    cursor = 0
+    while True:
+        match = _TEX_FRACTION_RE.search(text, cursor)
+        if match is None:
+            return text
+        first_start = match.end()
+        while first_start < len(text) and text[first_start].isspace():
+            first_start += 1
+        first_end = _balanced_brace_end(text, first_start)
+        if first_end < 0:
+            cursor = match.end()
+            continue
+        second_start = first_end + 1
+        while second_start < len(text) and text[second_start].isspace():
+            second_start += 1
+        second_end = _balanced_brace_end(text, second_start)
+        if second_end < 0:
+            cursor = match.end()
+            continue
+        numerator = _simple_tex_fraction_operand(text[first_start + 1:first_end])
+        denominator = _simple_tex_fraction_operand(text[second_start + 1:second_end])
+        if numerator == "1" and denominator:
+            replacement = f"1/{denominator}"
+            text = text[:match.start()] + replacement + text[second_end + 1:]
+            cursor = match.start() + len(replacement)
+        else:
+            cursor = second_end + 1
+
+
 def norm_match(value: Any) -> str:
     """Chuẩn hóa để so khớp: bỏ khoảng trắng, gộp ký hiệu, xử lý phân tách nghìn/nghìn."""
     # NFKC làm mất số mũ (2² → 22). Giữ phép lũy thừa trước khi chuẩn hóa.
-    text = unicodedata.normalize("NFKC", str(value or "").replace("²", "^2").replace("³", "^3"))
+    raw = _canonicalize_reciprocal_tex_fractions(str(value or ""))
+    raw = _strip_simple_tex_groups(raw)
+    text = unicodedata.normalize("NFKC", raw.replace("²", "^2").replace("³", "^3"))
     # Payload có thể là chuỗi LaTeX gốc hoặc JSON đã escape dấu gạch chéo.
     text = re.sub(r"\\{1,2}(?:times|cdot)(?![a-zA-Z])", "×", text)
     text = re.sub(r"\\{1,2}neq?(?![a-zA-Z])", "!=", text)
@@ -846,6 +918,46 @@ def teaches_topic(chapter: Any, topic: str, *, require_skill: bool = True) -> bo
                for skill in _chapter_field(taxonomy, "skills", []) or [])
 
 
+_SEQUENCE_LABEL_RE = re.compile(r"^(?P<prefix>[A-Za-zÀ-ỹĐđ]+)(?P<number>\d+)$")
+
+
+def _sequence_neighbor_owner(
+    item: dict[str, Any],
+    manifest_items: list[dict[str, Any]],
+    owners: dict[str, dict[str, Any]],
+) -> str:
+    """Infer an owner only when both adjacent same-kind sequence items agree."""
+    match = _SEQUENCE_LABEL_RE.fullmatch(str(item.get("label") or "").strip())
+    if not match:
+        return ""
+    try:
+        index = next(i for i, candidate in enumerate(manifest_items) if candidate.get("id") == item.get("id"))
+    except StopIteration:
+        return ""
+
+    prefix = match.group("prefix").casefold()
+    number = int(match.group("number"))
+    neighbor_owners: list[str] = []
+    for offset in (-1, 1):
+        neighbor_index = index + offset
+        if not 0 <= neighbor_index < len(manifest_items):
+            return ""
+        neighbor = manifest_items[neighbor_index]
+        neighbor_match = _SEQUENCE_LABEL_RE.fullmatch(str(neighbor.get("label") or "").strip())
+        if (
+            neighbor.get("kind") != item.get("kind")
+            or neighbor_match is None
+            or neighbor_match.group("prefix").casefold() != prefix
+            or int(neighbor_match.group("number")) != number + offset
+        ):
+            return ""
+        owner = owners.get(str(neighbor.get("id") or ""), {}).get("primary_owner_chapter_id", "")
+        if not owner:
+            return ""
+        neighbor_owners.append(owner)
+    return neighbor_owners[0] if neighbor_owners[0] == neighbor_owners[1] else ""
+
+
 def required_topics(manifests: Iterable[dict[str, Any]]) -> set[str]:
     topics = set()
     for manifest in manifests:
@@ -881,10 +993,12 @@ def assign_canonical_owners(
     assigned_by_ch: dict[str, list[str]] = {str(_chapter_field(ch, "id", "")): [] for ch in ch_list}
     owners: dict[str, dict[str, Any]] = {}
     conflicts: list[dict[str, Any]] = []
+    unresolved_no_affinity: list[tuple[dict[str, Any], dict[str, Any], str]] = []
 
     for manifest in manifests or []:
         doc_sha = str(manifest.get("document_sha256") or "")
-        for item in manifest.get("items", []):
+        manifest_items = list(manifest.get("items", []))
+        for item in manifest_items:
             if item.get("kind") not in {"EXERCISE", "WORKED_EXAMPLE", "FORMULA"}:
                 continue
             item_text = str(item.get("quote") or "")
@@ -910,7 +1024,7 @@ def assign_canonical_owners(
                 scored.append((score + int(bool(topic)), cid, title))
             scored.sort(key=lambda t: (-t[0], t[1]))
             if not scored or scored[0][0] <= 0:
-                conflicts.append({"item_id": item["id"], "kind": item["kind"], "label": item.get("label", ""), "reason": "NO_AFFINITY"})
+                unresolved_no_affinity.append((manifest, item, doc_sha))
                 continue
             top_score, owner_cid, owner_title = scored[0]
             tied = [c for s, c, _t in scored if s == top_score]
@@ -928,6 +1042,36 @@ def assign_canonical_owners(
                 "score": top_score,
             }
             assigned_by_ch.setdefault(owner_cid, []).append(item["id"])
+
+    for manifest, item, doc_sha in unresolved_no_affinity:
+        owner_cid = _sequence_neighbor_owner(item, list(manifest.get("items", [])), owners)
+        if owner_cid:
+            owner_title = next(
+                (
+                    str(_chapter_field(ch, "title", ""))
+                    for ch in ch_list
+                    if str(_chapter_field(ch, "id", "")) == owner_cid
+                ),
+                "",
+            )
+            owners[item["id"]] = {
+                "source_item_id": item["id"],
+                "document_sha256": doc_sha,
+                "kind": item["kind"],
+                "label": item.get("label", ""),
+                "primary_owner_chapter_id": owner_cid,
+                "primary_owner_chapter_title": owner_title,
+                "confidence": "sequence_neighbor",
+                "score": 0,
+            }
+            assigned_by_ch.setdefault(owner_cid, []).append(item["id"])
+        else:
+            conflicts.append({
+                "item_id": item["id"],
+                "kind": item["kind"],
+                "label": item.get("label", ""),
+                "reason": "NO_AFFINITY",
+            })
 
     for ch in ch_list:
         cid = str(_chapter_field(ch, "id", ""))

@@ -15,13 +15,15 @@ using Microsoft.Data.SqlClient;
 using System.Globalization;
 using TPAI.Module.PlatformWorkspaces.Features;
 using TPAI.SharedKernel.Security;
+using TPAI.Module.Learning.Infrastructure;
 
 namespace TPAI.Module.ExamReadiness.Academic;
 
 public static class BlueprintFlow
 {
     public record Setup(string? SchoolId, string Name, string Address, string Province, string Ward, string Level,
-        string Exam, short Year, string? Reference, string Subject, byte Grade)
+        string Exam, short Year, string? Reference, string Subject, byte Grade,
+        Guid? TrackId = null, Guid? ComponentId = null, Guid? CurriculumVersionId = null)
     {
         public bool ConfirmSchoolData { get; init; }
     }
@@ -33,7 +35,11 @@ public static class BlueprintFlow
     public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
     public record ExceptionReviewRequest(int Revision, Guid LessonId, string Kind, string? BlockId, string? CitationText,
         string Decision, string? SourceReference, string? SourcePage, string? SourceExcerpt, string? Evidence, string? Note);
-    public record AcademicValidationResumeRequest(int Revision, string? IdempotencyKey = null);
+    public record AcademicValidationResumeRequest(int Revision, string? IdempotencyKey = null)
+    {
+        public bool CoverageOnly { get; init; }
+        public bool ClaimOnly { get; init; }
+    }
 
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AcademicValidationGates = new();
 
@@ -99,6 +105,21 @@ public static class BlueprintFlow
         activeHistory is not null && job.AcademicValidationResultHistoryHash == AcademicAutoValidator.Hash(activeHistory) &&
         AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons) &&
         JsonSerializer.Serialize(current) == JsonSerializer.Serialize(job.AcademicValidationCheckpointLessons);
+
+    internal static bool IsReconcilableStaleGenerationValidationStatus(
+        GenerationJobManifest job, Guid flowId, Guid ownerId, int activeRevision, BlueprintLesson[] currentLessons)
+    {
+        if (job.CurriculumVersionId != flowId || job.CreatedBy != ownerId ||
+            job.Blueprint is false || job.Status != "COMPLETED" ||
+            job.AcademicValidationStatus != "TECHNICAL_PENDING" ||
+            job.AcademicValidationBaseRevision is not null || job.AcademicValidationResultRevision is not null ||
+            job.BlueprintRevision != activeRevision || currentLessons.Length == 0)
+            return false;
+        var books = currentLessons.Select(lesson => lesson.Book).Distinct(StringComparer.Ordinal).ToArray();
+        return books.Length == 1 && job.ExternalBookId == books[0] &&
+            !currentLessons.SelectMany(lesson => lesson.AutomaticValidationDiagnostics).Distinct()
+                .Any(BlueprintReviewPolicy.IsTechnicalDiagnostic);
+    }
 
     public static BlueprintLesson[] IncludePendingValidationDiagnostics(
         BlueprintLesson[] current, IEnumerable<GenerationJobManifest> jobs, Guid flowId, Guid ownerId,
@@ -212,6 +233,7 @@ public static class BlueprintFlow
             var flow = await Load(db, Actor(h), id, ct);
             if (flow == null) return NotFound("Hồ sơ");
             var track = await db.ExamTracks.SingleAsync(t => t.Id == flow.TrackId, ct);
+            var paper = await db.ExamComponents.AsNoTracking().SingleOrDefaultAsync(c => c.Id == flow.ExamComponentId, ct);
             var rule = await db.AdmissionRuleSets.SingleAsync(t => t.Id == track.RuleSetId, ct);
             var school = await db.Schools.SingleAsync(s => s.Id == flow.SchoolId, ct);
             var history = BlueprintHistory.Read(flow.History, flow.Revision);
@@ -228,6 +250,7 @@ public static class BlueprintFlow
             return Results.Ok(new
             {
                 flow.Id, flow.Subject, flow.Grade, trackId = track.Id, ruleSetId = rule.Id,
+                paperName = paper?.Name, maxScore = paper?.MaxScore, authority = paper?.AuthorityName,
                 academicYear = flow.AcademicYear, flow.Revision, flow.ApprovedAt, flow.PublishedAt,
                 school = school.Name, schoolProvince = school.ProvinceCode, exam = track.Name,
                 rule.SourceReference, ruleAcademicYear = rule.AcademicYear, rule.ScopeType, rule.ProvinceCode, rule.TargetSchoolName,
@@ -353,6 +376,8 @@ public static class BlueprintFlow
         var suppliedKey = body.IdempotencyKey?.Trim();
         if (suppliedKey is { Length: > 80 } || suppliedKey?.Any(char.IsControl) == true)
             return Validation("Mã idempotent không hợp lệ.");
+        if (body.CoverageOnly && body.ClaimOnly)
+            return Validation("Không thể kết hợp coverageOnly và claimOnly.");
 
         var gate = AcademicValidationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(0, ct))
@@ -364,7 +389,8 @@ public static class BlueprintFlow
             if (active.ApprovedAt != null || active.PublishedAt != null)
                 return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể kiểm định lại.");
 
-            var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History);
+            var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History) +
+                (body.CoverageOnly ? ":coverage-only" : body.ClaimOnly ? ":claim-only" : "");
             var existingJobs = await staging.ListJobsAsync(ct, requireComplete: true);
             var priorJob = existingJobs.FirstOrDefault(j =>
                 j.CreatedBy == actor &&
@@ -389,7 +415,21 @@ public static class BlueprintFlow
                 var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
                     active.AcademicYear, staging.ProvenanceV2);
                 if (!review.CanResumeValidation)
+                {
+                    if (review.TechnicalFailures.Length == 0)
+                    {
+                        var staleGenerationJobs = existingJobs
+                            .Where(j => IsReconcilableStaleGenerationValidationStatus(j, id, actor, active.Revision, preLessons))
+                            .ToArray();
+                        if (staleGenerationJobs.Length == 1)
+                        {
+                            staleGenerationJobs[0].AcademicValidationStatus = "ATTEMPTED";
+                            await staging.SaveJobAsync(staleGenerationJobs[0], CancellationToken.None);
+                            return AcademicValidationOutcome(id, staleGenerationJobs[0], active.Revision, 0, replay: true);
+                        }
+                    }
                     return Conflict(review.ResumeValidationReason ?? "Không còn tác vụ kiểm định tự động hữu ích; các mục còn lại cần Quản lý học thuật quyết định.");
+                }
             }
             var job = priorJob ?? await staging.CreateJobAsync(id, actor, key, ct, blueprint: true);
             if (job.CurriculumVersionId != id || job.CreatedBy != actor || job.Blueprint != true)
@@ -462,7 +502,8 @@ public static class BlueprintFlow
             BlueprintLesson[] validated;
             try
             {
-                validated = await validator.ValidateAsync(starting, ct, ai, verifyCoverage: true,
+                validated = await validator.ValidateAsync(starting, ct,
+                    body.CoverageOnly || body.ClaimOnly ? null : ai, verifyCoverage: !body.ClaimOnly,
                     checkpoint: async (snapshot, _) =>
                     {
                         job.AcademicValidationCheckpointLessons = snapshot;
@@ -480,7 +521,8 @@ public static class BlueprintFlow
                             job.AcademicRecoveryCheckpoint = previous;
                             throw;
                         }
-                    });
+                    },
+                    coverageOnly: body.CoverageOnly, claimOnly: body.ClaimOnly);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -585,6 +627,7 @@ public static class BlueprintFlow
             return Conflict("Phiên bản đã thay đổi hoặc hồ sơ đã xuất bản.");
         var track = await db.ExamTracks.SingleAsync(x => x.Id == flow.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
+        if (rule.Status != "DRAFT") return Conflict("Quy chế đã công bố, không thể thay đổi căn cứ.");
         var school = await db.Schools.SingleAsync(x => x.Id == flow.SchoolId, ct);
         var now = DateTime.UtcNow;
         var evidence = new BlueprintRuleSourceEvidence(body.SourceType, rule.ScopeType, rule.AcademicYear,
@@ -846,12 +889,17 @@ public static class BlueprintFlow
         return Results.Ok(new { id, revision = body.Revision, kind, decision });
     }
 
-    private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db, AcademicAuthService auth, CancellationToken ct)
+    private static async Task<IResult> Create(Setup body, HttpContext h, ExamReadinessDbContext db,
+        LearningDbContext learning, AcademicAuthService auth, CancellationToken ct)
     {
         if (!NonEmpty(body.Exam, 200) || !NonEmpty(body.Subject, 150) ||
             (!string.IsNullOrWhiteSpace(body.Reference) && !NonEmpty(body.Reference, 1000)) ||
             body.Grade is < 1 or > 12 || body.Year is < 2020 or > 2100)
             return Validation("Kiểm tra kỳ thi, môn, lớp và năm.");
+        if (body.TrackId is not Guid selectedTrackId || body.ComponentId is not Guid selectedComponentId ||
+            body.CurriculumVersionId is not Guid selectedCurriculumId)
+            return Validation("Main Flow 1B chỉ tạo hồ sơ từ track, component và curriculum đã được cấu hình ở Main Flow 1A.");
+
         var actor = Actor(h);
         var now = DateTime.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
@@ -871,64 +919,97 @@ public static class BlueprintFlow
                 return Validation("Cần xác nhận trường, địa chỉ, cấp học và đúng cặp tỉnh – xã/phường.");
             if (await db.Schools.AnyAsync(s => s.Name == body.Name.Trim() && s.Address == body.Address.Trim() && s.ProvinceCode == body.Province, ct))
                 return Conflict("Trường đã tồn tại. Hãy chọn lại từ danh mục.");
-            school = new School { Id = Guid.NewGuid(), Code = $"SCH-{Guid.NewGuid():N}", Name = body.Name.Trim(), ProvinceCode = body.Province, Address = body.Address.Trim(), SchoolType = "UNKNOWN", IsActive = true, CreatedAt = now, UpdatedAt = now };
-            db.Schools.Add(school);
-            await db.SaveChangesAsync(ct);
-            var sourceUpdatedAt = DateOnly.TryParse(source?.Updated, CultureInfo.InvariantCulture, out var parsedUpdated) ? parsedUpdated : (DateOnly?)null;
+
+            var sourceUpdatedAt = DateOnly.TryParse(source?.Updated, CultureInfo.InvariantCulture, out var parsedUpdated)
+                ? parsedUpdated : (DateOnly?)null;
             var sourceId = source?.ProviderId ?? source?.Id;
             var provider = source?.Provider ?? (source?.Id.StartsWith("Q", StringComparison.OrdinalIgnoreCase) == true ? "wikidata" : null);
-            var verificationNote = "Quản lý học thuật đã đối chiếu tên trường và mã địa giới độc lập.";
-            await db.Database.ExecuteSqlAsync($"INSERT dbo.school_directory_profiles(SchoolId,SourceProvider,SourceId,SourceUrl,SourceUpdatedAt,SourceVersion,WardCode,LevelCode,Verification,VerifiedBy,VerifiedAt,VerificationNote) VALUES({school.Id},{provider},{sourceId},{source?.Url},{sourceUpdatedAt},{source?.Version},{body.Ward},{body.Level},'VERIFIED',{actor},{now},{verificationNote})", ct);
+            school = new School
+            {
+                Id = Guid.NewGuid(),
+                Code = $"SCH-{Guid.NewGuid():N}",
+                Name = body.Name.Trim(),
+                ProvinceCode = body.Province,
+                Address = body.Address.Trim(),
+                SchoolType = "UNKNOWN",
+                LevelCode = body.Level,
+                Verification = "VERIFIED",
+                SourceId = sourceId,
+                SourceProvider = provider,
+                SourceUrl = source?.Url,
+                SourceUpdatedAt = sourceUpdatedAt,
+                SourceVersion = source?.Version,
+                WardCode = body.Ward,
+                VerifiedBy = actor,
+                VerifiedAt = now,
+                VerificationNote = "Quản lý học thuật đã đối chiếu tên trường và mã địa giới độc lập.",
+                IsActive = true,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            db.Schools.Add(school);
+            await db.SaveChangesAsync(ct);
         }
 
         var subject = body.Subject.Trim();
         var exam = body.Exam.Trim();
         string? reference = string.IsNullOrWhiteSpace(body.Reference) ? null : body.Reference.Trim();
-        var existing = await (from offering in db.SchoolExamOfferings
-                              join candidateTrack in db.ExamTracks on offering.ExamTrackId equals candidateTrack.Id
+        var selected = await (from candidateTrack in db.ExamTracks
                               join candidateRule in db.AdmissionRuleSets on candidateTrack.RuleSetId equals candidateRule.Id
-                              where offering.SchoolId == school.Id && offering.IsActive && candidateTrack.IsActive &&
-                                    candidateTrack.Name == exam && candidateRule.ScopeType == "SCHOOL" &&
-                                    candidateRule.TargetSchoolName == school.Name && candidateRule.ProvinceCode == school.ProvinceCode &&
-                                    candidateRule.AcademicYear == body.Year
-                              select new { Track = candidateTrack, Rule = candidateRule }).ToListAsync(ct);
-        if (existing.Count > 1) return Conflict("Có nhiều cấu hình cùng trường, kỳ thi và năm. Cần xử lý trùng trước khi tạo môn.");
-        if (existing.Count == 1 && (existing[0].Rule.Status != "DRAFT" || existing[0].Rule.SourceReference != reference))
-            return Conflict("Kỳ thi này đã có quy chế khác hoặc đã xuất bản. Không thể gắn thêm môn vào cấu hình hiện tại.");
+                              where candidateTrack.Id == selectedTrackId
+                              select new { Track = candidateTrack, Rule = candidateRule }).SingleOrDefaultAsync(ct);
+        if (selected is null || !selected.Track.IsActive) return NotFound("Track đã chọn");
+        if (selected.Rule.AcademicYear != body.Year || !string.Equals(selected.Track.Name, exam, StringComparison.Ordinal))
+            return Validation("Kỳ thi, năm học và track đã chọn không khớp.");
+        if (selected.Rule.Status is not ("DRAFT" or "PUBLISHED"))
+            return Conflict("RuleSet đã chọn không còn hiệu lực để mở hồ sơ biên soạn.");
+        if (!await db.SchoolExamOfferings.AnyAsync(o => o.SchoolId == school.Id && o.ExamTrackId == selectedTrackId && o.IsActive, ct))
+            return Validation("Track chưa được gán cho trường đã chọn.");
 
-        if (existing.Count == 1)
+        var subjectRow = await learning.Subjects.AsNoTracking().SingleOrDefaultAsync(s => s.Name == subject, ct);
+        if (subjectRow is null) return Validation("Môn học chưa có trong danh mục canonical của Main Flow 1A.");
+        var component = await db.ExamComponents.AsNoTracking()
+            .SingleOrDefaultAsync(c => c.Id == selectedComponentId && c.IsActive, ct);
+        if (component is null || component.SubjectId != subjectRow.Id)
+            return Validation("Component không thuộc môn học đã chọn hoặc đã ngừng hoạt động.");
+        if (!await db.ExamTrackComponents.AnyAsync(x =>
+                x.ExamTrackId == selectedTrackId && x.ExamComponentId == selectedComponentId && x.IsActive, ct))
+            return Validation("Component chưa được gắn vào track đã chọn.");
+        var curriculumLink = await db.ExamComponentCurricula.AsNoTracking().SingleOrDefaultAsync(x =>
+            x.ExamComponentId == selectedComponentId &&
+            x.CurriculumVersionId == selectedCurriculumId &&
+            x.IsActive, ct);
+        if (curriculumLink is null) return Validation("Curriculum chưa được gắn vào component đã chọn.");
+        var curriculum = await db.CurriculumVersions.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == selectedCurriculumId, ct);
+        if (curriculum is null || curriculum.Status != "DRAFT")
+            return Conflict("Chỉ tạo hồ sơ biên soạn từ curriculum DRAFT; curriculum đã xuất bản được tái sử dụng qua liên kết component–curriculum hiện có và không thể sửa tại đây.");
+        if (!string.IsNullOrWhiteSpace(reference) &&
+            !string.Equals(selected.Rule.SourceReference, reference, StringComparison.Ordinal))
+            return Conflict("Căn cứ quy chế không khớp RuleSet đã chọn.");
+
+        var shared = await db.Database.SqlQuery<ExistingFlow>(
+            $"SELECT Id,OwnerId FROM dbo.academic_flows WHERE CurriculumId={selectedCurriculumId} AND ExamComponentId={selectedComponentId}")
+            .ToListAsync(ct);
+        if (shared.Count > 0)
+            return shared.Count == 1 && shared[0].OwnerId == actor
+                ? Results.Ok(new { id = shared[0].Id })
+                : Conflict("Học liệu đang được biên soạn trong hồ sơ khác.");
+        var duplicate = await db.Database.SqlQuery<ExistingFlow>(
+            $"SELECT Id,OwnerId FROM dbo.academic_flows WHERE SchoolId={school.Id} AND TrackId={selectedTrackId} AND ExamComponentId={selectedComponentId} AND Grade={body.Grade}")
+            .SingleOrDefaultAsync(ct);
+        if (duplicate != null)
         {
-            var duplicate = await db.Database.SqlQuery<ExistingFlow>($"SELECT Id,OwnerId FROM dbo.academic_flows WHERE SchoolId={school.Id} AND TrackId={existing[0].Track.Id} AND Subject={subject} AND Grade={body.Grade}")
-                .SingleOrDefaultAsync(ct);
-            if (duplicate != null)
-            {
-                if (duplicate.OwnerId != actor) return Conflict("Môn học này đã có hồ sơ trong kỳ thi.");
-                await tx.CommitAsync(ct);
-                return Results.Ok(new { id = duplicate.Id });
-            }
+            return Conflict("Hướng này đã có hồ sơ cho phiên bản học liệu khác.");
         }
 
         var id = Guid.NewGuid();
-        AdmissionRuleSet rule;
-        ExamTrack track;
-        if (existing.Count == 1)
-        {
-            rule = existing[0].Rule;
-            track = existing[0].Track;
-        }
-        else
-        {
-            rule = new AdmissionRuleSet { Id = Guid.NewGuid(), Code = $"BP-{id:N}", Name = exam, VersionNo = 1, AcademicYear = body.Year, ScopeType = "SCHOOL", TargetSchoolName = school.Name, ProvinceCode = school.ProvinceCode, SourceReference = reference, Status = "DRAFT", CreatedAt = now };
-            db.AdmissionRuleSets.Add(rule);
-            track = new ExamTrack { Id = Guid.NewGuid(), RuleSetId = rule.Id, Code = rule.Code, Name = rule.Name, IsActive = true, CreatedAt = now };
-            db.ExamTracks.Add(track);
-            await db.SaveChangesAsync(ct);
-            db.SchoolExamOfferings.Add(new SchoolExamOffering { Id = Guid.NewGuid(), SchoolId = school.Id, ExamTrackId = track.Id, IsActive = true, CreatedAt = now });
-            await db.SaveChangesAsync(ct);
-        }
-        await db.Database.ExecuteSqlAsync($"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,Subject,Grade,AcademicYear) VALUES({id},{actor},{school.Id},{track.Id},{subject},{body.Grade},{body.Year})", ct);
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT dbo.academic_flows(Id,OwnerId,SchoolId,TrackId,ExamComponentId,CurriculumId,Subject,Grade,AcademicYear) VALUES({id},{actor},{school.Id},{selectedTrackId},{selectedComponentId},{selectedCurriculumId},{subject},{body.Grade},{body.Year})",
+            ct);
         await tx.CommitAsync(ct);
-        await AuditQuietlyAsync(auth, actor, "BLUEPRINT_CREATED", "academic_flows", id, new { schoolId = school.Id, trackId = track.Id }, ct);
+        await AuditQuietlyAsync(auth, actor, "BLUEPRINT_CREATED", "academic_flows", id,
+            new { schoolId = school.Id, trackId = selectedTrackId, componentId = selectedComponentId, curriculumVersionId = selectedCurriculumId }, ct);
         return Results.Ok(new { id });
     }
 

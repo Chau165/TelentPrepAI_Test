@@ -330,6 +330,68 @@ public sealed class AcademicIntegrityRepairTests
     }
 
     [Fact]
+    public void Physics_parallel_resistance_keeps_both_reciprocals_across_unicode_plain_and_tex()
+    {
+        const string unicode = "1/Rtđ = 1/R₁ + 1/R₂";
+        const string plain = "1/Rtđ = 1/R1 + 1/R2";
+        const string tex = @"\frac{1}{R_{tđ}} = \frac{1}{R_1} + \frac{1}{R_2}";
+
+        foreach (var source in new[] { unicode, plain, tex })
+        {
+            Assert.Equal("1/rtđ=1/r1+1/r2", SourceCoverageManifest.CompactMath(source));
+            var tokens = SourceCoverageManifest.ProtectedTokens(source);
+            Assert.Contains(tokens, token => token.Equals("EQ:1/rtđ=1/r1+1/r2", StringComparison.Ordinal));
+        }
+
+        var manifest = SourceCoverageManifest.BuildFromPages([unicode], new string('p', 64),
+            sourceId: Guid.NewGuid().ToString("D"), bookId: "bk_physics");
+        var sourceItem = Assert.Single(manifest.Items, item => item.RawText.Contains("1/Rtđ", StringComparison.Ordinal));
+        var lesson = Lesson("Mạch song song", "Chương 1", "1", unicode) with
+        {
+            SourceId = Guid.Parse(manifest.SourceId),
+            Hash = manifest.SourceHash,
+            Book = manifest.BookId,
+            Blocks = [new LessonBlock("formula", "text", "ready", "", default, [], tex, null)]
+        };
+
+        var evaluated = manifest.Evaluate([lesson]);
+        var evaluatedItem = Assert.Single(evaluated.Items, item => item.ItemId == sourceItem.ItemId);
+        Assert.DoesNotContain("EQ:1/rtđ=1/r1+1/r2", evaluatedItem.MissingProtectedTokens);
+    }
+
+    [Fact]
+    public void Physics_source_units_in_tex_notation_are_not_marked_as_transformed()
+    {
+        const string source = "Ví dụ 2 sử dụng 0,5 A, 9 V và 18 Ω.";
+        const string candidate = @"Ví dụ 2 sử dụng \(0{,}5\,\mathrm{A}\), \(9\,\mathrm{V}\) và \(18\,\Omega\).";
+        var sourceId = Guid.NewGuid();
+        const string sourceHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var manifest = SourceCoverageManifest.BuildFromPages([source], sourceHash,
+            sourceId: sourceId.ToString("D"), bookId: "bk_physics");
+        var anchor = JsonSerializer.SerializeToElement(new
+        {
+            kind = "kb",
+            kb_name = "fixture-kb",
+            pdf_page = 1,
+            snippet = source
+        });
+        var block = Block("b1", candidate) with { SourceAnchors = [anchor] };
+        var lesson = Lesson("Định luật Ohm", "Chương 1", "p1", candidate,
+            book: "bk_physics", hash: sourceHash, sourceId: sourceId, block) with
+        {
+            Kb = "fixture-kb",
+            SourceManifest = manifest,
+            SourceCoverageManifestHash = manifest.ManifestHash
+        };
+
+        var item = Assert.Single(manifest.Evaluate([lesson]).Items);
+
+        Assert.Equal(SourceCoverageManifest.Partial, item.State);
+        Assert.Empty(item.MissingProtectedTokens);
+        Assert.Contains("p1/b1", item.CoveredByBlockIds);
+    }
+
+    [Fact]
     public void Manifest_is_versioned_stable_and_exact_blocks_remain_candidates_without_verification()
     {
         var fixture = Manifest();

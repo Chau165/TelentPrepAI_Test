@@ -1,6 +1,7 @@
 // Typed client for OWNED TalentPrep APIs only. The browser never calls 9Router or DeepTutor directly.
 import type {
   ComponentSkillLink,
+  ComponentCurriculumLink,
   ConfigurationSummary,
   CreateComponentBody,
   CreateQuestionBody,
@@ -19,6 +20,7 @@ import type {
   LinkSourceResult,
   LoginResult,
   MeInfo,
+  PastExamPaper,
   PatchSchoolBody,
   QuestionDetail,
   QuestionSummary,
@@ -135,10 +137,21 @@ export const academicApi = {
   // Tracks & components
   listTracks: () => request<ExamTrack[]>('/api/academic/tracks'),
   createTrack: (body: CreateTrackBody) => request<ExamTrack>('/api/academic/tracks', jsonBody('POST', body)),
+  listCanonicalComponents: (subjectId?: string) =>
+    request<ExamComponent[]>(`/api/academic/components${subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : ''}`),
   listComponents: (trackId: string) =>
     request<ExamComponent[]>(`/api/academic/tracks/${trackId}/components`),
   createComponent: (trackId: string, body: CreateComponentBody) =>
     request<ExamComponent>(`/api/academic/tracks/${trackId}/components`, jsonBody('POST', body)),
+  linkComponentToTrack: (
+    trackId: string,
+    componentId: string,
+    body: { weight: number; displayOrder: number; isRequired?: boolean; isActive?: boolean }
+  ) =>
+    request<ExamComponent>(
+      `/api/academic/tracks/${trackId}/components/${componentId}`,
+      jsonBody('POST', body)
+    ),
   listComponentSkills: (trackId: string, componentId: string) =>
     request<ComponentSkillLink[]>(`/api/academic/tracks/${trackId}/components/${componentId}/skills`),
   linkComponentSkill: (
@@ -150,6 +163,32 @@ export const academicApi = {
       `/api/academic/tracks/${trackId}/components/${componentId}/skills`,
       jsonBody('POST', body)
     ),
+  listComponentCurricula: (componentId: string) =>
+    request<ComponentCurriculumLink[]>(`/api/academic/components/${componentId}/curricula`),
+  linkComponentCurriculum: (
+    componentId: string,
+    body: { curriculumVersionId: string; isPrimary: boolean; isActive?: boolean }
+  ) =>
+    request<ComponentCurriculumLink>(
+      `/api/academic/components/${componentId}/curricula`,
+      jsonBody('POST', body)
+    ),
+  listHistoricalPapers: (componentId: string) =>
+    request<PastExamPaper[]>(`/api/academic/components/${componentId}/historical-papers`),
+  createHistoricalPaper: (
+    componentId: string,
+    body: {
+      examYear: number;
+      sessionCode?: string | null;
+      paperCode?: string | null;
+      authorityName?: string | null;
+      examVersion?: string | null;
+      sourceMaterialId?: string | null;
+      sourceCitation?: string | null;
+      provenanceJson?: string | null;
+    }
+  ) =>
+    request<PastExamPaper>(`/api/academic/components/${componentId}/historical-papers`, jsonBody('POST', body)),
 
   // Taxonomy
   listSubjects: () => request<Subject[]>('/api/academic/subjects'),

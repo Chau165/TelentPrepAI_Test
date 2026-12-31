@@ -27,6 +27,9 @@ internal static class GradeNineMath
         {
             var expr = m.Value.Trim();
             if (!expr.Contains('=') || !expr.Any(char.IsAsciiDigit)) continue;
+            // A wrong equality quoted only as a mistake to avoid (e.g. "Dễ sai nếu viết
+            // (-7)^2=-49") is a distractor, not an assertion by the block.
+            if (IsMistakeFramed(input, m.Index)) continue;
             var sides = expr.Split('=');
             // A symbolic prefix (x = ...) can introduce a complete numeric chain.
             if (sides[0].Length == 0) sides = sides[1..];
@@ -51,6 +54,17 @@ internal static class GradeNineMath
             else if (values.Distinct().Count() > 1)
                 yield return ("ARITHMETIC", expr);
         }
+    }
+
+    static bool IsMistakeFramed(string input, int index)
+    {
+        var start = Math.Max(0, index - 80);
+        var window = input[start..index];
+        var boundary = window.LastIndexOfAny(['.', '!', '?', ';', '\n']);
+        if (boundary >= 0) window = window[(boundary + 1)..];
+        return Regex.IsMatch(window,
+            @"(?i)(dễ sai|hay sai|sai lầm|thường nhầm|hay nhầm|nhầm khi|không nên viết|đừng viết|tránh viết|viết sai|common mistake|common error|incorrectly|do not write|never write)",
+            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     }
 
     static bool IsSymbolicPrefixChar(char ch) =>

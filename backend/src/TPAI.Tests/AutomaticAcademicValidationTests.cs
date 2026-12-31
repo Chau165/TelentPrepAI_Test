@@ -425,6 +425,38 @@ public class AutomaticAcademicValidationTests
             content = JsonSerializer.Serialize(verdict, new JsonSerializerOptions(JsonSerializerDefaults.Web))
         } } } });
 
+    private static (BlueprintLesson Lesson, SourceManifestItem Item, string Source, LessonBlock Block) CoverageFixture(
+        string source = "Ví dụ 1: Giải x + 2 = 5, nghiệm là x = 3.")
+    {
+        var template = Lesson();
+        var manifest = SourceCoverageManifest.BuildFromPages([source], template.Hash,
+            sourceId: template.SourceId.ToString("D"), bookId: template.Book);
+        var block = template.Blocks[0] with
+        {
+            Text = source,
+            Payload = JsonSerializer.SerializeToElement(new { body = source })
+        };
+        return (template with
+        {
+            Blocks = [block],
+            Body = source,
+            SourceManifest = manifest,
+            SourceCoverageManifestHash = manifest.ManifestHash
+        }, Assert.Single(manifest.Items), source, block);
+    }
+
+    private static BlueprintLesson WithSupportedClaims(BlueprintLesson lesson, SourceManifestItem item, string source)
+    {
+        var claims = BlueprintBook.ClaimsForReview(lesson).Select(claim =>
+        {
+            var block = lesson.Blocks.Single(candidate => candidate.Id == claim.BlockId);
+            return AcademicAutoValidator.Apply(lesson, claim, block,
+                new("supported", "SOURCE_DERIVED", "The complete block is supported.", [new(item.ItemId, item.PdfPage, source)]),
+                "fixture");
+        }).ToArray();
+        return lesson with { ClaimEvidence = claims };
+    }
+
     private static string ResponsesReply(AcademicAutoValidator.Verdict verdict) =>
         ResponsesReplyContent(JsonSerializer.Serialize(verdict, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
@@ -2189,6 +2221,119 @@ public class AutomaticAcademicValidationTests
     }
 
     [Fact]
+    public async Task Coverage_verifier_accepts_a_valid_nonempty_subset_of_candidate_blocks()
+    {
+        var (template, item, source, firstBlock) = CoverageFixture();
+        var secondBlock = firstBlock with
+        {
+            Id = "b2",
+            Text = "Phần ôn tập bổ sung.",
+            Payload = JsonSerializer.SerializeToElement(new { body = "Phần ôn tập bổ sung." })
+        };
+        var lesson = template with
+        {
+            Blocks = [firstBlock, secondBlock],
+            Body = firstBlock.Text + "\n" + secondBlock.Text
+        };
+        lesson = WithSupportedClaims(lesson, item, source);
+        var coverage = new AcademicAutoValidator.Verdict(
+            "supported", "SOURCE_DERIVED", "The first block fully teaches the obligation.", [new(item.ItemId, 1, source)])
+        {
+            BlockIds = ["page/b1"]
+        };
+        var provider = new SequenceProvider(ProviderReply(coverage));
+        const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_VALID_SUBSET_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None))[0];
+
+            Assert.Empty(result.AutomaticValidationDiagnostics);
+            var machine = Assert.Single(result.SourceManifest!.Items).MachineVerification!;
+            Assert.Equal(["page/b1"], machine.BlockIds);
+            Assert.True(machine.Valid(source, [result]));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Coverage_verifier_accepts_empty_supporting_ids_for_a_negative_verdict_without_technical_failure()
+    {
+        var (lesson, item, source, _) = CoverageFixture();
+        lesson = WithSupportedClaims(lesson, item, source);
+        var negative = new AcademicAutoValidator.Verdict(
+            "partial", "SOURCE_DERIVED", "The block does not teach the complete obligation.", [new(item.ItemId, 1, source)]);
+        var provider = new SequenceProvider(ProviderReply(negative));
+        const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_EMPTY_NEGATIVE_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None))[0];
+
+            Assert.Empty(result.AutomaticValidationDiagnostics);
+            Assert.NotEqual(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Items).State);
+            Assert.Empty(BlueprintReviewPolicy.Build([result], null, "", null, 2027).TechnicalFailures);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Coverage_verifier_rejects_empty_supporting_ids_for_a_positive_verdict_as_technical_failure()
+    {
+        var (lesson, item, source, _) = CoverageFixture();
+        lesson = WithSupportedClaims(lesson, item, source);
+        var positive = new AcademicAutoValidator.Verdict(
+            "supported", "SOURCE_DERIVED", "The block is complete.", [new(item.ItemId, 1, source)]);
+        var provider = new SequenceProvider(ProviderReply(positive));
+        const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_EMPTY_POSITIVE_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None))[0];
+
+            Assert.Contains(result.AutomaticValidationDiagnostics,
+                diagnostic => diagnostic.Contains("supporting blocks invalid (returned=0", StringComparison.Ordinal));
+            Assert.NotEqual(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Items).State);
+            Assert.NotEmpty(BlueprintReviewPolicy.Build([result], null, "", null, 2027).TechnicalFailures);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("unknown")]
+    public async Task Coverage_verifier_rejects_duplicate_or_unknown_supporting_ids(string invalidKind)
+    {
+        var (lesson, item, source, _) = CoverageFixture();
+        lesson = WithSupportedClaims(lesson, item, source);
+        var positive = new AcademicAutoValidator.Verdict(
+            "supported", "SOURCE_DERIVED", "The block is complete.", [new(item.ItemId, 1, source)])
+        {
+            BlockIds = invalidKind == "duplicate" ? ["page/b1", "page/b1"] : ["page/unknown"]
+        };
+        var provider = new SequenceProvider(ProviderReply(positive));
+        var keyName = "TPAI_UNIT_FIXTURE_COVERAGE_INVALID_IDS_" + invalidKind.ToUpperInvariant();
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None))[0];
+
+            Assert.Contains(result.AutomaticValidationDiagnostics,
+                diagnostic => diagnostic.Contains("supporting blocks invalid", StringComparison.Ordinal));
+            Assert.NotEqual(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Items).State);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
     public async Task Repeated_invalid_coverage_responses_stop_after_a_bounded_number_of_calls()
     {
         var template = Lesson();
@@ -2212,11 +2357,127 @@ public class AutomaticAcademicValidationTests
             var validator = new AcademicAutoValidator(provider,
                 new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
             var result = (await validator.ValidateAsync([lesson], CancellationToken.None))[0];
-            Assert.Equal(3, provider.Requests.Count);
+            Assert.Equal(6, provider.Requests.Count);
+            Assert.Contains("corrective recheck", provider.Requests[1], StringComparison.Ordinal);
+            Assert.Contains("corrective recheck", provider.Requests[3], StringComparison.Ordinal);
+            Assert.Contains("corrective recheck", provider.Requests[5], StringComparison.Ordinal);
             Assert.Equal(3, result.AutomaticValidationDiagnostics.Length);
             Assert.False(BlueprintReviewPolicy.Build([result], null, "", null, 2027).CanApprove);
         }
         finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Coverage_verifier_corrective_recheck_recovers_from_empty_supporting_ids_once()
+    {
+        var (lesson, item, source, _) = CoverageFixture();
+        lesson = WithSupportedClaims(lesson, item, source);
+        var emptyPositive = new AcademicAutoValidator.Verdict(
+            "supported", "SOURCE_DERIVED", "The block is complete.", [new(item.ItemId, 1, source)]);
+        var valid = emptyPositive with { BlockIds = ["page/b1"] };
+        var provider = new SequenceProvider(ProviderReply(emptyPositive), ProviderReply(valid));
+        const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_CORRECTIVE_RECHECK_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None))[0];
+
+            Assert.Equal(2, provider.Requests.Count);
+            Assert.Contains("corrective recheck", provider.Requests[1], StringComparison.Ordinal);
+            Assert.Empty(result.AutomaticValidationDiagnostics);
+            Assert.Equal(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Items).State);
+            Assert.True(Assert.Single(result.SourceManifest.Items).MachineVerification!.Valid(source, [result]));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Coverage_only_validation_preserves_claims_and_only_runs_coverage()
+    {
+        var (template, item, source, firstBlock) = CoverageFixture();
+        var supported = WithSupportedClaims(template, item, source);
+        var secondBlock = firstBlock with
+        {
+            Id = "b2",
+            Text = "Phần ôn tập bổ sung chưa chạy kiểm định claim.",
+            Payload = JsonSerializer.SerializeToElement(new { body = "Phần ôn tập bổ sung chưa chạy kiểm định claim." })
+        };
+        var lesson = supported with
+        {
+            Blocks = [firstBlock, secondBlock],
+            Body = firstBlock.Text + "\n" + secondBlock.Text
+        };
+        var coverage = new AcademicAutoValidator.Verdict(
+            "supported", "SOURCE_DERIVED", "The first block fully teaches the obligation.", [new(item.ItemId, 1, source)])
+        {
+            BlockIds = ["page/b1"]
+        };
+        var provider = new SequenceProvider(ProviderReply(coverage));
+        const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_ONLY_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, coverageOnly: true))[0];
+
+            Assert.Single(provider.Requests);
+            Assert.Contains("instructional_coverage", provider.Requests[0], StringComparison.Ordinal);
+            Assert.Empty(result.AutomaticValidationDiagnostics);
+            var claims = BlueprintBook.ClaimsForReview(result);
+            Assert.Equal("VERIFIED", claims.Single(c => c.BlockId == "b1").MachineResult);
+            Assert.Equal("NOT_RUN", claims.Single(c => c.BlockId == "b2").MachineResult);
+            Assert.Equal(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Items).State);
+            Assert.True(Assert.Single(result.SourceManifest.Items).MachineVerification!.Valid(source, [result]));
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Claim_only_validation_runs_claims_but_not_coverage()
+    {
+        var (template, item, source, block) = CoverageFixture();
+        var paraphrased = source + " Kiểm tra thêm: 3 + 2 = 5.";
+        var lesson = template with
+        {
+            Blocks = [block with
+            {
+                Text = paraphrased,
+                Payload = JsonSerializer.SerializeToElement(new { body = paraphrased })
+            }],
+            Body = paraphrased
+        };
+        var claimSupported = new AcademicAutoValidator.Verdict(
+            "supported", "SOURCE_DERIVED", "The complete example is taught.", [new(item.ItemId, 1, source)]);
+        var provider = new SequenceProvider(ProviderReply(claimSupported));
+        const string keyName = "TPAI_UNIT_FIXTURE_CLAIM_ONLY_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync([lesson], CancellationToken.None, claimOnly: true))[0];
+
+            Assert.Single(provider.Requests);
+            Assert.DoesNotContain("instructional_coverage", provider.Requests[0], StringComparison.Ordinal);
+            Assert.Equal("VERIFIED", Assert.Single(BlueprintBook.ClaimsForReview(result)).MachineResult);
+            Assert.Null(Assert.Single(result.SourceManifest!.Items).MachineVerification);
+            Assert.NotEqual(SourceCoverageManifest.Covered, result.SourceManifest.Items[0].State);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Coverage_only_and_claim_only_cannot_be_combined()
+    {
+        var (lesson, _, _, _) = CoverageFixture();
+        var validator = new AcademicAutoValidator(new SequenceProvider(ProviderReply(
+            new AcademicAutoValidator.Verdict("supported", "SOURCE_DERIVED", "x", []))),
+            new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = "TPAI_UNUSED" });
+        await Assert.ThrowsAsync<AcademicValidationException>(
+            () => validator.ValidateAsync([lesson], CancellationToken.None, coverageOnly: true, claimOnly: true));
     }
 
     [Fact]

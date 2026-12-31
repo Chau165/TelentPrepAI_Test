@@ -11,7 +11,10 @@ using System.Text.RegularExpressions;
 namespace TPAI.Module.ExamReadiness.Academic;
 
 /// <summary>Bounded application-owned verification. Retrieval is never evidence of entailment.</summary>
-public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouterOptions options)
+public sealed class AcademicAutoValidator(
+    IHttpClientFactory factory,
+    NineRouterOptions options,
+    IAcademicProviderDispatchBudget? dispatchBudget = null)
 {
     public const string Version = "academic-auto-v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -190,9 +193,10 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         IAcademicContentGenerationPort? generator = null, bool verifyCoverage = true,
         Func<BlueprintLesson[], CancellationToken, Task>? checkpoint = null,
         AcademicBlockRecoveryCheckpoint? recoveryCheckpoint = null,
-        Func<AcademicBlockRecoveryCheckpoint?, CancellationToken, Task>? mutationCheckpoint = null)
+        Func<AcademicBlockRecoveryCheckpoint?, CancellationToken, Task>? mutationCheckpoint = null,
+        bool coverageOnly = false, bool claimOnly = false)
         => await ValidateCoreAsync(lessons, ct, generator, verifyCoverage, new RecoveryBudget(), null, checkpoint,
-            recoveryCheckpoint, mutationCheckpoint);
+            recoveryCheckpoint, mutationCheckpoint, coverageOnly, claimOnly);
 
     // Shared by localized revalidation as well as the initial pass.
     private sealed class RecoveryBudget
@@ -205,12 +209,16 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         IAcademicContentGenerationPort? generator, bool verifyCoverage, RecoveryBudget budget, string? onlyBlockId,
         Func<BlueprintLesson[], CancellationToken, Task>? checkpoint = null,
         AcademicBlockRecoveryCheckpoint? recoveryCheckpoint = null,
-        Func<AcademicBlockRecoveryCheckpoint?, CancellationToken, Task>? mutationCheckpoint = null)
+        Func<AcademicBlockRecoveryCheckpoint?, CancellationToken, Task>? mutationCheckpoint = null,
+        bool coverageOnly = false, bool claimOnly = false)
     {
+        if (coverageOnly && claimOnly)
+            throw new AcademicValidationException("coverageOnly and claimOnly cannot be combined.");
         var result = lessons.ToArray();
         var systemicFailure = false;
         bool IsSystemic(Exception ex) => ex is HttpRequestException ||
             ex is OperationCanceledException && !ct.IsCancellationRequested ||
+            ex is AcademicProviderDispatchBudgetExceededException ||
             ex is AcademicValidationException validation &&
                 (validation.Message == "Chưa cấu hình academic verifier." ||
                  validation.Message == "verifier client configuration or execution failure");
@@ -250,6 +258,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         for (var n = 0; n < result.Length; n++)
         {
             ct.ThrowIfCancellationRequested();
+            if (coverageOnly) continue;
             var l = RepairUnambiguousMathDelimiter(result[n], onlyBlockId);
             var claims = BlueprintBook.ClaimsForReview(l);
             var diagnostics = onlyBlockId is null ? new List<string>() :
@@ -403,7 +412,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
         // One localized attempt per confirmed incorrect or narrowly actionable partial block.
         // The upstream endpoint is revision-bound; no full-book regeneration or review clicks.
         var repairs = 0;
-        if (generator is not null)
+        if (generator is not null && !coverageOnly && !claimOnly)
         {
             var prioritized = Enumerable.Range(0, result.Length)
                 .SelectMany(lessonIdx => result[lessonIdx].ClaimEvidence.Select(claim =>
@@ -915,7 +924,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             return result;
         }
         if (systemicFailure) return result;
-        if (!verifyCoverage)
+        if (!verifyCoverage || claimOnly)
         {
             if (checkpoint is not null && onlyBlockId is null) await checkpoint(result.ToArray(), ct);
             return result;
@@ -953,36 +962,52 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                     return null;
                 }
                 var candidates = selected.Select(b => new { b.id, b.text, b.payload }).ToArray();
-                try
+                string? correction = null;
+                var retried = false;
+                while (true)
                 {
-                    var v = await CheckAsync(new { task = "instructional_coverage", instruction =
-                        "Verify that this original obligation is ACTUALLY TAUGHT in the supplied generated blocks, in appropriate scope. Preserve original examples/exercises, answers, numerical data, conditions and visual meaning; exact wording is unnecessary. Evidence anchors alone do not teach. Return supported only for complete source alignment AND instructional coverage AND correctness. Include blockIds of actual supporting blocks. Do not infer from titles alone.",
-                        obligation = excerpt, pdfPage = page, blocks = candidates,
-                        source = manifest.Items.Where(i => i.PdfPage == page).Select(i => new { i.ItemId, i.PdfPage, i.RawText }) }, ct, coverageTask: true);
-                    if (v.Outcome is not ("supported" or "contradicted" or "partial" or "insufficient") ||
-                        v.Origin is not ("SOURCE_EXACT" or "SOURCE_PARAPHRASED" or "SOURCE_DERIVED" or "AI_ENRICHMENT") ||
-                        string.IsNullOrWhiteSpace(v.Rationale) || v.Rationale.Length > 4000 ||
-                        v.Evidence is not { Length: > 0 and <= 12 } ||
-                        v.Evidence.Any(e => e is null || !manifest.Items.Any(i => i.PdfPage == page && i.PdfPage == e.PdfPage &&
-                            i.ItemId == e.ItemId && (e.Quote is null || e.Quote is { Length: >= 8 } quote &&
-                                i.RawText.Contains(quote, StringComparison.Ordinal)))))
-                        throw new AcademicValidationException("coverage verifier response or evidence invalid");
-                    if (v.Outcome != "supported") return null;
-                    if (v.BlockIds is not { Length: > 0 and <= 8 } ||
-                        v.BlockIds.Distinct(StringComparer.Ordinal).Count() != v.BlockIds.Length ||
-                        v.BlockIds.Any(id => !candidates.Any(b => b.id == id)))
-                        throw new AcademicValidationException(
-                            $"coverage verifier supporting blocks invalid (returned={v.BlockIds?.Length ?? 0}, allowed={candidates.Length})");
-                    return new(source.Key, rows[0].Hash, MachineCoverageVerification.Bind(excerpt, rows, v.BlockIds),
-                        v.BlockIds, Version + "/" + options.ComboModel, v.Rationale, DateTime.UtcNow);
-                }
-                catch (Exception ex) when (ex is HttpRequestException or JsonException or AcademicValidationException or KeyNotFoundException or InvalidOperationException ||
-                    ex is OperationCanceledException && !ct.IsCancellationRequested)
-                {
-                    diagnostics.Add($"coverage page {page}: verifier unavailable or invalid result " +
-                        $"({(ex is AcademicValidationException validation ? validation.Message : ex.GetType().Name)})");
-                    if (IsSystemic(ex) || ++invalidCoverageResponses >= 3) systemicFailure = true;
-                    return null;
+                    try
+                    {
+                        var v = await CheckAsync(new { task = "instructional_coverage", instruction =
+                            "Verify that this original obligation is ACTUALLY TAUGHT in the supplied generated blocks, in appropriate scope. Preserve original examples/exercises, answers, numerical data, conditions and visual meaning; exact wording is unnecessary. Evidence anchors alone do not teach. Return supported only for complete source alignment AND instructional coverage AND correctness. Include blockIds of actual supporting blocks. Do not infer from titles alone.",
+                            correction, obligation = excerpt, pdfPage = page, blocks = candidates,
+                            source = manifest.Items.Where(i => i.PdfPage == page).Select(i => new { i.ItemId, i.PdfPage, i.RawText }) }, ct, coverageTask: true);
+                        if (v.Outcome is not ("supported" or "contradicted" or "partial" or "insufficient") ||
+                            v.Origin is not ("SOURCE_EXACT" or "SOURCE_PARAPHRASED" or "SOURCE_DERIVED" or "AI_ENRICHMENT") ||
+                            string.IsNullOrWhiteSpace(v.Rationale) || v.Rationale.Length > 4000 ||
+                            v.Evidence is not { Length: > 0 and <= 12 } ||
+                            v.Evidence.Any(e => e is null || !manifest.Items.Any(i => i.PdfPage == page && i.PdfPage == e.PdfPage &&
+                                i.ItemId == e.ItemId && (e.Quote is null || e.Quote is { Length: >= 8 } quote &&
+                                    i.RawText.Contains(quote, StringComparison.Ordinal)))))
+                            throw new AcademicValidationException("coverage verifier response or evidence invalid");
+                        if (v.Outcome != "supported") return null;
+                        if (v.BlockIds is not { Length: > 0 and <= 8 } ||
+                            v.BlockIds.Distinct(StringComparer.Ordinal).Count() != v.BlockIds.Length ||
+                            v.BlockIds.Any(id => !candidates.Any(b => b.id == id)))
+                            throw new AcademicValidationException(
+                                $"coverage verifier supporting blocks invalid (returned={v.BlockIds?.Length ?? 0}, allowed={candidates.Length})");
+                        return new(source.Key, rows[0].Hash, MachineCoverageVerification.Bind(excerpt, rows, v.BlockIds),
+                            v.BlockIds, Version + "/" + options.ComboModel, v.Rationale, DateTime.UtcNow);
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or JsonException or AcademicValidationException or KeyNotFoundException or InvalidOperationException ||
+                        ex is OperationCanceledException && !ct.IsCancellationRequested)
+                    {
+                        var retryable = !retried && !ct.IsCancellationRequested && !IsSystemic(ex) &&
+                            ex is JsonException or AcademicValidationException;
+                        if (retryable)
+                        {
+                            retried = true;
+                            correction = "corrective recheck: the previous coverage response was invalid or incomplete. " +
+                                "Reassess the supplied obligation and blocks, return only the required JSON, select source evidence only by supplied itemId/pdfPage, " +
+                                "and for supported include blockIds containing only distinct IDs copied exactly from the supplied candidate blocks.";
+                            continue;
+                        }
+                        diagnostics.Add($"coverage page {page}: verifier unavailable or invalid result " +
+                            $"({(ex is AcademicValidationException validation ? validation.Message : ex.GetType().Name)})" +
+                            (retried ? "; corrective recheck after invalid coverage response" : ""));
+                        if (IsSystemic(ex) || ++invalidCoverageResponses >= 3) systemicFailure = true;
+                        return null;
+                    }
                 }
             }
             static bool IsCoverageObligation(SourceManifestItem item) =>
@@ -1020,7 +1045,7 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
                 BookId = manifest.BookId, PageCount = manifest.PageCount, Truncated = manifest.Truncated,
                 Items = items, ManifestHash = manifest.ManifestHash
             }.Evaluate(rows);
-            if (generator is not null && !systemicFailure && diagnostics.Count == 0)
+            if (generator is not null && !coverageOnly && !systemicFailure && diagnostics.Count == 0)
             {
                 var textCandidates = manifest.EvaluateTextCandidates(rows);
                 foreach (var obligation in evaluated.Items.Where(IsCoverageObligation).ToArray())
@@ -2065,7 +2090,12 @@ public sealed class AcademicAutoValidator(IHttpClientFactory factory, NineRouter
             ? JsonContent.Create(new { model = options.ComboModel, text = new { format = new { type = "json_object" } }, input = messages })
             : JsonContent.Create(new { model = options.ComboModel, temperature = 0, response_format = new { type = "json_object" }, messages });
         HttpResponseMessage response;
-        try { response = await factory.CreateClient("ninerouter").SendAsync(request, timeout.Token); }
+        try
+        {
+            if (dispatchBudget is not null) await dispatchBudget.ReserveAsync(timeout.Token);
+            response = await factory.CreateClient("ninerouter").SendAsync(request, timeout.Token);
+        }
+        catch (AcademicProviderDispatchBudgetConfigurationException) { throw; }
         catch (InvalidOperationException) { throw new AcademicValidationException("verifier client configuration or execution failure"); }
         using var ownedResponse = response;
         response.EnsureSuccessStatusCode();

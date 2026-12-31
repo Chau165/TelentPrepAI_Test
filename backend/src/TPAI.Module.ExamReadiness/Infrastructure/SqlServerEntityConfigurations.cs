@@ -80,14 +80,12 @@ internal sealed class ExamTrackConfiguration : IEntityTypeConfiguration<ExamTrac
         builder.Property(x => x.Name).HasMaxLength(200).IsUnicode(true);
         builder.Property(x => x.TargetSchoolGroup).HasColumnName("target_school_group").HasColumnType("nvarchar(120)").IsRequired(false);
         builder.Property(x => x.TargetSchoolGroup).HasMaxLength(120).IsUnicode(true);
-        builder.Property(x => x.CurriculumVersionId).HasColumnName("curriculum_version_id").HasColumnType("uniqueidentifier").IsRequired(false);
         builder.Property(x => x.IsActive).HasColumnName("is_active").HasColumnType("bit").IsRequired(true);
         builder.Property(x => x.IsActive).HasDefaultValueSql(@"((1))");
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasColumnType("datetime2(3)").IsRequired(true);
         builder.Property(x => x.CreatedAt).HasPrecision(3);
         builder.Property(x => x.CreatedAt).HasDefaultValueSql(@"(sysutcdatetime())");
         builder.HasIndex(new[] { "RuleSetId", "Code" }).HasDatabaseName("UQ_exam_track_ruleset_code").IsUnique();
-        builder.HasOne<CurriculumVersion>().WithMany().HasForeignKey(x => x.CurriculumVersionId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_exam_tracks_curriculum").OnDelete(DeleteBehavior.NoAction);
         builder.HasOne<AdmissionRuleSet>().WithMany().HasForeignKey(x => x.RuleSetId).HasPrincipalKey(x => x.Id).HasConstraintName("FK__exam_trac__rule___71D1E811").OnDelete(DeleteBehavior.NoAction);
         var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "UQ_exam_track_ruleset_code" };
         foreach (var index in builder.Metadata.GetIndexes().Where(index => index.GetDatabaseName() is null || !databaseIndexes.Contains(index.GetDatabaseName()!)).ToArray())
@@ -103,22 +101,24 @@ internal sealed class ExamComponentConfiguration : IEntityTypeConfiguration<Exam
         {
             table.ExcludeFromMigrations();
             table.HasCheckConstraint("CK_component_duration", @"([duration_minutes] IS NULL OR [duration_minutes]>(0))");
+            table.HasCheckConstraint("CK_component_authority_scope", @"([authority_scope]='UNSPECIFIED' OR [authority_scope]='NATIONAL' OR [authority_scope]='PROVINCE' OR [authority_scope]='SCHOOL' OR [authority_scope]='OTHER')");
+            table.HasCheckConstraint("CK_component_exam_type", @"([exam_type]='COMMON' OR [exam_type]='SPECIALIZED' OR [exam_type]='SCHOOL_SPECIFIC' OR [exam_type]='OTHER')");
             table.HasCheckConstraint("CK_component_format_json", @"([exam_format_json] IS NULL OR isjson([exam_format_json])=(1))");
             table.HasCheckConstraint("CK_component_max_score", @"([max_score]>(0))");
             table.HasCheckConstraint("CK_component_question_count", @"([question_count] IS NULL OR [question_count]>(0))");
-            table.HasCheckConstraint("CK_component_weight", @"([weight]>(0))");
         });
         builder.HasKey(x => x.Id).HasName("PK_exam_components");
         builder.Property(x => x.Id).HasColumnName("id").HasColumnType("uniqueidentifier").IsRequired(true);
         builder.Property(x => x.Id).HasDefaultValueSql(@"(newsequentialid())");
-        builder.Property(x => x.ExamTrackId).HasColumnName("exam_track_id").HasColumnType("uniqueidentifier").IsRequired(true);
         builder.Property(x => x.Code).HasColumnName("code").HasColumnType("varchar(64)").IsRequired(true);
         builder.Property(x => x.Code).HasMaxLength(64).IsUnicode(false);
         builder.Property(x => x.Name).HasColumnName("name").HasColumnType("nvarchar(200)").IsRequired(true);
         builder.Property(x => x.Name).HasMaxLength(200).IsUnicode(true);
         builder.Property(x => x.SubjectId).HasColumnName("subject_id").HasColumnType("uniqueidentifier").IsRequired(true);
-        builder.Property(x => x.Weight).HasColumnName("weight").HasColumnType("decimal(6,2)").IsRequired(true);
-        builder.Property(x => x.Weight).HasPrecision(6, 2);
+        builder.Property(x => x.AuthorityScope).HasColumnName("authority_scope").HasColumnType("varchar(16)").HasMaxLength(16).IsUnicode(false).IsRequired(true).HasDefaultValue("UNSPECIFIED");
+        builder.Property(x => x.AuthorityName).HasColumnName("authority_name").HasColumnType("nvarchar(200)").HasMaxLength(200).IsUnicode(true).IsRequired(true).HasDefaultValue("UNSPECIFIED");
+        builder.Property(x => x.ExamType).HasColumnName("exam_type").HasColumnType("varchar(20)").HasMaxLength(20).IsUnicode(false).IsRequired(true).HasDefaultValue("COMMON");
+        builder.Property(x => x.ExamVersion).HasColumnName("exam_version").HasColumnType("varchar(64)").HasMaxLength(64).IsUnicode(false).IsRequired(true).HasDefaultValue("1");
         builder.Property(x => x.MaxScore).HasColumnName("max_score").HasColumnType("decimal(6,2)").IsRequired(true);
         builder.Property(x => x.MaxScore).HasPrecision(6, 2);
         builder.Property(x => x.MaxScore).HasDefaultValueSql(@"((10))");
@@ -127,12 +127,107 @@ internal sealed class ExamComponentConfiguration : IEntityTypeConfiguration<Exam
         builder.Property(x => x.ExamFormatJson).HasColumnName("exam_format_json").HasColumnType("nvarchar(max)").IsRequired(false);
         builder.Property(x => x.IsActive).HasColumnName("is_active").HasColumnType("bit").IsRequired(true);
         builder.Property(x => x.IsActive).HasDefaultValueSql(@"((1))");
+        builder.HasIndex(new[] { "SubjectId", "IsActive" }).HasDatabaseName("IX_components_subject_active").IncludeProperties("Code", "Name");
+        builder.HasIndex(new[] { "SubjectId", "Code", "AuthorityScope", "AuthorityName", "ExamType", "ExamVersion" }).HasDatabaseName("UQ_component_identity").IsUnique();
+        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "IX_components_subject_active", "UQ_component_identity" };
+        foreach (var index in builder.Metadata.GetIndexes().Where(index => index.GetDatabaseName() is null || !databaseIndexes.Contains(index.GetDatabaseName()!)).ToArray())
+            builder.Metadata.RemoveIndex(index);
+    }
+}
+
+internal sealed class ExamTrackComponentConfiguration : IEntityTypeConfiguration<ExamTrackComponent>
+{
+    public void Configure(EntityTypeBuilder<ExamTrackComponent> builder)
+    {
+        builder.ToTable("exam_track_components", "dbo", table =>
+        {
+            table.ExcludeFromMigrations();
+            table.HasCheckConstraint("CK_track_component_weight", @"([weight]>(0))");
+            table.HasCheckConstraint("CK_track_component_order", @"([display_order]>(0))");
+        });
+        builder.HasKey(x => x.Id).HasName("PK_exam_track_components");
+        builder.Property(x => x.Id).HasColumnName("id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.Id).HasDefaultValueSql(@"(newsequentialid())");
+        builder.Property(x => x.ExamTrackId).HasColumnName("exam_track_id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.ExamComponentId).HasColumnName("exam_component_id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.Weight).HasColumnName("weight").HasColumnType("decimal(6,2)").HasPrecision(6, 2).IsRequired(true);
+        builder.Property(x => x.Weight).HasDefaultValueSql(@"((1))");
+        builder.Property(x => x.IsRequired).HasColumnName("is_required").HasColumnType("bit").IsRequired(true);
+        builder.Property(x => x.IsRequired).HasDefaultValueSql(@"((1))").ValueGeneratedNever();
         builder.Property(x => x.DisplayOrder).HasColumnName("display_order").HasColumnType("int").IsRequired(true);
         builder.Property(x => x.DisplayOrder).HasDefaultValueSql(@"((1))");
-        builder.HasIndex(new[] { "ExamTrackId", "Code" }).HasDatabaseName("UQ_component_track_code").IsUnique();
-        builder.HasIndex(new[] { "ExamTrackId", "DisplayOrder" }).HasDatabaseName("IX_components_track");
-        builder.HasOne<ExamTrack>().WithMany().HasForeignKey(x => x.ExamTrackId).HasPrincipalKey(x => x.Id).HasConstraintName("FK__exam_comp__exam___787EE5A0").OnDelete(DeleteBehavior.NoAction);
-        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "IX_components_track", "UQ_component_track_code" };
+        builder.Property(x => x.IsActive).HasColumnName("is_active").HasColumnType("bit").IsRequired(true);
+        builder.Property(x => x.IsActive).HasDefaultValueSql(@"((1))");
+        builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasColumnType("datetime2(3)").HasPrecision(3).IsRequired(true);
+        builder.Property(x => x.CreatedAt).HasDefaultValueSql(@"(sysutcdatetime())");
+        builder.HasIndex(new[] { "ExamTrackId", "ExamComponentId" }).HasDatabaseName("UQ_track_component").IsUnique();
+        builder.HasIndex(new[] { "ExamTrackId", "DisplayOrder" }).HasDatabaseName("IX_track_components_track_order");
+        builder.HasIndex(new[] { "ExamComponentId", "IsActive" }).HasDatabaseName("IX_track_components_component_active").IncludeProperties("ExamTrackId");
+        builder.HasOne<ExamTrack>().WithMany().HasForeignKey(x => x.ExamTrackId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_track_components_track").OnDelete(DeleteBehavior.NoAction);
+        builder.HasOne<ExamComponent>().WithMany().HasForeignKey(x => x.ExamComponentId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_track_components_component").OnDelete(DeleteBehavior.NoAction);
+        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "UQ_track_component", "IX_track_components_track_order", "IX_track_components_component_active" };
+        foreach (var index in builder.Metadata.GetIndexes().Where(index => index.GetDatabaseName() is null || !databaseIndexes.Contains(index.GetDatabaseName()!)).ToArray())
+            builder.Metadata.RemoveIndex(index);
+    }
+}
+
+internal sealed class ExamComponentCurriculumConfiguration : IEntityTypeConfiguration<ExamComponentCurriculum>
+{
+    public void Configure(EntityTypeBuilder<ExamComponentCurriculum> builder)
+    {
+        builder.ToTable("exam_component_curricula", "dbo", table => table.ExcludeFromMigrations());
+        builder.HasKey(x => x.Id).HasName("PK_exam_component_curricula");
+        builder.Property(x => x.Id).HasColumnName("id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.Id).HasDefaultValueSql(@"(newsequentialid())");
+        builder.Property(x => x.ExamComponentId).HasColumnName("exam_component_id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.CurriculumVersionId).HasColumnName("curriculum_version_id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.IsPrimary).HasColumnName("is_primary").HasColumnType("bit").IsRequired(true);
+        builder.Property(x => x.IsPrimary).HasDefaultValueSql(@"((0))");
+        builder.Property(x => x.IsActive).HasColumnName("is_active").HasColumnType("bit").IsRequired(true);
+        builder.Property(x => x.IsActive).HasDefaultValueSql(@"((1))");
+        builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasColumnType("datetime2(3)").HasPrecision(3).IsRequired(true);
+        builder.Property(x => x.CreatedAt).HasDefaultValueSql(@"(sysutcdatetime())");
+        builder.HasIndex(new[] { "ExamComponentId", "CurriculumVersionId" }).HasDatabaseName("UQ_component_curriculum").IsUnique();
+        builder.HasIndex(new[] { "ExamComponentId", "IsPrimary" }).HasDatabaseName("UX_component_curricula_primary").IsUnique().HasFilter(@"([is_primary]=(1) AND [is_active]=(1))");
+        builder.HasIndex(new[] { "CurriculumVersionId", "IsActive" }).HasDatabaseName("IX_component_curricula_version_active").IncludeProperties("ExamComponentId");
+        builder.HasOne<ExamComponent>().WithMany().HasForeignKey(x => x.ExamComponentId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_component_curricula_component").OnDelete(DeleteBehavior.NoAction);
+        builder.HasOne<CurriculumVersion>().WithMany().HasForeignKey(x => x.CurriculumVersionId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_component_curricula_curriculum").OnDelete(DeleteBehavior.NoAction);
+        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "UQ_component_curriculum", "UX_component_curricula_primary", "IX_component_curricula_version_active" };
+        foreach (var index in builder.Metadata.GetIndexes().Where(index => index.GetDatabaseName() is null || !databaseIndexes.Contains(index.GetDatabaseName()!)).ToArray())
+            builder.Metadata.RemoveIndex(index);
+    }
+}
+
+internal sealed class PastExamPaperConfiguration : IEntityTypeConfiguration<PastExamPaper>
+{
+    public void Configure(EntityTypeBuilder<PastExamPaper> builder)
+    {
+        builder.ToTable("past_exam_papers", "dbo", table =>
+        {
+            table.ExcludeFromMigrations();
+            table.HasCheckConstraint("CK_past_paper_year", @"([exam_year]>=(2000) AND [exam_year]<=(2100))");
+            table.HasCheckConstraint("CK_past_paper_provenance_json", @"([provenance_json] IS NULL OR isjson([provenance_json])=(1))");
+            table.HasCheckConstraint("CK_past_paper_status", @"([approval_status]='DRAFT' OR [approval_status]='IN_REVIEW' OR [approval_status]='APPROVED' OR [approval_status]='ARCHIVED')");
+        });
+        builder.HasKey(x => x.Id).HasName("PK_past_exam_papers");
+        builder.Property(x => x.Id).HasColumnName("id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.Id).HasDefaultValueSql(@"(newsequentialid())");
+        builder.Property(x => x.ComponentId).HasColumnName("component_id").HasColumnType("uniqueidentifier").IsRequired(true);
+        builder.Property(x => x.ExamYear).HasColumnName("exam_year").HasColumnType("smallint").IsRequired(true);
+        builder.Property(x => x.SessionCode).HasColumnName("session_code").HasColumnType("varchar(64)").HasMaxLength(64).IsUnicode(false);
+        builder.Property(x => x.PaperCode).HasColumnName("paper_code").HasColumnType("varchar(64)").HasMaxLength(64).IsUnicode(false);
+        builder.Property(x => x.AuthorityName).HasColumnName("authority_name").HasColumnType("nvarchar(200)").HasMaxLength(200).IsUnicode(true);
+        builder.Property(x => x.ExamVersion).HasColumnName("exam_version").HasColumnType("varchar(64)").HasMaxLength(64).IsUnicode(false);
+        builder.Property(x => x.SourceMaterialId).HasColumnName("source_material_id").HasColumnType("uniqueidentifier").IsRequired(false);
+        builder.Property(x => x.SourceCitation).HasColumnName("source_citation").HasColumnType("nvarchar(1000)").HasMaxLength(1000).IsUnicode(true);
+        builder.Property(x => x.ProvenanceJson).HasColumnName("provenance_json").HasColumnType("nvarchar(max)").IsRequired(false);
+        builder.Property(x => x.ApprovalStatus).HasColumnName("approval_status").HasColumnType("varchar(16)").HasMaxLength(16).IsUnicode(false).IsRequired(true).HasDefaultValue("DRAFT");
+        builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasColumnType("datetime2(3)").HasPrecision(3).IsRequired(true).HasDefaultValueSql(@"(sysutcdatetime())");
+        builder.HasIndex(new[] { "ComponentId", "ExamYear" }).HasDatabaseName("IX_past_papers_component_year");
+        builder.HasIndex(new[] { "ComponentId", "ExamYear", "SessionCode", "PaperCode" }).HasDatabaseName("UQ_past_paper_identity").IsUnique();
+        builder.HasOne<ExamComponent>().WithMany().HasForeignKey(x => x.ComponentId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_past_papers_component").OnDelete(DeleteBehavior.NoAction);
+        builder.HasOne<LearningMaterial>().WithMany().HasForeignKey(x => x.SourceMaterialId).HasPrincipalKey(x => x.Id).HasConstraintName("FK_past_papers_material").OnDelete(DeleteBehavior.NoAction);
+        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "IX_past_papers_component_year", "UQ_past_paper_identity" };
         foreach (var index in builder.Metadata.GetIndexes().Where(index => index.GetDatabaseName() is null || !databaseIndexes.Contains(index.GetDatabaseName()!)).ToArray())
             builder.Metadata.RemoveIndex(index);
     }
@@ -657,6 +752,7 @@ internal sealed class SchoolConfiguration : IEntityTypeConfiguration<School>
             table.HasCheckConstraint("CK_schools_code_nonempty", @"(len(ltrim(rtrim([code])))>(0))");
             table.HasCheckConstraint("CK_schools_name_nonempty", @"(len(ltrim(rtrim([name])))>(0))");
             table.HasCheckConstraint("CK_schools_school_type", @"([school_type] IS NULL OR ([school_type]='UNKNOWN' OR [school_type]='OTHER' OR [school_type]='GENERAL' OR [school_type]='SPECIALIZED'))");
+            table.HasCheckConstraint("CK_schools_verification", @"([verification]='UNVERIFIED' OR [verification]='VERIFIED' OR [verification]='ACCEPTED_UNRESOLVED')");
         });
         builder.HasKey(x => x.Id).HasName("PK_schools");
         builder.Property(x => x.Id).HasColumnName("id").HasColumnType("uniqueidentifier").IsRequired(true);
@@ -673,6 +769,17 @@ internal sealed class SchoolConfiguration : IEntityTypeConfiguration<School>
         builder.Property(x => x.SchoolType).HasMaxLength(32).IsUnicode(false);
         builder.Property(x => x.ManagingAuthority).HasColumnName("managing_authority").HasColumnType("nvarchar(250)").IsRequired(false);
         builder.Property(x => x.ManagingAuthority).HasMaxLength(250).IsUnicode(true);
+        builder.Property(x => x.LevelCode).HasColumnName("level_code").HasColumnType("varchar(10)").HasMaxLength(10).IsUnicode(false).IsRequired(true).HasDefaultValue("OTHER");
+        builder.Property(x => x.Verification).HasColumnName("verification").HasColumnType("varchar(16)").HasMaxLength(16).IsUnicode(false).IsRequired(true).HasDefaultValue("UNVERIFIED");
+        builder.Property(x => x.SourceId).HasColumnName("source_id").HasColumnType("varchar(256)").HasMaxLength(256).IsUnicode(false);
+        builder.Property(x => x.SourceProvider).HasColumnName("source_provider").HasColumnType("varchar(80)").HasMaxLength(80).IsUnicode(false);
+        builder.Property(x => x.SourceUrl).HasColumnName("source_url").HasColumnType("nvarchar(1000)").HasMaxLength(1000).IsUnicode(true);
+        builder.Property(x => x.SourceUpdatedAt).HasColumnName("source_updated_at").HasColumnType("date").IsRequired(false);
+        builder.Property(x => x.SourceVersion).HasColumnName("source_version").HasColumnType("varchar(64)").HasMaxLength(64).IsUnicode(false);
+        builder.Property(x => x.WardCode).HasColumnName("ward_code").HasColumnType("char(5)").HasMaxLength(5).IsUnicode(false);
+        builder.Property(x => x.VerifiedBy).HasColumnName("verified_by").HasColumnType("uniqueidentifier").IsRequired(false);
+        builder.Property(x => x.VerifiedAt).HasColumnName("verified_at").HasColumnType("datetime2(3)").HasPrecision(3).IsRequired(false);
+        builder.Property(x => x.VerificationNote).HasColumnName("verification_note").HasColumnType("nvarchar(1000)").HasMaxLength(1000).IsUnicode(true);
         builder.Property(x => x.IsActive).HasColumnName("is_active").HasColumnType("bit").IsRequired(true);
         builder.Property(x => x.IsActive).HasDefaultValueSql(@"((1))");
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasColumnType("datetime2(3)").IsRequired(true);
@@ -683,7 +790,8 @@ internal sealed class SchoolConfiguration : IEntityTypeConfiguration<School>
         builder.Property(x => x.UpdatedAt).HasDefaultValueSql(@"(sysutcdatetime())");
         builder.HasIndex(new[] { "ProvinceCode", "IsActive" }).HasDatabaseName("IX_schools_province_active").IncludeProperties("Code", "Name");
         builder.HasIndex(new[] { "Code" }).HasDatabaseName("UQ_schools_code").IsUnique();
-        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "IX_schools_province_active", "UQ_schools_code" };
+        builder.HasIndex(new[] { "SourceProvider", "SourceId" }).HasDatabaseName("UX_schools_provider_source").IsUnique().HasFilter(@"[source_id] IS NOT NULL");
+        var databaseIndexes = new HashSet<string>(StringComparer.Ordinal) { "IX_schools_province_active", "UQ_schools_code", "UX_schools_provider_source" };
         foreach (var index in builder.Metadata.GetIndexes().Where(index => index.GetDatabaseName() is null || !databaseIndexes.Contains(index.GetDatabaseName()!)).ToArray())
             builder.Metadata.RemoveIndex(index);
     }

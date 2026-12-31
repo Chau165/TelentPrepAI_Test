@@ -65,6 +65,17 @@ export interface School {
   address: string | null;
   schoolType: string | null;
   managingAuthority: string | null;
+  levelCode?: string;
+  verification?: string;
+  sourceId?: string | null;
+  sourceProvider?: string | null;
+  sourceUrl?: string | null;
+  sourceUpdatedAt?: string | null;
+  sourceVersion?: string | null;
+  wardCode?: string | null;
+  verifiedBy?: string | null;
+  verifiedAt?: string | null;
+  verificationNote?: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -103,22 +114,55 @@ export interface ExamTrack {
   code: string;
   name: string;
   targetSchoolGroup: string | null;
-  curriculumVersionId: string | null;
   isActive: boolean;
 }
 
 export interface ExamComponent {
   id: string;
-  examTrackId: string;
+  trackId?: string;
   code: string;
   name: string;
   subjectId: string;
-  weight: number;
+  authorityScope: string;
+  authorityName: string;
+  examType: string;
+  examVersion: string;
   maxScore: number;
   durationMinutes: number | null;
   questionCount: number | null;
+  examFormatJson?: string | null;
   isActive: boolean;
-  displayOrder: number;
+  componentIsActive?: boolean;
+  weight?: number;
+  isRequired?: boolean;
+  displayOrder?: number;
+}
+
+export interface ComponentCurriculumLink {
+  id: string;
+  examComponentId: string;
+  curriculumVersionId: string;
+  isPrimary: boolean;
+  isActive: boolean;
+  code: string;
+  name: string;
+  versionNo: number;
+  status: string;
+}
+
+export interface PastExamPaper {
+  id: string;
+  componentId: string;
+  examYear: number;
+  sessionCode: string | null;
+  paperCode: string | null;
+  authorityName: string | null;
+  examVersion: string | null;
+  sourceMaterialId: string | null;
+  sourceCitation: string | null;
+  provenanceJson: string | null;
+  approvalStatus: string;
+  createdAt: string;
 }
 
 export interface ComponentSkillLink {
@@ -335,7 +379,7 @@ export interface ConfigurationSummary {
   year: number | null;
   offerings: Array<{
     offeringId: string;
-    track: { id: string; code: string; name: string; curriculumVersionId: string | null };
+    track: { id: string; code: string; name: string };
     ruleSet: {
       id: string;
       code: string;
@@ -388,7 +432,6 @@ export interface CreateTrackBody {
   code: string;
   name: string;
   targetSchoolGroup?: string | null;
-  curriculumVersionId?: string | null;
   isActive?: boolean;
 }
 
@@ -401,6 +444,11 @@ export interface CreateComponentBody {
   durationMinutes?: number | null;
   questionCount?: number | null;
   displayOrder?: number | null;
+  authorityScope?: string | null;
+  authorityName?: string | null;
+  examType?: string | null;
+  examVersion?: string | null;
+  isRequired?: boolean;
 }
 
 export interface CreateQuestionStepBody {

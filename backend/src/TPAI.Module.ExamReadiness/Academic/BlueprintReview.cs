@@ -126,6 +126,8 @@ public sealed record BlueprintReviewSummary(
     public int RawFindingCount { get; init; }
     public int AutomaticallyResolvedClaimCount { get; init; }
     public int RequiredHumanDecisionGroupCount { get; init; }
+    public int AdvisoryGroupCount { get; init; }
+    public int SourceCoverageGroupCount { get; init; }
 }
 
 public static partial class BlueprintReviewPolicy
@@ -354,6 +356,8 @@ public static partial class BlueprintReviewPolicy
         if (message.Equals("localized partial candidate rejected because it did not preserve original teaching; original block remains authoritative", StringComparison.Ordinal))
             return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.PreservationRejected, Stage: "candidate_preservation");
         if (message.Equals("localized candidate invalidated a dependent source-coverage record; original block remains authoritative", StringComparison.Ordinal))
+            return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.CoverageRegression, Stage: "candidate_coverage_regression");
+        if (message.Equals("coverage candidate invalidated a dependent verified obligation; original block remains authoritative", StringComparison.Ordinal))
             return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.CoverageRegression, Stage: "candidate_coverage_regression");
         if (message.Equals("figure candidate rejected because SVG failed safe static allowlist or content preservation; original block remains authoritative", StringComparison.Ordinal))
             return new ClassifiedDiagnostic(text, blockId, ValidationDiagnosticKinds.PreservationRejected, Stage: "figure_candidate_safety");
@@ -624,6 +628,7 @@ public static partial class BlueprintReviewPolicy
                         BlueprintReviewCategories.NeedsReview, $"Nghĩa vụ {item.ContentType}: {item.State}. Chưa xác lập đầy đủ độ phủ giảng dạy và tính đúng.",
                         SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText)
                         { SourceId = source.Key, CandidateBlockIds = item.CoveredByBlockIds, Disposition = "ACADEMIC_DECISION" });
+                    resumeReason ??= "Còn nghĩa vụ độ phủ nguồn chưa hoàn tất kiểm định bao phủ tự động.";
                 }
                 else if (!isRequiredObligation && item.MachineVerification is { } staleMv &&
                          !staleMv.Valid(item.RawText, cohortLessons))
@@ -693,8 +698,10 @@ public static partial class BlueprintReviewPolicy
             RegulationSatisfied: satisfied,
             CanApprove: rows.Length > 0 && approvalBlockingExceptions.Count == 0 && technical.Length == 0,
             CanPublish: rows.Length > 0 && approvalBlockingExceptions.Count == 0 && citationAccepted == 0 && technical.Length == 0,
-            RequiredHumanDecisionCount: unresolved.Count - unresolved.Count(e =>
-                e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
+            RequiredHumanDecisionCount: unresolved.Count(e =>
+                e.Category == BlueprintReviewCategories.Blocking ||
+                e.Category == BlueprintReviewCategories.NeedsReview &&
+                !approvalAdvisory.Contains(e.Kind) && e.Kind != "SOURCE_COVERAGE"),
             AdvisoryCount: unresolved.Count(e =>
                 e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
             Exceptions: unresolved)
@@ -710,7 +717,11 @@ public static partial class BlueprintReviewPolicy
             RawFindingCount = unresolved.Count,
             AutomaticallyResolvedClaimCount = claimAuto,
             RequiredHumanDecisionGroupCount = groups.Count(e =>
-                e.Category == BlueprintReviewCategories.Blocking || !approvalAdvisory.Contains(e.Kind))
+                e.Category == BlueprintReviewCategories.Blocking ||
+                !approvalAdvisory.Contains(e.Kind) && e.Kind != "SOURCE_COVERAGE"),
+            AdvisoryGroupCount = groups.Count(e =>
+                e.Category == BlueprintReviewCategories.NeedsReview && approvalAdvisory.Contains(e.Kind)),
+            SourceCoverageGroupCount = groups.Count(e => e.Kind == "SOURCE_COVERAGE")
         };
     }
 

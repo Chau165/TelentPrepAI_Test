@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, CheckCircle2, Sparkles } from 'lucide-react';
 import { studentInteractiveApi } from '../../lib/interactiveApi';
+import { StudentPrograms } from '../admissions/ProgramView';
 import { formatDateTime, toUserMessage } from '../../lib/format';
 import { ActivityRendererRegistry, SUBJECT_LABELS } from '../../components/interactive/ActivityRendererRegistry';
 import { EmptyState, ErrorState, LoadingState, PageHeader, SectionCard, Select, StatusBadge } from '../../components/ui/primitives';
@@ -23,6 +24,7 @@ export const StudentActivitiesPage: React.FC<{ lessonsView?: boolean }> = ({ les
           : 'Chọn môn học để thực hành tương tác trực quan, nhận phản hồi tức thời và tích lũy chứng cứ làm chủ kỹ năng.'}
       />
 
+      {lessonsView && <StudentPrograms />}
       <SectionCard
         title="Chọn hoạt động để thực hành"
         actions={

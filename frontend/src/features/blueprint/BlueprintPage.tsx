@@ -168,6 +168,8 @@ type ReviewSummaryData = {
   requiredHumanDecisionCount?: number;
   requiredHumanDecisionGroupCount?: number;
   advisoryCount?: number;
+  advisoryGroupCount?: number;
+  sourceCoverageGroupCount?: number;
   exceptions: ReviewExceptionItem[];
   exceptionGroups?: ReviewExceptionItem[];
   technicalFailures?: string[];
@@ -187,6 +189,9 @@ type Summary = {
   publishedAt: string | null;
 };
 type Flow = Summary & {
+  paperName?: string;
+  authority?: string;
+  maxScore?: number;
   subject: string;
   grade: number;
   academicYear: number;
@@ -472,7 +477,8 @@ function ReviewWorkspace(props: {
   const { flow, rows, review, tab } = props;
   if (!review) return null;
   const keyOf = (item: ReviewExceptionItem) => `${item.kind}::${item.lessonId}::${item.blockId ?? ''}::${item.reference}`;
-  const sorted = [...(review.exceptionGroups ?? review.exceptions)].filter(e => props.showResolved ||
+  const reviewGroups = review.exceptionGroups ?? review.exceptions;
+  const sorted = [...reviewGroups].filter(e => props.showResolved ||
     e.category === 'BLOCKING' || !['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind)).sort((a, b) => {
     const rank = (e: ReviewExceptionItem) => e.category === 'BLOCKING' ? 0 : ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'].includes(e.kind) ? 2 : 1;
     return rank(a) - rank(b) || a.kind.localeCompare(b.kind) || a.lessonTitle.localeCompare(b.lessonTitle);
@@ -513,8 +519,15 @@ function ReviewWorkspace(props: {
   const checkedClaims = review.claimAutoChecked + review.claimResolved;
   const percent = review.claimTotal > 0 ? Math.round((checkedClaims / review.claimTotal) * 100) : 0;
   const advisoryKinds = ['TAXONOMY', 'PREREQUISITE', 'COVERAGE'];
-  const advisoryCount = review.advisoryCount ?? review.exceptions.filter((e) => e.category === 'NEEDS_REVIEW' && advisoryKinds.includes(e.kind)).length;
-  const requiredDecisions = review.requiredHumanDecisionGroupCount ?? review.requiredHumanDecisionCount ?? (review.exceptions.length - advisoryCount);
+  const advisoryGroupCount = review.advisoryGroupCount ??
+    reviewGroups.filter((e) => e.category === 'NEEDS_REVIEW' && advisoryKinds.includes(e.kind)).length;
+  const sourceCoverageGroupCount = review.sourceCoverageGroupCount ??
+    reviewGroups.filter((e) => e.kind === 'SOURCE_COVERAGE').length;
+  const requiredDecisions = review.sourceCoverageGroupCount !== undefined &&
+    review.requiredHumanDecisionGroupCount !== undefined
+    ? review.requiredHumanDecisionGroupCount
+    : reviewGroups.filter((e) => e.category === 'BLOCKING' ||
+      (e.category === 'NEEDS_REVIEW' && !advisoryKinds.includes(e.kind) && e.kind !== 'SOURCE_COVERAGE')).length;
   const manualResolved: string[] = [];
   for (const lesson of rows) {
     for (const claim of claimsFor(lesson)) {
@@ -568,7 +581,7 @@ function ReviewWorkspace(props: {
         Lỗi kỹ thuật {review.technicalFailures?.length ?? 0} ·{' '}
         Lỗi chặn {review.exceptions.filter((e) => e.category === 'BLOCKING').length} ·{' '}
         Đã xử lý thủ công {review.claimResolved + review.citationResolved + review.citationAccepted} ·{' '}
-        Quyết định bắt buộc của bạn: {requiredDecisions} · Lưu ý bao hàm khi phê duyệt: {advisoryCount}
+        Quyết định học thuật cần người duyệt: {requiredDecisions} nhóm · Nghĩa vụ nguồn chờ kiểm định: {sourceCoverageGroupCount} nhóm · Lưu ý không chặn phê duyệt: {advisoryGroupCount} nhóm
         {(functionalRestrictions.length > 0 || optionalRecommendations.length > 0 || metadataNotices.length > 0) && (
           <> · Hạn chế bảo mật/chức năng: {functionalRestrictions.length} · Khuyến nghị tùy chọn: {optionalRecommendations.length} · Metadata nguồn/liên kết cũ: {metadataNotices.length}</>
         )}
@@ -580,7 +593,7 @@ function ReviewWorkspace(props: {
       <nav aria-label="Mục rà soát" className="bp-tabs">
         <button aria-current={tab === 'overview' ? 'page' : undefined} onClick={() => props.setTab('overview')}>Tổng quan</button>
         <button aria-current={tab === 'exceptions' ? 'page' : undefined} onClick={() => props.setTab('exceptions')}>
-          Cần rà soát ({review.unresolvedExceptionCount})
+          Cần rà soát ({review.unresolvedExceptionCount} phát hiện)
         </button>
         <button aria-current={tab === 'materials' ? 'page' : undefined} onClick={() => props.setTab('materials')}>Học liệu</button>
       </nav>
@@ -643,7 +656,7 @@ function ReviewWorkspace(props: {
           ) : (
             <section>
               <h3>Hàng đợi ngoại lệ</h3>
-              <p>Chỉ các mục còn vấn đề mới xuất hiện tại đây. Mục đã kiểm tra tự động đạt không bắt buộc xác nhận riêng.</p>
+              <p>Hàng đợi gom {review.unresolvedExceptionCount} phát hiện thành các nhóm theo block hoặc nghĩa vụ nguồn: {requiredDecisions} nhóm cần quyết định học thuật, {sourceCoverageGroupCount} nhóm chờ kiểm định độ phủ nguồn tự động; {advisoryGroupCount} nhóm taxonomy/coverage không chặn phê duyệt.</p>
               {sorted.map((item, idx) => {
                 const groupKey = `${item.kind} ${item.category}`;
                 const groupCount = sorted.filter((x) => `${x.kind} ${x.category}` === groupKey).length;
@@ -676,6 +689,9 @@ function ReviewWorkspace(props: {
                 Mở tài liệu gốc{selected.pdfPage != null ? ` tại trang ${selected.pdfPage}` : ''}
               </Button>}
               <p>{selected.reason}</p>
+              {selected.kind === 'SOURCE_COVERAGE' && <p role="note">
+                Đây là nghĩa vụ kiểm định độ phủ nguồn, không phải quyết định chấp nhận thủ công. Nút “Tiếp tục kiểm định tự động” có thể gọi bộ kiểm định; chỉ chạy khi có checkpoint và ngân sách provider được phê duyệt.
+              </p>}
               <p>Khối ứng viên dưới đây chỉ gợi ý vị trí đối chiếu, chưa chứng minh độ phủ hoặc tính đúng.</p>
               {documentCandidates.map(({ lesson, block }) => <section key={`${lesson.id}/${block.id}`}>
                 <h4>{lesson.title} · {block.id}</h4>
@@ -855,10 +871,15 @@ function ReviewWorkspace(props: {
           )}
           <section>
             <button className="bp-result" aria-expanded={props.showResolved} onClick={() => props.setShowResolved(!props.showResolved)}>
-              Đã xử lý ({manualResolved.length}) — xem lại mà không làm rối hàng đợi
+              {props.showResolved ? 'Ẩn' : 'Hiện'} lưu ý không chặn phê duyệt ({advisoryGroupCount} nhóm) và quyết định đã lưu ({manualResolved.length})
             </button>
             {props.showResolved && (
-              manualResolved.length ? <ul>{manualResolved.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Chưa có quyết định thủ công nào được lưu.</p>
+              <>
+                <p>Các lưu ý không chặn phê duyệt đang hiển thị trong hàng đợi phía trên.</p>
+                {manualResolved.length
+                  ? <ul>{manualResolved.map((line, i) => <li key={i}>{line}</li>)}</ul>
+                  : <p>Chưa có quyết định thủ công nào được lưu.</p>}
+              </>
             )}
           </section>
         </div>
@@ -868,6 +889,7 @@ function ReviewWorkspace(props: {
 }
 
 export function BlueprintPage() {
+  const admission = new URLSearchParams(window.location.search).get('admission');
   const cache = useQueryClient();
   const initialFlowId = useRef(
     typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('flowId') ?? '') : ''
@@ -1000,6 +1022,7 @@ export function BlueprintPage() {
   useEffect(() => {
     if (!flow || initialStepApplied.current || flow.id !== initialFlowId.current) return;
     initialStepApplied.current = true;
+    if (flow.maxScore) setScore(flow.maxScore);
     setStep(flow.approvedAt ? 4 : flow.revision ? 2 : 1);
   }, [flow]);
 
@@ -1213,13 +1236,14 @@ export function BlueprintPage() {
         <div>
           <small>HỌC THUẬT / BIÊN SOẠN</small>
           <h1>{flow?.exam || 'Biên soạn chương trình'}</h1>
+          {admission && flow?.paperName && <p>{flow.paperName} · {flow.authority}</p>}
           <p>
             {flow
               ? flow.school + ' · ' + flow.subject + ' lớp ' + flow.grade + ' · ' + flow.academicYear
               : 'Từ tài liệu nguồn đến bài học sẵn sàng xuất bản.'}
           </p>
         </div>
-        <select
+        {admission ? <a className="text-blue-700" href={`/academic/materials?id=${encodeURIComponent(admission)}`}>← Danh sách học liệu</a> : <select
           aria-label="Mở hồ sơ"
           disabled={!!busy || !!edits || reviewDirty}
           value={id}
@@ -1234,18 +1258,18 @@ export function BlueprintPage() {
               {s.school} · {s.exam} · {status(s)}
             </option>
           ))}
-        </select>
+        </select>}
       </div>
-      <nav aria-label="Tiến độ">
-        {steps.map((title, i) => (
+      <nav aria-label="Tiến độ" className={admission ? 'bp-context' : undefined}>
+        {steps.map((title, i) => admission && i === 0 ? null : (
           <button
             key={i}
             aria-current={step === i ? 'step' : undefined}
             disabled={i > max || !!busy || !!edits || reviewDirty || !!feedback.trim() || (approved && i === 1)}
             onClick={() => go(i)}
           >
-            <span>{step > i ? '✓' : i + 1}</span>
-            {title}
+            <span>{step > i ? '✓' : i + (admission ? 0 : 1)}</span>
+            {admission && i === 4 ? 'Phê duyệt học liệu' : title}
           </button>
         ))}
       </nav>
@@ -1292,7 +1316,7 @@ export function BlueprintPage() {
         ))}
       {(error || queryError) && <p role="alert">{error || toUserMessage(queryError)}</p>}
       <fieldset disabled={!!busy}>
-        {step === 0 &&
+        {step === 0 && !admission &&
           (!id ? (
             <Setup create={(body) => mutate('', body, 1, 'Đang lưu hồ sơ…')} />
           ) : (
@@ -2039,6 +2063,7 @@ export function BlueprintPage() {
                     min="1"
                     max="1000"
                     value={score}
+                    readOnly={!!admission}
                     onChange={(e) => setScore(+e.target.value)}
                   />
                 </label>
@@ -2073,16 +2098,16 @@ export function BlueprintPage() {
             ) : (
               !flow.publishedAt && (
                 <>
-                  <p>Xuất bản sẽ công bố chương trình và các bài học đã duyệt; quy chế chỉ được công bố khi thuộc phạm vi áp dụng đã rà soát.</p>
+                  <p>Thao tác này xuất bản học liệu đã duyệt cùng hướng tại trường. Học sinh chỉ thấy chương trình sau khi quản lý công bố quy chế ở bước 3.</p>
                   {!canPublish && <p role="alert">Chưa thể xuất bản: còn ngoại lệ chưa xử lý, lỗi chặn, trích dẫn chưa xác minh hoặc chưa hoàn tất rà soát quy chế áp dụng.</p>}
                   <Button
                     disabled={!canPublish || reviewDirty}
                     onClick={() => {
-                      if (window.confirm('Xác nhận xuất bản quy chế và chương trình này?'))
+                      if (window.confirm('Xác nhận xuất bản nhóm học liệu đã duyệt của hướng này?'))
                         void mutate(id + '/publish', {}, 4, 'Đang xuất bản…');
                     }}
                   >
-                    Xuất bản chương trình
+                    Xuất bản học liệu
                   </Button>
                 </>
               )

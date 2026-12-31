@@ -115,7 +115,7 @@ public record BlueprintRevision(string Note, BlueprintLesson[] Lessons);
 public record BlueprintEdit(int Revision, Guid SourceId, Guid? Target, string? Feedback, BlueprintLesson[]? Lessons,
     string GenerationMode = "AUTO", string? GenerationRequestId = null, Guid? GenerationJobId = null);
 public record FlowRow(Guid Id, Guid OwnerId, Guid SchoolId, Guid TrackId, Guid? CurriculumId, string Subject, byte Grade, short AcademicYear,
-    int Revision, string History, DateTime CreatedAt, DateTime? ApprovedAt, DateTime? PublishedAt);
+    int Revision, string History, DateTime CreatedAt, DateTime? ApprovedAt, DateTime? PublishedAt, Guid? ExamComponentId = null);
 
 public static class BlueprintBook
 {
@@ -1294,7 +1294,8 @@ public static class BlueprintBook
                 job.AcademicValidationStatus = "RUNNING";
                 await staging.SaveJobAsync(job, ct);
                 result = await validator.ValidateAsync(result, ct, ai);
-                job.AcademicValidationStatus = result.Any(row => row.AutomaticValidationDiagnostics.Length > 0)
+                job.AcademicValidationStatus = result.SelectMany(row => row.AutomaticValidationDiagnostics).Distinct()
+                        .Any(BlueprintReviewPolicy.IsTechnicalDiagnostic)
                     ? "TECHNICAL_PENDING" : "ATTEMPTED";
             }
             result = ReviewRows(result, staging.ProvenanceV2, staging.DeterministicDeduplication);

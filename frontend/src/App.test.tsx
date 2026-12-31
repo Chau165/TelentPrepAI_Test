@@ -112,6 +112,24 @@ describe('Academic workspace routes and authentication', () => {
     await waitFor(() => expect(sessionStorage.getItem('tpai-academic-token')).toBe('test-token'));
   });
 
+  it('shows the backend login reason instead of mislabeling invalid credentials as an expired session', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/api/academic/auth/login')) {
+        return jsonResponse({ error: 'Thông tin đăng nhập không đúng hoặc tài khoản bị khóa.', code: 'UNAUTHORIZED' }, 401);
+      }
+      return jsonResponse({ error: 'Not found' }, 404);
+    }));
+
+    render(<App />);
+    await user.type(await screen.findByLabelText(/Email/), 'academic.manager@talentprep.local');
+    await user.type(screen.getByLabelText(/Mật khẩu/), 'wrong-password');
+    await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+
+    expect(await screen.findByText('Thông tin đăng nhập không đúng hoặc tài khoản bị khóa.')).toBeVisible();
+    expect(screen.queryByText('Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.')).not.toBeInTheDocument();
+  });
+
   it('renders a coherent not-found page for unknown workspace routes', async () => {
     sessionStorage.setItem('tpai-academic-token', 'test-token');
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

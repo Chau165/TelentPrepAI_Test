@@ -19,6 +19,7 @@ public static class DatabaseMigrator
         int flowTables;
         int reviewColumns;
         int interactiveTables;
+        int admissionV3Tables;
         bool journalExists;
         using (var connection = new SqlConnection(connectionString))
         {
@@ -29,9 +30,10 @@ public static class DatabaseMigrator
                 SELECT DB_NAME(),
                     (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')
                         AND name NOT IN (N'academic_flows', N'school_directory_profiles', N'sysdiagrams', N'SchemaVersions',
-                            N'TPAI_SqlServerSchemaVersions', N'schools', N'school_exam_offerings',
-                            N'canonical_lesson_snapshots', N'interactive_generation_jobs', N'interactive_activities',
-                            N'interactive_activity_versions', N'interactive_activity_reviews', N'interactive_activity_attempts')),
+                         N'TPAI_SqlServerSchemaVersions', N'schools', N'school_exam_offerings',
+                         N'exam_track_components', N'exam_component_curricula', N'past_exam_papers',
+                         N'canonical_lesson_snapshots', N'interactive_generation_jobs', N'interactive_activities',
+                         N'interactive_activity_versions', N'interactive_activity_reviews', N'interactive_activity_attempts')),
                     (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')
                         AND name IN (N'schools', N'school_exam_offerings')),
                     (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')
@@ -57,7 +59,9 @@ public static class DatabaseMigrator
                     ) AS review_columns(column_length) WHERE column_length IS NOT NULL),
                     (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')
                         AND name IN (N'canonical_lesson_snapshots', N'interactive_generation_jobs', N'interactive_activities',
-                            N'interactive_activity_versions', N'interactive_activity_reviews', N'interactive_activity_attempts'));
+                            N'interactive_activity_versions', N'interactive_activity_reviews', N'interactive_activity_attempts')),
+                    (SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')
+                        AND name IN (N'exam_track_components', N'exam_component_curricula', N'past_exam_papers'));
                 """;
             using var reader = command.ExecuteReader();
             if (!reader.Read() || !string.Equals(reader.GetString(0), builder.InitialCatalog, StringComparison.OrdinalIgnoreCase))
@@ -67,10 +71,12 @@ public static class DatabaseMigrator
             flowTables = reader.GetInt32(4);
             reviewColumns = reader.GetInt32(5);
             interactiveTables = reader.GetInt32(6);
+            admissionV3Tables = reader.GetInt32(7);
             if ((applicationTables, schoolTables) is not (0, 0) and not (58, 0) and not (58, 2))
                 throw new InvalidOperationException("Expected an empty database, approved 58-table test baseline, or completed additive migration; refusing SQL migration.");
-            if (flowTables is not 0 and not 2 || reviewColumns is not 0 and not 15 || interactiveTables is not 0 and not 6)
-                throw new InvalidOperationException("Schema migration 004/005/006 is only partially applied; inspect the database before continuing.");
+            if (flowTables is not 0 and not 1 and not 2 || reviewColumns is not 0 and not 7 and not 15
+                || interactiveTables is not 0 and not 6 || admissionV3Tables is not 0 and not 3)
+                throw new InvalidOperationException("Schema migration 004/005/006/007 is only partially applied; inspect the database before continuing.");
             journalExists = reader.GetInt32(3) != 0;
             if ((applicationTables == 0 && (schoolTables != 0 || journalExists))
                 || (applicationTables > 0 && schoolTables == 0 && journalExists)
@@ -92,7 +98,12 @@ public static class DatabaseMigrator
             var migration004 = recordedScripts.Any(name => name.EndsWith("004_academic_flow.sql", StringComparison.OrdinalIgnoreCase));
             var migration005 = recordedScripts.Any(name => name.EndsWith("005_blueprint_review_and_subject_flows.sql", StringComparison.OrdinalIgnoreCase));
             var migration006 = recordedScripts.Any(name => name.EndsWith("006_interactive_activities.sql", StringComparison.OrdinalIgnoreCase));
-            if ((schoolTables == 2) != migration003 || (flowTables == 2) != migration004 || (reviewColumns == 15) != migration005 || (interactiveTables == 6) != migration006)
+            var migration007 = recordedScripts.Any(name => name.EndsWith("007_admission_architecture_v3.sql", StringComparison.OrdinalIgnoreCase));
+            if ((schoolTables == 2) != migration003 ||
+                (flowTables is 1 or 2) != migration004 ||
+                (reviewColumns is 7 or 15) != migration005 ||
+                (interactiveTables == 6) != migration006 ||
+                (admissionV3Tables == 3) != migration007)
                 throw new InvalidOperationException("Nhật ký migration không khớp với schema hiện có. Cần đối chiếu thủ công trước khi tiếp tục.");
         }
 

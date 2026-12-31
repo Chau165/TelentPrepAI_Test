@@ -5,6 +5,7 @@
 .bp small { font-size: 12px; font-weight: 600; color: #46638b }
 .bp p { margin: 5px 0 12px; color:#51637a }
 .bp nav { display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin:20px 0 }
+.bp nav.bp-context { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .bp nav button { display:flex; gap:8px; align-items:center; font-weight:600; padding:12px 5px; border-bottom:3px solid #dfe5ee; text-align:left }
 .bp nav span { display:grid; place-items:center; background:#e6edf7; color:#244879; border-radius:50%; width:26px; height:26px; flex:none }
 .bp nav [aria-current] { color:#124cab; border-color:#195dc4 }

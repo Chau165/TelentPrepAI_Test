@@ -19,10 +19,6 @@ public static class SchoolDirectory
     public record Ward(string Province, string City, string Code, string Name);
     public record LocationCode(string Code, string Name, string ProvinceCode, string ProvinceName);
     public record LocationSuggestion(string? ProvinceCode, string? WardCode, LocationCode[] ProvinceCandidates, LocationCode[] WardCandidates, bool Ambiguous);
-    public record Profile(Guid SchoolId, string? SourceId, string? WardCode, string LevelCode, string Verification,
-        string? SourceProvider, string? SourceUrl, DateOnly? SourceUpdatedAt, string? SourceVersion,
-        Guid? VerifiedBy, DateTime? VerifiedAt, string? VerificationNote);
-
     private static string Read(string suffix)
     {
         var assembly = typeof(SchoolDirectory).Assembly;
@@ -92,17 +88,15 @@ public static class SchoolDirectory
 
     internal static async Task<IResult> Search(ExamReadinessDbContext db, string? q, string? province, string? level, CancellationToken ct)
     {
-        var profiles = await db.Database.SqlQuery<Profile>($"SELECT * FROM dbo.school_directory_profiles").ToDictionaryAsync(p => p.SchoolId, ct);
         var local = await db.Schools.AsNoTracking().Where(s => s.IsActive).ToListAsync(ct);
         var entries = local.Select(s =>
         {
-            var p = profiles.GetValueOrDefault(s.Id);
-            var source = Schools.FirstOrDefault(e => e.ProviderId == p?.SourceId && e.Provider == p?.SourceProvider)
-                ?? Schools.FirstOrDefault(e => e.Id == p?.SourceId);
+            var source = Schools.FirstOrDefault(e => e.ProviderId == s.SourceId && e.Provider == s.SourceProvider)
+                ?? Schools.FirstOrDefault(e => e.Id == s.SourceId);
             return new Entry(s.Id.ToString(), s.Name, s.Address, s.Code, s.ProvinceCode,
-                p?.SourceUpdatedAt?.ToString("yyyy-MM-dd") ?? source?.Updated, p?.LevelCode ?? "OTHER",
-                p?.SourceUrl ?? source?.Url, p?.Verification ?? "UNVERIFIED", p?.SourceProvider ?? source?.Provider,
-                p?.SourceId ?? source?.ProviderId ?? source?.Id, p?.SourceVersion ?? source?.Version, source?.Sources);
+                s.SourceUpdatedAt?.ToString("yyyy-MM-dd") ?? source?.Updated, s.LevelCode,
+                s.SourceUrl ?? source?.Url, s.Verification, s.SourceProvider ?? source?.Provider,
+                s.SourceId ?? source?.ProviderId ?? source?.Id, s.SourceVersion ?? source?.Version, source?.Sources);
         });
         return Results.Ok(entries.Where(s => (string.IsNullOrEmpty(province) || s.Province == province)
             && (string.IsNullOrEmpty(level) || s.Level == level) && Matches(s.Name + " " + s.Area + " " + s.Id, q ?? ""))

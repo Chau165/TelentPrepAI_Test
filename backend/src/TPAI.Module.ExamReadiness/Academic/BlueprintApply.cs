@@ -38,6 +38,20 @@ public static class BlueprintApply
         var track = await db.ExamTracks.SingleAsync(x => x.Id == current.TrackId, ct);
         var rule = await db.AdmissionRuleSets.SingleAsync(x => x.Id == track.RuleSetId, ct);
         var school = await db.Schools.SingleAsync(x => x.Id == current.SchoolId, ct);
+        var componentId = current.ExamComponentId
+            ?? throw new AcademicValidationException("Hồ sơ chưa gắn exam component canonical của Main Flow 1A.");
+        var curriculumId = current.CurriculumId
+            ?? throw new AcademicValidationException("Hồ sơ chưa gắn curriculum canonical của Main Flow 1A.");
+        var component = await db.ExamComponents.SingleOrDefaultAsync(x => x.Id == componentId && x.IsActive, ct)
+            ?? throw new AcademicValidationException("Exam component đã bị xóa hoặc ngừng hoạt động.");
+        if (!await db.ExamTrackComponents.AnyAsync(x =>
+                x.ExamTrackId == track.Id && x.ExamComponentId == component.Id && x.IsActive, ct))
+            throw new AcademicValidationException("Exam component không còn được gắn vào track đã chọn.");
+        var curriculum = await db.CurriculumVersions.SingleOrDefaultAsync(x => x.Id == curriculumId, ct)
+            ?? throw new AcademicValidationException("Curriculum canonical của component không tồn tại.");
+        if (!await db.ExamComponentCurricula.AnyAsync(x =>
+                x.ExamComponentId == component.Id && x.CurriculumVersionId == curriculum.Id && x.IsActive, ct))
+            throw new AcademicValidationException("Curriculum không còn được gắn vào exam component.");
         var approvalRuleSource = new BlueprintRuleSourceEvidence(rule.BlueprintSourceType, rule.ScopeType, rule.AcademicYear,
             rule.TargetSchoolName, rule.ProvinceCode, rule.SourceReference, rule.BlueprintSourceEvidence,
             rule.BlueprintSourceDecision, rule.BlueprintSourceReviewedBy, rule.BlueprintSourceReviewedAt,
@@ -47,11 +61,10 @@ public static class BlueprintApply
             current.OwnerId, current.Revision, current.History);
         BlueprintReviewPolicy.RequireReady(reviewRows, approvalRuleSource, school.Name, school.ProvinceCode,
             current.AcademicYear, publish, staging.ProvenanceV2);
-        if (rule.Status != "DRAFT" || rule.AcademicYear != current.AcademicYear || !track.IsActive ||
-            (current.CurriculumId != null && track.CurriculumVersionId != current.CurriculumId) || !school.IsActive ||
+        if (rule.Status is not ("DRAFT" or "PUBLISHED") || rule.AcademicYear != current.AcademicYear || !track.IsActive ||
+            curriculum.Status != "DRAFT" || !school.IsActive ||
             !await db.SchoolExamOfferings.AnyAsync(o => o.SchoolId == current.SchoolId && o.ExamTrackId == track.Id && o.IsActive, ct))
             throw new AcademicValidationException("Cấu hình trường, kỳ thi hoặc quy chế đã thay đổi.");
-        var curriculumId = track.CurriculumVersionId ?? current.CurriculumId ?? current.Id;
         var now = DateTime.UtcNow;
         var actor = current.OwnerId;
         if (publish)
@@ -64,9 +77,85 @@ public static class BlueprintApply
             using var cohortGates = BlueprintFlow.AcquireAcademicValidationGates(
                 cohort.Where(member => member.Id != current.Id).Select(member => member.Id), ct);
             var cohortJobs = await staging.ListJobsAsync(ct, requireComplete: true);
+            var trackLinks = await db.ExamTrackComponents.AsNoTracking()
+                .Where(x => x.ExamTrackId == track.Id && x.IsActive)
+                .Select(x => new { x.ExamComponentId, x.IsRequired })
+                .ToListAsync(ct);
+            var requiredComponentIds = trackLinks.Where(x => x.IsRequired).Select(x => x.ExamComponentId).ToHashSet();
+            var flowCurriculumIds = cohort.Select(x => x.CurriculumId).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
+            var flowCurriculumStatusById = flowCurriculumIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await db.CurriculumVersions.AsNoTracking()
+                    .Where(x => flowCurriculumIds.Contains(x.Id))
+                    .Select(x => new { x.Id, x.Status })
+                    .ToDictionaryAsync(x => x.Id, x => x.Status, ct);
+            var draftSatisfiedComponentIds = new HashSet<Guid>();
+            var publishedEligibleByComponent = new Dictionary<Guid, Guid?>();
+            foreach (var requiredComponentId in requiredComponentIds)
+            {
+                var hasApprovedDraft = cohort.Any(member =>
+                    member.ExamComponentId == requiredComponentId &&
+                    member.CurriculumId is Guid memberCurriculumId &&
+                    flowCurriculumStatusById.TryGetValue(memberCurriculumId, out var memberStatus) && memberStatus == "DRAFT" &&
+                    member.ApprovedAt is not null && member.Revision >= 1);
+                if (hasApprovedDraft)
+                {
+                    draftSatisfiedComponentIds.Add(requiredComponentId);
+                    continue;
+                }
+                var eligiblePublishedId = await ResolvePublishedReusableCurriculumAsync(db, requiredComponentId, ct);
+                publishedEligibleByComponent[requiredComponentId] = eligiblePublishedId;
+                if (eligiblePublishedId is null)
+                    throw new AcademicValidationException(
+                        $"Component bắt buộc {requiredComponentId} chưa có curriculum đã xuất bản đủ điều kiện hoặc hồ sơ biên soạn đã duyệt cho curriculum nháp.");
+            }
             var cohortRows = new List<(FlowRow Flow, BlueprintLesson[] Lessons)>();
+            var publishedFlowsToMark = new List<FlowRow>();
             foreach (var member in cohort)
             {
+                if (member.ExamComponentId is not Guid memberComponentId ||
+                    member.CurriculumId is not Guid memberCurriculumId ||
+                    !await db.ExamTrackComponents.AnyAsync(x =>
+                        x.ExamTrackId == member.TrackId &&
+                        x.ExamComponentId == memberComponentId &&
+                        x.IsActive, ct) ||
+                    !await db.ExamComponentCurricula.AnyAsync(x =>
+                        x.ExamComponentId == memberComponentId &&
+                        x.CurriculumVersionId == memberCurriculumId &&
+                        x.IsActive, ct))
+                    throw new AcademicValidationException("Một hồ sơ trong kỳ thi thiếu liên kết component–curriculum canonical.");
+                var isRequired = requiredComponentIds.Contains(memberComponentId);
+                var isCurrent = member.Id == current.Id;
+                var memberCurriculumStatus = flowCurriculumStatusById.TryGetValue(memberCurriculumId, out var status) ? status : null;
+                if (memberCurriculumStatus == "PUBLISHED")
+                {
+                    if (!publishedEligibleByComponent.TryGetValue(memberComponentId, out var eligiblePublishedId))
+                    {
+                        eligiblePublishedId = await ResolvePublishedReusableCurriculumAsync(db, memberComponentId, ct);
+                        publishedEligibleByComponent[memberComponentId] = eligiblePublishedId;
+                    }
+                    if (eligiblePublishedId == memberCurriculumId && member.ApprovedAt is not null && member.Revision >= 1)
+                    {
+                        var publishedHistory = BlueprintHistory.Read(member.History, member.Revision);
+                        if (publishedHistory.Length < member.Revision || publishedHistory[member.Revision - 1]?.Lessons is null ||
+                            publishedHistory[member.Revision - 1].Lessons.Length == 0)
+                            throw new AcademicValidationException("Thiếu lịch sử bản thiết kế của một môn trong kỳ thi.");
+                        var publishedLessons = publishedHistory[member.Revision - 1].Lessons;
+                        BlueprintBook.Validate(publishedLessons);
+                        await ValidatePublishedFlowLessonsAsync(db, memberCurriculumId, publishedLessons, ct);
+                        if (member.PublishedAt == null) publishedFlowsToMark.Add(member);
+                    }
+                    else if (isCurrent || (isRequired && !draftSatisfiedComponentIds.Contains(memberComponentId)))
+                    {
+                        throw new AcademicValidationException(
+                            "Curriculum đã xuất bản của component không đủ điều kiện tái sử dụng; hãy dùng curriculum chính đã xuất bản hoặc hoàn tất biên soạn curriculum nháp.");
+                    }
+                    continue;
+                }
+                if (memberCurriculumStatus != "DRAFT")
+                    throw new AcademicValidationException("Một hồ sơ trong kỳ thi thiếu liên kết component–curriculum canonical.");
+                if (!isRequired && !isCurrent && (member.Revision < 1 || member.ApprovedAt is null))
+                    continue;
                 if (member.Revision < 1) throw new AcademicValidationException("Mọi môn của kỳ thi phải có bản thiết kế trước khi xuất bản.");
                 var history = BlueprintHistory.Read(member.History, member.Revision);
                 if (history.Length < member.Revision || history[member.Revision - 1]?.Lessons is null)
@@ -85,25 +174,41 @@ public static class BlueprintApply
                 cohortRows.Add((member, memberLessons));
             }
 
+            if (cohortRows.Count > 0)
+            {
             var citationsByLessonId = ValidateCohortCitations(
                 ruleSource,
                 school.Name,
                 school.ProvinceCode,
                 current.AcademicYear,
                 cohortRows,
-                cohort.Count,
-                cohort.Count(x => x.ApprovedAt != null));
+                cohortRows.Count,
+                cohortRows.Count(x => x.Flow.ApprovedAt != null));
 
-            var curriculum = await db.CurriculumVersions.SingleAsync(x => x.Id == curriculumId, ct);
-            if (cohortRows.Any(x => x.Flow.CurriculumId != curriculum.Id))
-                throw new AcademicValidationException("Các môn chưa cùng trỏ tới chương trình học được chia sẻ.");
-            var lessonIds = citationsByLessonId.Keys.ToArray();
-            var unitIds = await db.CurriculumUnits
-                .Where(u => u.CurriculumVersionId == curriculum.Id && u.UnitType == "LESSON" && u.IsActive && lessonIds.Contains(u.Id))
-                .Select(u => u.Id)
+            var curriculumIdByLessonId = new Dictionary<Guid, Guid>();
+            foreach (var (member, memberLessons) in cohortRows)
+            {
+                foreach (var memberLesson in memberLessons)
+                {
+                    if (!curriculumIdByLessonId.TryAdd(memberLesson.Id, member.CurriculumId!.Value))
+                        throw new AcademicValidationException("Mã bài học bị trùng giữa các môn trong kỳ thi.");
+                }
+            }
+            var cohortCurriculumIds = cohortRows.Select(x => x.Flow.CurriculumId!.Value).Distinct().ToArray();
+            var cohortCurricula = await db.CurriculumVersions
+                .Where(x => cohortCurriculumIds.Contains(x.Id))
                 .ToListAsync(ct);
+            if (cohortCurricula.Count != cohortCurriculumIds.Length || cohortCurricula.Any(x => x.Status != "DRAFT"))
+                throw new AcademicValidationException("Chương trình của các môn trong kỳ thi phải ở trạng thái DRAFT trước khi xuất bản.");
+            var lessonIds = citationsByLessonId.Keys.ToArray();
+            var unitRows = await db.CurriculumUnits.AsNoTracking()
+                .Where(u => cohortCurriculumIds.Contains(u.CurriculumVersionId) && u.UnitType == "LESSON" && u.IsActive && lessonIds.Contains(u.Id))
+                .Select(u => new { u.Id, u.CurriculumVersionId })
+                .ToListAsync(ct);
+            if (unitRows.Count != lessonIds.Length || unitRows.Any(u => curriculumIdByLessonId[u.Id] != u.CurriculumVersionId))
+                throw new AcademicValidationException("Bài học không thuộc chương trình của component tương ứng trong kỳ thi.");
             var lessons = await db.LessonContents.Where(x => lessonIds.Contains(x.CurriculumUnitId)).ToListAsync(ct);
-            if (curriculum.Status != "DRAFT" || unitIds.Count != lessonIds.Length || lessons.Count != lessonIds.Length ||
+            if (lessons.Count != lessonIds.Length ||
                 lessons.Any(x => x.ApprovalStatus != "DRAFT") || !NonEmpty(rule.SourceReference, 1000))
                 throw new AcademicValidationException("Cần đủ bài nháp và nguồn quy chế trước khi xuất bản.");
             var lessonsByUnitId = IndexLessonsByUnitId(lessons);
@@ -135,9 +240,16 @@ public static class BlueprintApply
                 lesson.ApprovedAt = now;
                 lesson.ApprovedBy = actor;
             }
-            curriculum.Status = rule.Status = "PUBLISHED"; curriculum.PublishedAt = rule.PublishedAt = now; curriculum.PublishedBy = rule.PublishedBy = actor;
+            foreach (var cohortCurriculum in cohortCurricula)
+            {
+                cohortCurriculum.Status = "PUBLISHED";
+                cohortCurriculum.PublishedAt = now;
+                cohortCurriculum.PublishedBy = actor;
+            }
             await db.SaveChangesAsync(ct);
-            foreach (var member in cohort)
+            }
+            // Admission visibility requires a separate, rule-wide manager decision.
+            foreach (var member in cohortRows.Select(x => x.Flow).Concat(publishedFlowsToMark))
             {
                 var updated = await db.Database.ExecuteSqlAsync($"UPDATE dbo.academic_flows SET PublishedAt={now} WHERE Id={member.Id} AND PublishedAt IS NULL", ct);
                 if (updated != 1) throw new AcademicValidationException("Trạng thái hồ sơ đã thay đổi trong lúc xuất bản.");
@@ -159,14 +271,8 @@ public static class BlueprintApply
         await using var learning = new LearningDbContext(new DbContextOptionsBuilder<LearningDbContext>().UseSqlServer(db.Database.GetDbConnection()).Options);
         await learning.Database.UseTransactionAsync(tx.GetDbTransaction(), ct);
         var subject = await learning.Subjects.SingleOrDefaultAsync(x => x.Name == current.Subject, ct);
-        if (subject == null)
-        {
-            subject = new Subject { Id = Guid.NewGuid(), Code = Code(), Name = current.Subject, IsActive = true };
-            learning.Subjects.Add(subject);
-        }
-        if (!subject.IsActive) throw new AcademicValidationException("Môn học đã ngừng hoạt động.");
-        if (await db.ExamComponents.AnyAsync(c => c.ExamTrackId == track.Id && c.SubjectId == subject.Id, ct))
-            throw new AcademicValidationException("Môn này đã có thành phần trong kỳ thi.");
+        if (subject == null || !subject.IsActive || component.SubjectId != subject.Id)
+            throw new AcademicValidationException("Môn học của hồ sơ không khớp component canonical đã chọn.");
         var skillIds = new Dictionary<Guid, Guid[]>();
         var approvedSkillMeta = new Dictionary<Guid, CanonicalSkillRef[]>();
         var approvedDomainTopic = new Dictionary<Guid, (Guid DomainId, string DomainName, Guid TopicId, string TopicName)>();
@@ -216,34 +322,62 @@ public static class BlueprintApply
                 MinMasteryThreshold = 0.7m, CreatedAt = now
             });
         await learning.SaveChangesAsync(ct);
-        if (await db.CurriculumVersions.AnyAsync(x => x.Id == curriculumId, ct))
+        if (curriculum.Status != "DRAFT")
+            throw new AcademicValidationException("Chương trình dùng chung đã được xuất bản.");
+        var rowIds = rows.Select(r => r.Id).ToArray();
+        var existingUnits = await db.CurriculumUnits.Where(u => rowIds.Contains(u.Id)).ToListAsync(ct);
+        if (existingUnits.Any(u => u.CurriculumVersionId != curriculumId || u.UnitType != "LESSON" || !u.IsActive))
+            throw new AcademicValidationException("Bài học đã thuộc về chương trình khác hoặc không còn hợp lệ; không thể tái sử dụng.");
+        var existingUnitById = existingUnits.ToDictionary(u => u.Id);
+        var existingUnitIds = existingUnitById.Keys.ToHashSet();
+        var existingLessonByUnitId = new Dictionary<Guid, LessonContent>();
+        foreach (var existingLesson in await db.LessonContents.Where(l => existingUnitIds.Contains(l.CurriculumUnitId)).ToListAsync(ct))
         {
-            var shared = await db.CurriculumVersions.SingleAsync(x => x.Id == curriculumId, ct);
-            if (shared.Status != "DRAFT") throw new AcademicValidationException("Chương trình dùng chung đã được xuất bản.");
+            if (!existingLessonByUnitId.TryAdd(existingLesson.CurriculumUnitId, existingLesson))
+                throw new AcademicValidationException("Chương trình đã có nhiều nội dung cho cùng một bài học.");
         }
-        else
-            db.CurriculumVersions.Add(new CurriculumVersion { Id = curriculumId, Name = track.Name, Code = rule.Code, VersionNo = 1, Status = "DRAFT", CreatedBy = actor, CreatedAt = now });
-        var componentOrder = (await db.ExamComponents.Where(c => c.ExamTrackId == track.Id).MaxAsync(c => (int?)c.DisplayOrder, ct) ?? 0) + 1;
-        var component = new ExamComponent { Id = Guid.NewGuid(), ExamTrackId = track.Id, SubjectId = subject.Id, Code = Code(), Name = subject.Name, Weight = 1, MaxScore = maxScore, IsActive = true, DisplayOrder = componentOrder };
-        db.ExamComponents.Add(component);
-        await db.SaveChangesAsync(ct);
-        track.CurriculumVersionId = curriculumId;
+        var reusableLessonIds = new HashSet<Guid>();
+        foreach (var row in rows)
+        {
+            if (!existingLessonByUnitId.TryGetValue(row.Id, out var existingLesson)) continue;
+            if (existingUnitById[row.Id].Title != row.Title || existingLesson.Title != row.Title)
+                throw new AcademicValidationException("Bài học đã tồn tại trong chương trình với nội dung khác.");
+            EnsureReusableLessonMatches(row, existingLesson);
+            reusableLessonIds.Add(row.Id);
+        }
         var order = await db.CurriculumUnits.Where(u => u.CurriculumVersionId == curriculumId).MaxAsync(u => (int?)u.SortOrder, ct) ?? 0;
-        foreach (var skillId in skillIds.Values.SelectMany(x => x).Distinct())
-            db.ExamComponentSkills.Add(new ExamComponentSkill { Id = Guid.NewGuid(), ExamComponentId = component.Id, SkillId = skillId, PriorityWeight = 1, IsRequired = true });
+        var approvedSkills = skillIds.Values.SelectMany(x => x).Distinct().ToArray();
+        var existingComponentSkills = await db.ExamComponentSkills
+            .Where(x => x.ExamComponentId == component.Id)
+            .Select(x => x.SkillId)
+            .ToListAsync(ct);
+        foreach (var skillId in approvedSkills.Except(existingComponentSkills))
+            db.ExamComponentSkills.Add(new ExamComponentSkill
+            {
+                Id = Guid.NewGuid(),
+                ExamComponentId = component.Id,
+                SkillId = skillId,
+                PriorityWeight = 1,
+                IsRequired = true
+            });
         foreach (var chapter in rows.GroupBy(r => r.Chapter))
         {
+            var newRows = chapter.Where(r => !reusableLessonIds.Contains(r.Id)).ToArray();
+            if (newRows.Length == 0) continue;
             var parent = Guid.NewGuid();
             db.CurriculumUnits.Add(new CurriculumUnit { Id = parent, CurriculumVersionId = curriculumId, Title = chapter.Key, UnitType = "CHAPTER", SortOrder = ++order, IsActive = true });
-            foreach (var row in chapter)
+            foreach (var row in newRows)
             {
-                db.CurriculumUnits.Add(new CurriculumUnit { Id = row.Id, CurriculumVersionId = curriculumId, ParentUnitId = parent, Title = row.Title, SkillId = skillIds[row.Id][0], UnitType = "LESSON", SortOrder = ++order, IsActive = true });
+                if (!existingUnitIds.Contains(row.Id))
+                    db.CurriculumUnits.Add(new CurriculumUnit { Id = row.Id, CurriculumVersionId = curriculumId, ParentUnitId = parent, Title = row.Title, SkillId = skillIds[row.Id][0], UnitType = "LESSON", SortOrder = ++order, IsActive = true });
             }
         }
         await db.SaveChangesAsync(ct);
         foreach (var m in sources)
         {
-            m.CurriculumUnitId = rows.First(r => r.SourceId == m.Id).Id;
+            var sourceRows = rows.Where(r => r.SourceId == m.Id).ToArray();
+            if (sourceRows.Length > 0 && sourceRows.All(r => reusableLessonIds.Contains(r.Id))) continue;
+            m.CurriculumUnitId = sourceRows.First().Id;
             m.LearningMaterialId = m.Id;
             db.LearningMaterials.Add(new LearningMaterial
             {
@@ -262,6 +396,11 @@ public static class BlueprintApply
         var createdLessons = new List<(BlueprintLesson Row, LessonContent Lesson)>(rows.Length);
         foreach (var row in rows)
         {
+            if (existingLessonByUnitId.TryGetValue(row.Id, out var reusableLesson))
+            {
+                createdLessons.Add((row, reusableLesson));
+                continue;
+            }
             var lessonEntity = new LessonContent
             {
                 Id = Guid.NewGuid(),
@@ -399,6 +538,119 @@ public static class BlueprintApply
             }
         }
         return true;
+    }
+
+    internal static async Task<Guid?> ResolvePublishedReusableCurriculumAsync(ExamReadinessDbContext db, Guid componentId, CancellationToken ct)
+    {
+        var links = await (from link in db.ExamComponentCurricula.AsNoTracking()
+                           join curriculum in db.CurriculumVersions.AsNoTracking() on link.CurriculumVersionId equals curriculum.Id
+                           where link.ExamComponentId == componentId && link.IsActive
+                           select new { link.CurriculumVersionId, link.IsPrimary, curriculum.Status }).ToListAsync(ct);
+        var primary = links.FirstOrDefault(x => x.IsPrimary);
+        if (primary is not null)
+        {
+            return primary.Status == "PUBLISHED" &&
+                   await HasApprovedPublishedContentAsync(db, primary.CurriculumVersionId, ct)
+                ? primary.CurriculumVersionId
+                : null;
+        }
+
+        var candidates = new List<Guid>();
+        foreach (var link in links.Where(x => x.Status == "PUBLISHED"))
+        {
+            if (await HasApprovedPublishedContentAsync(db, link.CurriculumVersionId, ct))
+                candidates.Add(link.CurriculumVersionId);
+        }
+        if (candidates.Count > 1)
+            throw new AcademicValidationException(
+                "Component có nhiều curriculum đã xuất bản đủ điều kiện nhưng chưa có curriculum chính; hãy đặt một curriculum chính trong Main Flow 1A trước khi xuất bản.");
+        return SelectSingleEligiblePublishedCurriculum(candidates);
+    }
+
+    internal static Guid? SelectSingleEligiblePublishedCurriculum(IReadOnlyCollection<Guid> candidates) =>
+        candidates.Count == 1 ? candidates.Single() : (Guid?)null;
+
+    private static async Task<bool> HasApprovedPublishedContentAsync(ExamReadinessDbContext db, Guid curriculumId, CancellationToken ct)
+    {
+        var unitIds = await db.CurriculumUnits.AsNoTracking()
+            .Where(u => u.CurriculumVersionId == curriculumId && u.UnitType == "LESSON" && u.IsActive)
+            .Select(u => u.Id)
+            .ToListAsync(ct);
+        if (unitIds.Count == 0) return false;
+        var lessons = await db.LessonContents.AsNoTracking()
+            .Where(l => unitIds.Contains(l.CurriculumUnitId))
+            .Select(l => new { l.CurriculumUnitId, l.ApprovalStatus })
+            .ToListAsync(ct);
+        return lessons.Count > 0 &&
+               lessons.All(l => l.ApprovalStatus == "APPROVED") &&
+               unitIds.All(id => lessons.Any(l => l.CurriculumUnitId == id));
+    }
+
+    private static async Task ValidatePublishedFlowLessonsAsync(ExamReadinessDbContext db, Guid curriculumId,
+        BlueprintLesson[] lessons, CancellationToken ct)
+    {
+        var lessonIds = lessons.Select(l => l.Id).ToArray();
+        var units = await db.CurriculumUnits.AsNoTracking()
+            .Where(u => lessonIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.CurriculumVersionId })
+            .ToListAsync(ct);
+        if (units.Count != lessons.Length || units.Any(u => u.CurriculumVersionId != curriculumId))
+            throw new AcademicValidationException("Bài học của hồ sơ không thuộc curriculum đã xuất bản được tái sử dụng.");
+        var contents = await db.LessonContents.AsNoTracking()
+            .Where(l => lessonIds.Contains(l.CurriculumUnitId))
+            .ToListAsync(ct);
+        if (contents.Count != lessons.Length || contents.Any(l => l.ApprovalStatus != "APPROVED"))
+            throw new AcademicValidationException("Bài học của hồ sơ chưa được duyệt trong curriculum đã xuất bản.");
+        var contentsByUnitId = contents.ToDictionary(l => l.CurriculumUnitId);
+        foreach (var lesson in lessons)
+        {
+            var content = contentsByUnitId[lesson.Id];
+            if (content.Title != lesson.Title || content.SourceMaterialId != lesson.SourceId)
+                throw new AcademicValidationException("Bài học của hồ sơ không khớp nội dung đã xuất bản.");
+        }
+    }
+
+    private static void EnsureReusableLessonMatches(BlueprintLesson row, LessonContent existingLesson)
+    {
+        static string? Text(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+        AcademicValidationException Mismatch() =>
+            new("Bài học đã tồn tại trong chương trình với nội dung hoặc nguồn khác.");
+
+        if (existingLesson.SourceMaterialId != row.SourceId) throw Mismatch();
+        JsonObject root;
+        try
+        {
+            root = JsonNode.Parse(existingLesson.ContentJson ?? "") as JsonObject ?? throw Mismatch();
+        }
+        catch (AcademicValidationException) { throw; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            throw Mismatch();
+        }
+
+        if (Text(root["title"]) != row.Title) throw Mismatch();
+        var provenance = root["provenance"] as JsonObject;
+        var provenanceMatches = provenance is not null &&
+                                Text(provenance["deepTutorBookId"]) == row.Book &&
+                                Text(provenance["pageId"]) == row.Page &&
+                                Text(provenance["sourceId"]) == row.SourceId.ToString() &&
+                                Text(provenance["sha256"]) == row.Hash;
+        if (row.SchemaVersion > 0)
+        {
+            if (!provenanceMatches ||
+                !JsonNode.DeepEquals(root["schemaVersion"], JsonValue.Create(row.SchemaVersion)) ||
+                !JsonNode.DeepEquals(root["body"], JsonValue.Create(row.Body)) ||
+                !JsonNode.DeepEquals(root["blocks"], JsonSerializer.SerializeToNode(row.Blocks, LessonQuality.Web)) ||
+                !JsonNode.DeepEquals(root["sourceAnchors"], JsonSerializer.SerializeToNode(row.SourceAnchors)))
+                throw Mismatch();
+        }
+        else
+        {
+            if (provenance is not null && !provenanceMatches) throw Mismatch();
+            if (root["body"] is not null && Text(root["body"]) != row.Body) throw Mismatch();
+        }
     }
 
     /// <summary>Validates citation reviews for every lesson across all subjects sharing the exam track.</summary>

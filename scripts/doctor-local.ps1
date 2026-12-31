@@ -45,7 +45,7 @@ if($presentKeys.ContainsKey('ConnectionStrings__DefaultConnection') -or $env:Con
     $configuredConnection=$env:ConnectionStrings__DefaultConnection
     if(-not $configuredConnection -and $configuredValues.ContainsKey('ConnectionStrings__DefaultConnection')){$configuredConnection=$configuredValues['ConnectionStrings__DefaultConnection']}
     $safe=Test-TpaiLocalDatabaseConnection $configuredConnection
-    Add-Check 'SQL Server target safety' $safe 'Connection value hidden; target must be local and catalog must end in _Local, _Test, _Scratch, or _Disposable.'
+    Add-Check 'SQL Server target safety' $safe 'Connection value hidden; target must be local and catalog must be an approved disposable suffix or TalentPrepAI_Review_3NF.'
     if($safe){Add-Check 'SQL Server baseline provisioning' $false 'A safe local target is configured, but approved baseline DDL and manager provisioning are not included.'}
 }else{Add-Check 'SQL Server target safety' $false 'Set a private, independent local/test SQL Server connection string in .env.local or the process environment.'}
 if($env:ASPNETCORE_URLS -and (Test-TpaiCredentialFreeHttpUri $env:ASPNETCORE_URLS.Split(',')[0])){$apiHealth="$($env:ASPNETCORE_URLS.Split(',')[0].TrimEnd('/'))/health";Test-Url $apiHealth 'TalentPrep API';Test-Url ($apiHealth -replace '/health$','/ready') 'API database readiness'}else{Add-Check 'TalentPrep API URL' $false 'Configure ASPNETCORE_URLS with a credential-free HTTP(S) endpoint.'}

@@ -88,13 +88,19 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     private readonly HttpClient http;
     private readonly DeepTutorOptions options;
     private readonly ILogger<DeepTutorClient>? logger;
+    private readonly IAcademicProviderDispatchBudget? dispatchBudget;
     public TimeSpan PageTimeout => TimeSpan.FromSeconds(Math.Clamp(options.GenerationTimeoutSeconds, 1, 3600));
 
-    public DeepTutorClient(HttpClient http, DeepTutorOptions options, ILogger<DeepTutorClient>? logger = null)
+    public DeepTutorClient(
+        HttpClient http,
+        DeepTutorOptions options,
+        ILogger<DeepTutorClient>? logger = null,
+        IAcademicProviderDispatchBudget? dispatchBudget = null)
     {
         this.http = http;
         this.options = options;
         this.logger = logger;
+        this.dispatchBudget = dispatchBudget;
         // Per-operation timeouts are enforced via CancellationTokenSource (SendOnceAsync);
         // disable HttpClient's default 100s timeout so long generations (minutes per page) are not cut.
         this.http.Timeout = Timeout.InfiniteTimeSpan;
@@ -247,7 +253,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     public async Task<JsonElement> ConfirmSpineAsync(string bookId, JsonElement? spine, CancellationToken ct, bool autoCompile = false)
     {
         var payload = JsonSerializer.SerializeToElement(new { book_id = bookId, spine, auto_compile = autoCompile });
-        using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/confirm-spine", ct, generation: true);
+        using var response = await SendAsync(() => JsonContent.Create(payload), HttpMethod.Post, "/api/books/confirm-spine", ct, generation: autoCompile);
         return await ReadJsonOrThrowAsync(response, "POST /api/books/confirm-spine", ct);
     }
 
@@ -329,7 +335,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
             HttpMethod.Post,
             "/api/books/regenerate-block/commit",
             ct,
-            generation: true);
+            generation: false);
         return ParseAcademicBlockRecovery(
             await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block/commit", ct));
     }
@@ -363,11 +369,13 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     {
         _ = Base; // Validate configuration before auth or multipart content is created.
         await EnsureSessionAsync(ct);
+        if (generation && dispatchBudget is not null) await dispatchBudget.ReserveAsync(ct);
         var response = await SendOnceAsync(makeContent, method, path, ct, generation);
         if ((int)response.StatusCode == 401 && HasCredentials())
         {
             response.Dispose();
             await EnsureSessionAsync(ct, force: true);
+            if (generation && dispatchBudget is not null) await dispatchBudget.ReserveAsync(ct);
             response = await SendOnceAsync(makeContent, method, path, ct, generation);
         }
         return response;

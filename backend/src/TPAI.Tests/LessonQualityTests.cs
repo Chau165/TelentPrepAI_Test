@@ -285,7 +285,11 @@ public class LessonQualityTests
     public void PdfTargets()
     {
         var path = Environment.GetEnvironmentVariable("TPAI_QUALITY_PDF");
-        var pdf = path == null ? new SourceCoverage(["","","","","","Bài A — Hàm số\nBài B — Phương trình\nBài C — Giá vé"])
+        // CI does not provide an external PDF path. Keep the fallback representative
+        // of extracted document text: headings must have body text so they remain
+        // instructional targets after heading-only metadata is filtered out.
+        var pdf = path == null ? new SourceCoverage(["","","","","",
+            "Bài A — Hàm số\nNội dung bài A.\nBài B — Phương trình\nNội dung bài B.\nBài C — Giá vé\nNội dung bài C."])
             : SourceCoverage.Read(path,default);
         var matrix = SourceCoverage.Evaluate(pdf.Targets(), [Row()]);
         foreach (var name in new[] { "Bài A", "Bài B", "Bài C" })
@@ -462,6 +466,10 @@ public class LessonQualityTests
     }
 
     [Theory]
+    [InlineData("Dễ sai nếu viết \\((-7)^2=-49\\); bình phương một số âm cho kết quả dương.", false, false)]
+    [InlineData("Học sinh thường nhầm \\((-7)^2=-49\\) khi tính biệt thức.", false, false)]
+    [InlineData("Tính Δ = (-7)^2 - 4×1×10 = 49 - 40 = 9 nên phương trình có hai nghiệm 2 và 5.", false, false)]
+    [InlineData("Ta có (-7)^2=-49 nên biệt thức âm.", true, false)]
     [InlineData("Tổng bằng 7, tích bằng 10, (x₁ - x₂)² = 9.", false, false)]
     [InlineData("(x₁ - x₂)² = (2 - 5)² = 9.", false, false)]
     [InlineData("(x₁ - x₂)² = (2 - 5)² = 10.", true, false)]

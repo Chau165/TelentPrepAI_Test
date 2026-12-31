@@ -38,7 +38,10 @@ function Test-TpaiLocalDatabaseConnection([string]$ConnectionString) {
         $server = $builder.DataSource.Trim()
         $database = $builder.InitialCatalog.Trim()
         $localServer = $server -match '^(?i:\(localdb\)|localhost|127\.0\.0\.1|\.)(?:\\[^,]+)?(?:,\d+)?$'
-        return $localServer -and ($database -match '(?i)_(local|test|scratch|disposable)$')
+        return $localServer -and (
+            $database -match '(?i)_(local|test|scratch|disposable)$' -or
+            $database -ceq 'TalentPrepAI_Review_3NF'
+        )
     } catch { return $false }
 }
 

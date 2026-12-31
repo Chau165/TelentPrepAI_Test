@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { request } from '../../lib/academicApi';
+import { academicApi, request } from '../../lib/academicApi';
 import { Button } from '../../components/ui/primitives';
 import { toUserMessage } from '../../lib/format';
 
@@ -250,6 +250,13 @@ export function Setup({ create }: { create: (body: object) => void }) {
   const [wardCode, selectWard] = useState('');
   const [address, setAddress] = useState('');
   const [message, notify] = useState('');
+  const [trackId, selectTrack] = useState('');
+  const [componentId, selectComponent] = useState('');
+  const [curriculumVersionId, selectCurriculum] = useState('');
+  const [examName, setExamName] = useState('');
+  const [examYear, setExamYear] = useState(String(new Date().getFullYear()));
+  const [subjectName, setSubjectName] = useState('');
+  const [reference, setReference] = useState('');
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query), 250);
     return () => clearTimeout(timer);
@@ -259,6 +266,28 @@ export function Setup({ create }: { create: (body: object) => void }) {
     queryFn: () => request<Ward[]>('/api/academic/flow/wards'),
     staleTime: Infinity
   });
+  const tracks = useQuery({ queryKey: ['academic-blueprint-tracks'], queryFn: academicApi.listTracks });
+  const ruleSets = useQuery({ queryKey: ['academic-blueprint-rulesets'], queryFn: academicApi.listRuleSets });
+  const subjects = useQuery({ queryKey: ['academic-blueprint-subjects'], queryFn: academicApi.listSubjects });
+  const components = useQuery({
+    queryKey: ['academic-blueprint-components', trackId],
+    queryFn: () => academicApi.listComponents(trackId),
+    enabled: !!trackId
+  });
+  const curricula = useQuery({
+    queryKey: ['academic-blueprint-component-curricula', componentId],
+    queryFn: () => academicApi.listComponentCurricula(componentId),
+    enabled: !!componentId
+  });
+  const trackRows = Array.isArray(tracks.data) ? tracks.data : [];
+  const ruleSetRows = Array.isArray(ruleSets.data) ? ruleSets.data : [];
+  const subjectRows = Array.isArray(subjects.data) ? subjects.data : [];
+  const componentRows = Array.isArray(components.data) ? components.data : [];
+  const curriculumRows = Array.isArray(curricula.data) ? curricula.data : [];
+  const selectedTrack = trackRows.find((track) => track.id === trackId);
+  const selectedRuleSet = ruleSetRows.find((rule) => rule.id === selectedTrack?.ruleSetId);
+  const selectedComponent = componentRows.find((component) => component.id === componentId);
+  const selectedSubject = subjectRows.find((subject) => subject.id === selectedComponent?.subjectId);
   const cities = Array.from(new Map(wards.data?.map((w) => [w.province, w.city])));
   const schools = useQuery({
     queryKey: ['directory', term, level, searchProvince],
@@ -365,6 +394,11 @@ export function Setup({ create }: { create: (body: object) => void }) {
           level: schoolLevel,
           province,
           confirmSchoolData: data.confirmSchoolData === 'on',
+          trackId,
+          componentId,
+          curriculumVersionId,
+          exam: selectedTrack?.name ?? data.exam,
+          subject: selectedSubject?.name ?? data.subject,
           year: Number(data.year),
           grade: Number(data.grade)
         });
@@ -542,35 +576,60 @@ export function Setup({ create }: { create: (body: object) => void }) {
           </small>
         </section>
       )}
-      <section className="bp-exam-section" aria-labelledby="bp-exam-heading">
-      <div className="bp-section-heading"><span aria-hidden="true">2</span><div><h2 id="bp-exam-heading">Kỳ thi và quy chế</h2><p>Điền thông tin kỳ thi và môn học áp dụng cho trường đã chọn.</p></div></div>
-      <div className="bp-fields">
-        <label>
-          Tên kỳ thi
-          <input required name="exam" placeholder="Tuyển sinh lớp 10" />
-        </label>
-        <label>
-          Năm tuyển sinh
-          <input
-            required
-            type="number"
-            name="year"
-            min="2020"
-            max="2100"
-            defaultValue={new Date().getFullYear()}
-          />
-        </label>
-        <label>
-          Môn học
-          <input required name="subject" placeholder="Toán" />
-        </label>
+       <section className="bp-exam-section" aria-labelledby="bp-exam-heading">
+       <div className="bp-section-heading"><span aria-hidden="true">2</span><div><h2 id="bp-exam-heading">Kỳ thi và quy chế</h2><p>Chọn cấu hình đã được Quản lý học thuật chuẩn bị ở Main Flow 1A.</p></div></div>
+       <div className="bp-fields">
+         <label>
+           Track kỳ thi
+            <select name="trackId" value={trackId} onChange={(e) => { selectTrack(e.target.value); selectComponent(''); selectCurriculum(''); }} disabled={tracks.isLoading} required={trackRows.length > 0}>
+              <option value="">{tracks.isLoading ? 'Đang tải track…' : 'Chọn track đã cấu hình'}</option>
+              {trackRows.map((track) => { const rs = ruleSetRows.find((rule) => rule.id === track.ruleSetId); return <option key={track.id} value={track.id}>{track.code} · {track.name}{rs ? ` · ${rs.academicYear} · ${rs.status}` : ''}</option>; })}
+           </select>
+         </label>
+         <label>
+           Component môn thi
+            <select name="componentId" value={componentId} onChange={(e) => { selectComponent(e.target.value); selectCurriculum(''); }} disabled={!trackId || components.isLoading} required={componentRows.length > 0}>
+              <option value="">{components.isLoading ? 'Đang tải component…' : 'Chọn component dùng lại'}</option>
+              {componentRows.map((component) => <option key={component.id} value={component.id}>{component.code} · {component.name} · {component.examType} · {component.weight ?? '—'}× · {component.isRequired ? 'Bắt buộc' : 'Tùy chọn'}</option>)}
+           </select>
+         </label>
+         <label>
+           Curriculum của component
+            <select name="curriculumVersionId" value={curriculumVersionId} onChange={(e) => selectCurriculum(e.target.value)} disabled={!componentId || curricula.isLoading} required={curriculumRows.some((curriculum) => curriculum.status === 'DRAFT')}>
+              <option value="">{curricula.isLoading ? 'Đang tải curriculum…' : 'Chọn curriculum đã gắn'}</option>
+              {curriculumRows.map((curriculum) => <option key={curriculum.curriculumVersionId} value={curriculum.curriculumVersionId} disabled={curriculum.status !== 'DRAFT'}>{curriculum.code} · {curriculum.name} (v{curriculum.versionNo}, {curriculum.status})</option>)}
+            </select>
+            {componentId && !curricula.isLoading && !curriculumRows.length && <small>Component chưa có curriculum mapping hoạt động.</small>}
+            {componentId && !curricula.isLoading && curriculumRows.length > 0 && !curriculumRows.some((curriculum) => curriculum.status === 'DRAFT') && <small>Component chỉ có curriculum đã xuất bản; nội dung đó được tái sử dụng qua liên kết hiện có, không biên soạn thêm tại đây.</small>}
+         </label>
+         <label>
+           Tên kỳ thi
+            <input required name="exam" placeholder="Tuyển sinh lớp 10" value={selectedTrack?.name ?? examName} onChange={(e) => setExamName(e.target.value)} readOnly={!!selectedTrack} />
+         </label>
+         <label>
+           Năm tuyển sinh
+           <input
+             required
+             type="number"
+             name="year"
+             min="2020"
+             max="2100"
+              value={selectedRuleSet?.academicYear ?? examYear}
+              onChange={(e) => setExamYear(e.target.value)}
+              readOnly={!!selectedRuleSet}
+           />
+         </label>
+         <label>
+           Môn học
+           <input required name="subject" placeholder="Toán" value={selectedSubject?.name ?? subjectName} onChange={(e) => setSubjectName(e.target.value)} readOnly={!!selectedSubject} />
+         </label>
         <label>
           Khối lớp ôn tập
           <input required name="grade" type="number" min="1" max="12" defaultValue={9} />
         </label>
-        <label className="bp-wide">
-          Nguồn quy chế chính thức (không bắt buộc)
-          <input name="reference" placeholder="Số văn bản hoặc đường dẫn công bố" />
+         <label className="bp-wide">
+           Nguồn quy chế chính thức (không bắt buộc)
+            <input name="reference" placeholder="Số văn bản hoặc đường dẫn công bố" value={selectedRuleSet?.sourceReference ?? reference} onChange={(e) => setReference(e.target.value)} readOnly={!!selectedRuleSet?.sourceReference} />
           <small>Nếu chưa có thông tin, bạn có thể để trống.</small>
         </label>
       </div>

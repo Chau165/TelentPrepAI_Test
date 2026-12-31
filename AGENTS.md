@@ -27,3 +27,9 @@ codex exec --ignore-user-config --strict-config -c 'projects."P:\\TelentPrepAI_T
 ```
 
 For an orchestrator session, start a separate Codex Desktop session from this trusted repository and invoke `$orchestrator` there. Desktop sessions load project configuration at session start. The project configuration enables multi-agent tools for that session, while the skill and repository policy require an explicit invocation. They do not provide a per-chat hard-disable. The interactive CLI remains blocked by the existing global configuration error until that separate issue is resolved.
+
+## Owner primary runtime policy
+
+- Application UAT uses the owner's primary database `TalentPrepAI_Review_3NF`, actual TalentPrepAI backend/frontend, and the existing DeepTutor, 9Router, Ollama, embedding, and authentication runtimes.
+- Do not create or use database clones, duplicate application/DeepTutor runtimes, synthetic owner data, destructive SQL harnesses, resets, or fixture cleanup for UAT. Safe forward migrations require a verified backup and explicit precondition/data-integrity checks.
+- Preserve existing owner files and runtime data. Never print credentials or connection strings.
