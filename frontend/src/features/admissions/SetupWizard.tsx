@@ -158,7 +158,7 @@ export function SetupWizard({ data, existing }: { data: Workspace; existing?: Re
           <Field label="Mã tỉnh/thành theo danh mục trường" value={rule.provinceCode} change={provinceCode => edit({ provinceCode })} />
           {rule.scopeType === 'SCHOOL' && <Field label="Tên trường áp dụng" value={rule.targetSchoolName} change={targetSchoolName => edit({ targetSchoolName })} />}
           <Field label="Đơn vị ra đề (có thể đổi theo bài)" value={draft.authority} change={authority => update({ authority })} />
-          <Field label="Căn cứ quy chế hoặc đường dẫn" value={rule.sourceReference} change={sourceReference => edit({ sourceReference })} />
+          <Field label="Căn cứ quy chế hoặc đường dẫn (không bắt buộc)" value={rule.sourceReference} change={sourceReference => edit({ sourceReference })} />
         </div>
         <p>Căn cứ sẽ được rà soát riêng trước khi công bố. Mã tỉnh hiện có: {[...new Set(data.schools.map(s => s.provinceCode).filter(Boolean))].join(', ') || 'chưa có trường'}.</p>
         <details><summary className="cursor-pointer text-blue-700">Thời hạn, mức độ sẵn sàng và thí điểm</summary>

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { academicApi, getToken, setToken } from './lib/academicApi';
+import { academicApi, ApiError, getToken, setToken } from './lib/academicApi';
 import type { MeInfo } from './lib/types';
 import { ToastProvider } from './components/ui/Toast';
 import { Button, FormField, InlineAlert, TextInput } from './components/ui/primitives';
@@ -103,7 +103,7 @@ const LoginPage: React.FC = () => {
       const destination = (location.state as { from?: string } | null)?.from ?? (location.pathname === '/academic' ? '/academic' : location.pathname);
       navigate(destination, { replace: true });
     } catch (cause) {
-      setError(toUserMessage(cause));
+      setError(cause instanceof ApiError && cause.status === 401 ? cause.message : toUserMessage(cause));
     } finally {
       setBusy(false);
       setPassword('');

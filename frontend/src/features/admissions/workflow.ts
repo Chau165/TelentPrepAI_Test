@@ -52,9 +52,9 @@ export function issues(d: Draft, data: Workspace) {
   const errors: Array<{ step: number; message: string }> = [];
   const problem = (step: number, message: string) => errors.push({ step, message });
   if (!r.name.trim() || !Number.isInteger(r.academicYear) || r.academicYear < 2020 || r.academicYear > 2100 ||
-    !['PROVINCE', 'SCHOOL'].includes(r.scopeType) || !r.provinceCode?.trim() || !r.sourceReference?.trim() ||
+    !['PROVINCE', 'SCHOOL'].includes(r.scopeType) || !r.provinceCode?.trim() ||
     (r.scopeType === 'SCHOOL' && !r.targetSchoolName?.trim()) || !d.authority.trim())
-    problem(0, 'Nhập tên kỳ thi, năm từ 2020 đến 2100, phạm vi, đơn vị ra đề và căn cứ áp dụng.');
+    problem(0, 'Nhập tên kỳ thi, năm từ 2020 đến 2100, phạm vi và đơn vị ra đề.');
   if (r.effectiveFrom && r.effectiveTo && r.effectiveFrom > r.effectiveTo) problem(0, 'Ngày kết thúc phải từ ngày bắt đầu.');
   if (r.readinessLevelsJson) {
     try { JSON.parse(r.readinessLevelsJson); } catch { problem(0, 'Dữ liệu mức độ sẵn sàng chưa đúng định dạng JSON.'); }

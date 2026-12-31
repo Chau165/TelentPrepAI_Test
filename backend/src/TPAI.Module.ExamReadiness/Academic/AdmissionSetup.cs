@@ -51,8 +51,8 @@ public static partial class AcademicEndpoints
         var input = body.Rule;
         if (ValidateRuleSet(input) != null || !NonEmpty(input.Name, 200) || input.TargetSchoolName?.Length > 250 ||
             input.ScopeType == "NATIONAL" || !NonEmpty(input.ProvinceCode, 32)
-            || !NonEmpty(input.SourceReference, 1000) || (input.ScopeType == "PROVINCE" && !string.IsNullOrWhiteSpace(input.TargetSchoolName)))
-            return Validation("Kiểm tra tên, năm, phạm vi tỉnh hoặc trường, thời hạn và căn cứ quy chế.");
+            || input.SourceReference?.Length > 1000 || (input.ScopeType == "PROVINCE" && !string.IsNullOrWhiteSpace(input.TargetSchoolName)))
+            return Validation("Kiểm tra tên, năm, phạm vi tỉnh hoặc trường và thời hạn.");
         if (body.Directions.Any(d => d == null || !NonEmpty(d.Name, 200) || d.Papers is not { Length: > 0 }
             || d.Papers.Any(x => x == null || x.Weight is <= 0 or > 9999.99m || decimal.Round(x.Weight, 2) != x.Weight)
             || d.Papers.DistinctBy(x => x.Id).Count() != d.Papers.Length))
@@ -80,7 +80,7 @@ public static partial class AcademicEndpoints
         rule.AcademicYear = input.AcademicYear;
         rule.ProvinceCode = input.ProvinceCode;
         rule.ScopeType = input.ScopeType;
-        rule.SourceReference = input.SourceReference!.Trim();
+        rule.SourceReference = string.IsNullOrWhiteSpace(input.SourceReference) ? null : input.SourceReference.Trim();
         rule.TargetSchoolName = input.TargetSchoolName;
         rule.IsPilot = input.IsPilot ?? false;
         rule.EffectiveFrom = input.EffectiveFrom;

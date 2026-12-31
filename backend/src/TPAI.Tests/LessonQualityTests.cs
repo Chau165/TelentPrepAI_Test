@@ -466,6 +466,10 @@ public class LessonQualityTests
     }
 
     [Theory]
+    [InlineData("Dễ sai nếu viết \\((-7)^2=-49\\); bình phương một số âm cho kết quả dương.", false, false)]
+    [InlineData("Học sinh thường nhầm \\((-7)^2=-49\\) khi tính biệt thức.", false, false)]
+    [InlineData("Tính Δ = (-7)^2 - 4×1×10 = 49 - 40 = 9 nên phương trình có hai nghiệm 2 và 5.", false, false)]
+    [InlineData("Ta có (-7)^2=-49 nên biệt thức âm.", true, false)]
     [InlineData("Tổng bằng 7, tích bằng 10, (x₁ - x₂)² = 9.", false, false)]
     [InlineData("(x₁ - x₂)² = (2 - 5)² = 9.", false, false)]
     [InlineData("(x₁ - x₂)² = (2 - 5)² = 10.", true, false)]

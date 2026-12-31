@@ -124,6 +124,47 @@ public sealed class GenerationJobDraftsTests
     }
 
     [Fact]
+    public void Stale_generation_status_reconciles_only_for_completed_current_revision_without_technical_diagnostics()
+    {
+        var flowId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var lesson = MakeLesson("pg_1", "Current") with
+        {
+            AutomaticValidationDiagnostics =
+            ["b1: localized candidate invalidated a dependent source-coverage record; original block remains authoritative"]
+        };
+        var job = new GenerationJobManifest
+        {
+            CurriculumVersionId = flowId,
+            CreatedBy = ownerId,
+            Blueprint = true,
+            Status = "COMPLETED",
+            Stage = "CONTENT_RETRIEVED",
+            AcademicValidationStatus = "TECHNICAL_PENDING",
+            BlueprintRevision = 1,
+            ExternalBookId = lesson.Book
+        };
+
+        Assert.True(BlueprintFlow.IsReconcilableStaleGenerationValidationStatus(job, flowId, ownerId, 1, [lesson]));
+        Assert.False(BlueprintFlow.IsReconcilableStaleGenerationValidationStatus(job, flowId, ownerId, 2, [lesson]));
+        Assert.False(BlueprintFlow.IsReconcilableStaleGenerationValidationStatus(
+            job, flowId, Guid.NewGuid(), 1, [lesson]));
+        job.ExternalBookId = "bk_other";
+        Assert.False(BlueprintFlow.IsReconcilableStaleGenerationValidationStatus(job, flowId, ownerId, 1, [lesson]));
+        job.ExternalBookId = lesson.Book;
+
+        var technical = lesson with
+        {
+            AutomaticValidationDiagnostics = ["b1: verifier unavailable or invalid result (verifier timed out)"]
+        };
+        Assert.False(BlueprintFlow.IsReconcilableStaleGenerationValidationStatus(job, flowId, ownerId, 1, [technical]));
+
+        job.AcademicValidationBaseRevision = 0;
+        job.AcademicValidationResultRevision = 1;
+        Assert.False(BlueprintFlow.IsReconcilableStaleGenerationValidationStatus(job, flowId, ownerId, 1, [lesson]));
+    }
+
+    [Fact]
     public void Checkpoint_technical_failure_does_not_create_a_human_claim_decision()
     {
         var flowId = Guid.NewGuid();

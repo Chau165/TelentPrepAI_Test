@@ -1294,7 +1294,8 @@ public static class BlueprintBook
                 job.AcademicValidationStatus = "RUNNING";
                 await staging.SaveJobAsync(job, ct);
                 result = await validator.ValidateAsync(result, ct, ai);
-                job.AcademicValidationStatus = result.Any(row => row.AutomaticValidationDiagnostics.Length > 0)
+                job.AcademicValidationStatus = result.SelectMany(row => row.AutomaticValidationDiagnostics).Distinct()
+                        .Any(BlueprintReviewPolicy.IsTechnicalDiagnostic)
                     ? "TECHNICAL_PENDING" : "ATTEMPTED";
             }
             result = ReviewRows(result, staging.ProvenanceV2, staging.DeterministicDeduplication);

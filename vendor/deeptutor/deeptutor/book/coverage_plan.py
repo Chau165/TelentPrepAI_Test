@@ -577,7 +577,13 @@ def _is_viete_outputs_subpart(subpart: str) -> bool:
 
 
 def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]]) -> str:
-    """Verify this exercise template from its paired answer and one complete teaching body."""
+    """Verify this exercise from its paired answer and one complete teaching block.
+
+    A section block may split one worked solution across several subsections.
+    Keep that block boundary intact while joining its teaching bodies so a
+    complete solution is not rejected merely because the explanation is
+    chunked.  Missing required assignments still fail closed.
+    """
     equations = [
         m for token in ob.get("required_tokens") or []
         if (m := re.fullmatch(r"(\d{0,4})x\^2([+-]\d{1,4})x([+-]\d{1,4})=0", _canonicalize_chain(token)))
@@ -611,21 +617,52 @@ def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]])
         valid = sum(len(re.findall(start + re.escape(chain) + _CHAIN_END, text)) for chain in allowed)
         return count > 0 and count == valid
 
+    grouped_bodies: dict[str, list[str]] = {}
     for pointer, body in bodies:
-        text = _canonicalize_chain(_mark_math_boundaries(body))
-        if not _chain_present(eq.group(0), text):
-            continue
-        for x1, x2 in ((first, second), (second, first)):
-            square = f"(x1-x2)^2=({x1}-{x2})^2"
-            checks = (
-                ("x1", [f"x1={x1}"]),
-                ("x2", [f"x2={x2}"]),
-                ("x1+x2", [f"x1+x2={x1}+{x2}={total}"]),
-                ("x1x2", [f"x1x2={x1}*{x2}={product}"]),
-                ("(x1-x2)^2", [f"{square}={diff_sq}", f"{square}=({x1-x2})^2={diff_sq}"]),
-            )
-            if all(every_assignment_matches(text, lhs, chains) for lhs, chains in checks):
-                return pointer
+        grouped_bodies.setdefault(pointer, []).append(body)
+
+    def every_root_assignment_matches(text: str, lhs: str, expected: int) -> bool:
+        start = r"(?<![\w+*/^\\-])"
+        assignment = re.compile(
+            start
+            + re.escape(lhs)
+            + r"=([^|;\n]*?)(?=,?\s*x[12]\s*=|[|;\n]|$)"
+        )
+        matches = list(assignment.finditer(text))
+        if not matches:
+            return False
+        expected_text = str(expected)
+        for match in matches:
+            rhs = re.sub(r"\s+", "", match.group(1)).rstrip(".!?")
+            if rhs != expected_text and not rhs.endswith(f"={expected_text}"):
+                return False
+        return True
+
+    for pointer, body_parts in grouped_bodies.items():
+        # Prefer a self-contained subsection.  If the block deliberately
+        # splits the proof, retry once with all of that block's bodies joined.
+        candidates = [*body_parts]
+        if len(body_parts) > 1:
+            candidates.append("\n".join(body_parts))
+        for body in candidates:
+            text = _canonicalize_chain(_mark_math_boundaries(body))
+            if not _chain_present(eq.group(0), text):
+                continue
+            for x1, x2 in ((first, second), (second, first)):
+                square = f"(x1-x2)^2=({x1}-{x2})^2"
+                checks = (
+                    ("x1+x2", [f"x1+x2={x1}+{x2}={total}"]),
+                    ("x1x2", [f"x1x2={x1}*{x2}={product}"]),
+                    ("(x1-x2)^2", [f"{square}={diff_sq}", f"{square}=({x1-x2})^2={diff_sq}"]),
+                )
+                roots_ok = every_root_assignment_matches(text, "x1", x1) and every_root_assignment_matches(
+                    text, "x2", x2
+                )
+                if roots_ok and all(
+                    every_assignment_matches(text, lhs, chains)
+                    for lhs, chains in checks
+                ):
+                    return pointer
     return ""
 
 
@@ -660,9 +697,10 @@ def _diagnose_subpart(subpart: str, haystack_norm: str, raw_haystack: str = "") 
                 unsupported = any(_looks_like_unsupported_format(t, raw_haystack) for t in missing)
                 kind = "UNSUPPORTED_EXPRESSION_FORMAT" if unsupported else "MISSING_EXPRESSION_TOKENS"
                 return False, missing, kind
-        s_norm = norm_match(subpart)
-        ok = len(s_norm) >= 12 and s_norm[:40] in haystack_norm
-        return ok, [], ("" if ok else "MISSING_SUBSTANTIVE_SUBPART")
+        # A prose prefix is not evidence that the substantive clause was taught.
+        # Exact full-quote coverage is handled by ``audit_obligations`` above;
+        # anything left here needs semantic verification and must remain blocked.
+        return False, [], "MISSING_SUBSTANTIVE_SUBPART"
     missing = [t for t in tokens if not _token_present(t, haystack_norm)]
     return not missing, missing, ("" if not missing else "MISSING_TOKENS")
 

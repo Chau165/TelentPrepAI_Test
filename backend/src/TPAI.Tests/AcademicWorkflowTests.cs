@@ -41,12 +41,13 @@ public class AcademicWorkflowTests
         var directions = schools.Select((s, i) => new Direction(s.Id, $"Chuyên {papers[i + 3].Paper.Name}",
             papers.Take(3).Select(p => new Scoring(p.Id, 1, true)).Append(new Scoring(papers[3 + i].Id, 2, true)).ToArray(), null)).ToArray();
         var setup = new AdmissionSetup(id, null, new RuleSetRequest($"TS-{id:N}", "TP.HCM", 1, 2027,
-            "PROVINCE", "79", null, "Nguồn thử nghiệm", null, null, null, false), papers, directions);
+            "PROVINCE", "79", null, null, null, null, null, false), papers, directions);
         Assert.Null(await SaveAdmissions(setup, db, learning, actor, default));
         using var read = new ExamReadinessDbContext(options);
         Assert.NotNull(await SaveAdmissions(setup, read, learning, actor, default));
         var rule = await read.AdmissionRuleSets.SingleAsync();
         Assert.Equal("DRAFT", rule.Status);
+        Assert.Null(rule.SourceReference);
         Assert.Equal(2, await read.ExamTracks.CountAsync());
         Assert.Equal(5, await read.ExamComponents.CountAsync());
         Assert.Equal(8, await read.ExamTrackComponents.CountAsync());
@@ -61,6 +62,7 @@ public class AcademicWorkflowTests
         var blocked = await PublishAdmissions(read, rule, actor, default);
         Assert.Equal(409, ((IStatusCodeHttpResult)blocked!).StatusCode);
         Assert.Equal("DRAFT", rule.Status);
+        rule.SourceReference = "Nguồn thử nghiệm";
         rule.BlueprintSourceDecision = "VERIFIED";
         rule.BlueprintSourceEvidence = "Văn bản kiểm thử";
         rule.BlueprintSourceType = "OFFICIAL_DOCUMENT";

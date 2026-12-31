@@ -305,9 +305,59 @@ public sealed class SourceCoverageManifest
 
     public static string Compact(string value) => Regex.Replace(NormalizeText(value), @"\s+", "");
 
+    private static string NormalizeTexFractions(string value)
+    {
+        var normalized = value;
+        for (var pass = 0; pass < 16; pass++)
+        {
+            var start = Regex.Match(normalized, @"\\(?:d?frac)\b", RegexOptions.IgnoreCase);
+            if (!start.Success) break;
+            var cursor = start.Index + start.Length;
+            while (cursor < normalized.Length && char.IsWhiteSpace(normalized[cursor])) cursor++;
+            if (cursor >= normalized.Length || normalized[cursor] != '{') break;
+            var numeratorEnd = BalancedGroupEnd(normalized, cursor);
+            if (numeratorEnd < 0) break;
+            cursor = numeratorEnd + 1;
+            while (cursor < normalized.Length && char.IsWhiteSpace(normalized[cursor])) cursor++;
+            if (cursor >= normalized.Length || normalized[cursor] != '{') break;
+            var denominatorEnd = BalancedGroupEnd(normalized, cursor);
+            if (denominatorEnd < 0) break;
+            var numerator = normalized[(start.Index + start.Length + 1)..numeratorEnd];
+            var denominator = normalized[(cursor + 1)..denominatorEnd];
+            if (numerator.Contains('{') || numerator.Contains('}') ||
+                denominator.Contains('{') || denominator.Contains('}')) break;
+            normalized = normalized[..start.Index] + numerator + "/" + denominator + normalized[(denominatorEnd + 1)..];
+        }
+        return normalized;
+    }
+
+    private static int BalancedGroupEnd(string value, int start)
+    {
+        var depth = 0;
+        for (var i = start; i < value.Length; i++)
+        {
+            if (value[i] == '{') depth++;
+            else if (value[i] == '}' && --depth == 0) return i;
+        }
+        return -1;
+    }
+
     public static string NormalizeMath(string value)
     {
         var normalized = (value ?? "").Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        // Keep subscripted variables distinct while making Unicode, plain text,
+        // and the supported TeX presentation forms comparable. In particular,
+        // 1/R₁ + 1/R₂ must remain 1/r1+1/r2; dropping either reciprocal makes
+        // the source formula unverifiable.
+        normalized = normalized
+            .Replace('₀', '0').Replace('₁', '1').Replace('₂', '2').Replace('₃', '3')
+            .Replace('₄', '4').Replace('₅', '5').Replace('₆', '6').Replace('₇', '7')
+            .Replace('₈', '8').Replace('₉', '9');
+        normalized = Regex.Replace(normalized, @"(?<=[a-zà-ỹ])_\{([a-z0-9à-ỹ]+)\}", "$1",
+            RegexOptions.IgnoreCase);
+        normalized = Regex.Replace(normalized, @"(?<=[a-zà-ỹ])_([a-z0-9à-ỹ])", "$1",
+            RegexOptions.IgnoreCase);
+        normalized = NormalizeTexFractions(normalized);
         normalized = normalized
             .Replace('−', '-').Replace('–', '-').Replace('—', '-')
             .Replace('×', '*').Replace('·', '*').Replace('÷', '/')
@@ -444,9 +494,13 @@ public sealed class SourceCoverageManifest
                     if (tokenMatches.Length > 0)
                         return item with
                         {
-                            State = Transformed,
+                            // Protected tokens are present, but token-only
+                            // retrieval is insufficient proof of instructional
+                            // coverage. Keep the item partial and let the
+                            // independent verifier supply the academic verdict.
+                            State = Partial,
                             CoveredByBlockIds = tokenMatches.Select(block => block.Key).ToArray(),
-                            MissingProtectedTokens = missing
+                            MissingProtectedTokens = []
                         };
                 }
                 return item with { State = Missing, CoveredByBlockIds = [], MissingProtectedTokens = missing };
@@ -483,6 +537,15 @@ public sealed class SourceCoverageManifest
         return result;
     }
 
+    private static string NormalizeUnitNotation(string value)
+    {
+        var normalized = Regex.Replace(NormalizeMath(value), @"\\[,;!:]", "");
+        normalized = Regex.Replace(normalized, @"\\(?:mathrm|text)\s*\{\s*([^{}]*?)\s*\}", "$1",
+            RegexOptions.IgnoreCase);
+        normalized = Regex.Replace(normalized, @"\\omega\b", "ohm", RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"(?<=\d)\{,\}(?=\d)", ".");
+    }
+
     private static bool TokenPresent(string token, string combinedMath, EvalBlock[] candidates)
     {
         if (token.StartsWith("EQ:", StringComparison.Ordinal))
@@ -496,7 +559,7 @@ public sealed class SourceCoverageManifest
             var parts = token.Split(':', 3);
             if (parts.Length != 3) return true;
             var pattern = $@"(?<![0-9]){Regex.Escape(parts[1])}\s*{Regex.Escape(parts[2])}(?![A-Za-z])";
-            return candidates.Any(block => Regex.IsMatch(NormalizeMath(block.Text), pattern, RegexOptions.IgnoreCase));
+            return candidates.Any(block => Regex.IsMatch(NormalizeUnitNotation(block.Text), pattern, RegexOptions.IgnoreCase));
         }
         if (token.StartsWith("LATEX:", StringComparison.Ordinal))
             return candidates.Any(block => block.Text.Contains(token[6..], StringComparison.Ordinal));

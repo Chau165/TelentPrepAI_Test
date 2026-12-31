@@ -67,6 +67,7 @@ it('tách tiến độ nội dung khỏi nhận diện tài liệu và cho xem c
     claimResolved: 0, claimNeedsReview: 7, claimBlocking: 0, citationTotal: 5, citationAutoChecked: 5,
     citationResolved: 0, citationAccepted: 0, citationNeedsReview: 0, citationBlocking: 0, nonSourceCount: 0,
     unresolvedExceptionCount: 1, blockingCount: 0, regulationApplicable: false, regulationSatisfied: true,
+    requiredHumanDecisionGroupCount: 1,
     canApprove: false, canPublish: false, exceptions: [finding], exceptionGroups: [finding], technicalFailures: ['block-1: lỗi'] };
   const lesson = { id: 'lesson-1', domain: 'Đại số', topic: 'Hàm số', skill: 'Tính', objective: 'Tính giá trị',
     title: 'Bài một', chapter: 'Chương I', body: 'Nội dung ứng viên', requires: [], page: 'page-1', file: 'Toán.pdf',
@@ -92,11 +93,14 @@ it('tách tiến độ nội dung khỏi nhận diện tài liệu và cho xem c
   expect(screen.getByRole('progressbar', { name: 'Tiến độ kiểm định nội dung' })).toHaveAttribute('aria-valuenow', '12');
   expect(screen.getByText(/4\/33 nội dung/)).toBeVisible();
   expect(screen.getByText(/5\/5 trích dẫn/)).toBeVisible();
+  expect(screen.getByText(/Quyết định học thuật cần người duyệt: 0 nhóm/)).toBeVisible();
+  expect(screen.getByText(/Nghĩa vụ nguồn chờ kiểm định: 1 nhóm/)).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Tổng quan' }));
   expect(screen.getByText(/1 nghĩa vụ nguồn bắt buộc/)).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Cần rà soát (1)' }));
+  await user.click(screen.getByRole('button', { name: 'Cần rà soát (1 phát hiện)' }));
   await user.click(screen.getByRole('button', { name: /src-example/ }));
   expect(screen.getByText('Ví dụ nguồn gốc')).toBeVisible();
+  expect(screen.getByText(/không phải quyết định chấp nhận thủ công/)).toBeVisible();
   expect(screen.getByText(/Khối ứng viên/)).toBeVisible();
   expect(screen.getAllByText('Nội dung ứng viên').length).toBeGreaterThan(0);
   await user.click(screen.getByRole('button', { name: 'Tiếp tục kiểm định tự động' }));
@@ -824,7 +828,7 @@ it('claim bị chặn không thể phê duyệt và không có nút chấp nhậ
   await user.selectOptions(screen.getByLabelText('Mở hồ sơ'), 'blocked-flow');
   await user.click(await screen.findByRole('button', { name: 'Rà soát nội dung →' }));
 
-  await user.click(await screen.findByRole('button', { name: /^Cần rà soát \(\d+\)$/ }));
+  await user.click(await screen.findByRole('button', { name: /^Cần rà soát \(\d+ phát hiện\)$/ }));
   await user.click(await screen.findByRole('button', { name: /Lỗi chặn.*b1/ }));
   expect(screen.getByText(/bị chặn học thuật: ghi chú không thể biến nó thành đạt/)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Chấp nhận kèm căn cứ' })).toBeNull();

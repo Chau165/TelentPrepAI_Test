@@ -35,7 +35,11 @@ public static class BlueprintFlow
     public record CitationReviewRequest(int Revision, CitationReviewDecision[] Citations, ClaimReviewDecision[]? Claims = null);
     public record ExceptionReviewRequest(int Revision, Guid LessonId, string Kind, string? BlockId, string? CitationText,
         string Decision, string? SourceReference, string? SourcePage, string? SourceExcerpt, string? Evidence, string? Note);
-    public record AcademicValidationResumeRequest(int Revision, string? IdempotencyKey = null);
+    public record AcademicValidationResumeRequest(int Revision, string? IdempotencyKey = null)
+    {
+        public bool CoverageOnly { get; init; }
+        public bool ClaimOnly { get; init; }
+    }
 
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AcademicValidationGates = new();
 
@@ -101,6 +105,21 @@ public static class BlueprintFlow
         activeHistory is not null && job.AcademicValidationResultHistoryHash == AcademicAutoValidator.Hash(activeHistory) &&
         AcademicValidationCheckpointMatches(current, job.AcademicValidationCheckpointLessons) &&
         JsonSerializer.Serialize(current) == JsonSerializer.Serialize(job.AcademicValidationCheckpointLessons);
+
+    internal static bool IsReconcilableStaleGenerationValidationStatus(
+        GenerationJobManifest job, Guid flowId, Guid ownerId, int activeRevision, BlueprintLesson[] currentLessons)
+    {
+        if (job.CurriculumVersionId != flowId || job.CreatedBy != ownerId ||
+            job.Blueprint is false || job.Status != "COMPLETED" ||
+            job.AcademicValidationStatus != "TECHNICAL_PENDING" ||
+            job.AcademicValidationBaseRevision is not null || job.AcademicValidationResultRevision is not null ||
+            job.BlueprintRevision != activeRevision || currentLessons.Length == 0)
+            return false;
+        var books = currentLessons.Select(lesson => lesson.Book).Distinct(StringComparer.Ordinal).ToArray();
+        return books.Length == 1 && job.ExternalBookId == books[0] &&
+            !currentLessons.SelectMany(lesson => lesson.AutomaticValidationDiagnostics).Distinct()
+                .Any(BlueprintReviewPolicy.IsTechnicalDiagnostic);
+    }
 
     public static BlueprintLesson[] IncludePendingValidationDiagnostics(
         BlueprintLesson[] current, IEnumerable<GenerationJobManifest> jobs, Guid flowId, Guid ownerId,
@@ -357,6 +376,8 @@ public static class BlueprintFlow
         var suppliedKey = body.IdempotencyKey?.Trim();
         if (suppliedKey is { Length: > 80 } || suppliedKey?.Any(char.IsControl) == true)
             return Validation("Mã idempotent không hợp lệ.");
+        if (body.CoverageOnly && body.ClaimOnly)
+            return Validation("Không thể kết hợp coverageOnly và claimOnly.");
 
         var gate = AcademicValidationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(0, ct))
@@ -368,7 +389,8 @@ public static class BlueprintFlow
             if (active.ApprovedAt != null || active.PublishedAt != null)
                 return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể kiểm định lại.");
 
-            var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History);
+            var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History) +
+                (body.CoverageOnly ? ":coverage-only" : body.ClaimOnly ? ":claim-only" : "");
             var existingJobs = await staging.ListJobsAsync(ct, requireComplete: true);
             var priorJob = existingJobs.FirstOrDefault(j =>
                 j.CreatedBy == actor &&
@@ -393,7 +415,21 @@ public static class BlueprintFlow
                 var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
                     active.AcademicYear, staging.ProvenanceV2);
                 if (!review.CanResumeValidation)
+                {
+                    if (review.TechnicalFailures.Length == 0)
+                    {
+                        var staleGenerationJobs = existingJobs
+                            .Where(j => IsReconcilableStaleGenerationValidationStatus(j, id, actor, active.Revision, preLessons))
+                            .ToArray();
+                        if (staleGenerationJobs.Length == 1)
+                        {
+                            staleGenerationJobs[0].AcademicValidationStatus = "ATTEMPTED";
+                            await staging.SaveJobAsync(staleGenerationJobs[0], CancellationToken.None);
+                            return AcademicValidationOutcome(id, staleGenerationJobs[0], active.Revision, 0, replay: true);
+                        }
+                    }
                     return Conflict(review.ResumeValidationReason ?? "Không còn tác vụ kiểm định tự động hữu ích; các mục còn lại cần Quản lý học thuật quyết định.");
+                }
             }
             var job = priorJob ?? await staging.CreateJobAsync(id, actor, key, ct, blueprint: true);
             if (job.CurriculumVersionId != id || job.CreatedBy != actor || job.Blueprint != true)
@@ -466,7 +502,8 @@ public static class BlueprintFlow
             BlueprintLesson[] validated;
             try
             {
-                validated = await validator.ValidateAsync(starting, ct, ai, verifyCoverage: true,
+                validated = await validator.ValidateAsync(starting, ct,
+                    body.CoverageOnly || body.ClaimOnly ? null : ai, verifyCoverage: !body.ClaimOnly,
                     checkpoint: async (snapshot, _) =>
                     {
                         job.AcademicValidationCheckpointLessons = snapshot;
@@ -484,7 +521,8 @@ public static class BlueprintFlow
                             job.AcademicRecoveryCheckpoint = previous;
                             throw;
                         }
-                    });
+                    },
+                    coverageOnly: body.CoverageOnly, claimOnly: body.ClaimOnly);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

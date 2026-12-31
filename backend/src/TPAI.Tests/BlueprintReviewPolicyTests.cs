@@ -339,6 +339,29 @@ public sealed class BlueprintReviewPolicyTests
     }
 
     [Fact]
+    public void Pending_required_coverage_obligation_keeps_automatic_validation_resumable()
+    {
+        const string source = "Bài tập A: Giải phương trình x + 2 = 5.";
+        var lesson = Lesson([TextBlock("b1", "Nội dung khác không đề cập bài tập này.")]);
+        var manifest = SourceCoverageManifest.BuildFromPages([source], lesson.Hash,
+            sourceId: lesson.SourceId.ToString("D"), bookId: lesson.Book);
+        lesson = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash };
+
+        var summary = BlueprintReviewPolicy.Build([lesson], NoRegulation(), "Trường A", "01", 2027);
+
+        Assert.Contains(summary.Exceptions, e => e.Kind == "SOURCE_COVERAGE");
+        Assert.Empty(summary.TechnicalFailures);
+        Assert.True(summary.CanResumeValidation);
+        Assert.Equal(3, summary.RequiredHumanDecisionCount);
+        Assert.Equal(2, summary.RequiredHumanDecisionGroupCount);
+        Assert.Equal(0, summary.AdvisoryGroupCount);
+        Assert.Equal(1, summary.SourceCoverageGroupCount);
+        Assert.False(summary.CanApprove);
+        Assert.False(summary.CanPublish);
+        Assert.False(string.IsNullOrWhiteSpace(summary.ResumeValidationReason));
+    }
+
+    [Fact]
     public void AcceptedCitationBlocksPublishButNotApproval()
     {
         var text = "Nội dung học tập thông thường về parabol và đồ thị hàm số.";
@@ -406,6 +429,7 @@ public sealed class BlueprintReviewPolicyTests
     [InlineData("b1: localized candidate did not pass complete source revalidation; original block remains authoritative [op=11111111-1111-1111-1111-111111111111; stage=candidate_claim_revalidation; classification=academic; result=INCORRECT; outcome=contradicted]", ValidationDiagnosticKinds.AcademicRejected, false)]
     [InlineData("b1: localized partial candidate rejected because it did not preserve original teaching; original block remains authoritative", ValidationDiagnosticKinds.PreservationRejected, false)]
     [InlineData("b1: localized candidate invalidated a dependent source-coverage record; original block remains authoritative", ValidationDiagnosticKinds.CoverageRegression, false)]
+    [InlineData("b1: coverage candidate invalidated a dependent verified obligation; original block remains authoritative", ValidationDiagnosticKinds.CoverageRegression, false)]
     public void Diagnostic_classifier_separates_technical_failures_from_academic_and_preservation_rejections(
         string raw, string expectedKind, bool expectedTechnical)
     {

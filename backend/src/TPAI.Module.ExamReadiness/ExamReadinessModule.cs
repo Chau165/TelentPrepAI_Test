@@ -19,11 +19,15 @@ public static class ExamReadinessModule
         var deepTutor = configuration?.GetSection("DeepTutor").Get<DeepTutorOptions>() ?? new DeepTutorOptions();
         var nineRouter = configuration?.GetSection("NineRouter").Get<NineRouterOptions>() ?? new NineRouterOptions();
         var validationPreflight = configuration?.GetSection("AcademicValidationPreflight").Get<AcademicValidationPreflightOptions>() ?? new AcademicValidationPreflightOptions();
+        var providerDispatchBudget = configuration?.GetSection("AcademicProviderDispatchBudget").Get<AcademicProviderDispatchBudgetOptions>()
+            ?? new AcademicProviderDispatchBudgetOptions();
         var interactiveOptions = configuration?.GetSection("InteractiveBuilder").Get<InteractiveBuilderOptions>() ?? new InteractiveBuilderOptions();
         services.AddSingleton(staging);
         services.AddSingleton(deepTutor);
         services.AddSingleton(nineRouter);
         services.AddSingleton(validationPreflight);
+        services.AddSingleton(providerDispatchBudget);
+        services.AddSingleton<IAcademicProviderDispatchBudget, AcademicProviderDispatchBudget>();
         services.AddSingleton(interactiveOptions);
         services.AddSingleton<SourceStagingService>();
 
