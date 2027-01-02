@@ -171,7 +171,7 @@ public static class BlueprintPublicationPolicy
             string.Equals(academicGate, "ACADEMIC_BLOCKED", StringComparison.OrdinalIgnoreCase))
         {
             var detail = blocker is { Length: > 0 and <= 160 } &&
-                blocker.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '_' or '-' or '.')
+                blocker.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '_' or '-' or '.' or '#' or '/' or '(' or ')' or ' ')
                 ? $" Mã lỗi: {blocker}." : "";
             throw new AcademicValidationException(
                 $"Sách DeepTutor đã bị chặn học thuật (ACADEMIC_BLOCKED).{detail} Không nạp vào TalentPrep cho đến khi kiểm định đạt.");

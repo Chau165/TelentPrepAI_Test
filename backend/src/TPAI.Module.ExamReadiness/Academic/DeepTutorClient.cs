@@ -484,6 +484,23 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
                 code ??= TryReadSafeField(detailObj, "code");
                 detail = TryReadSafeField(detailObj, "message") ?? TryReadSafeField(detailObj, "error");
             }
+            if (detail is null && root.TryGetProperty("detail", out var detailArr) && detailArr.ValueKind == JsonValueKind.Array)
+            {
+                var items = new List<string>(3);
+                foreach (var item in detailArr.EnumerateArray())
+                {
+                    if (items.Count >= 3 || item.ValueKind != JsonValueKind.Object) continue;
+                    var msg = TryReadSafeField(item, "msg");
+                    if (msg is null) continue;
+                    var loc = item.TryGetProperty("loc", out var locEl) && locEl.ValueKind == JsonValueKind.Array
+                        ? string.Join(".", locEl.EnumerateArray()
+                            .Select(p => p.ValueKind == JsonValueKind.String ? p.GetString() : p.ValueKind == JsonValueKind.Number ? p.GetRawText() : null)
+                            .Where(s => !string.IsNullOrWhiteSpace(s)))
+                        : null;
+                    items.Add(string.IsNullOrWhiteSpace(loc) ? msg : $"{loc}: {msg}");
+                }
+                if (items.Count > 0) detail = Redact(Truncate(string.Join("; ", items), 300));
+            }
             return (code, detail);
         }
         catch (JsonException)
@@ -495,7 +512,7 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     private static string? TryReadSafeField(JsonElement obj, string name)
     {
         if (!obj.TryGetProperty(name, out var val) || val.ValueKind != JsonValueKind.String) return null;
-        var text = val.GetString()?.Trim();
+        var text = val.GetString()?.Replace('\r', ' ').Replace('\n', ' ').Trim();
         return string.IsNullOrEmpty(text) ? null : Redact(Truncate(text, 300));
     }
 

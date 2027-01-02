@@ -195,7 +195,12 @@ public static class BlueprintFlow
                     .LogWarning("DeepTutor upstream failure on {Path}: operation={Operation} status={Status} code={Code} detail={Detail}",
                         h.Request.Path.Value, ex.Operation, ex.StatusCode is { } sc ? (int)sc : (int?)null, ex.UpstreamCode, ex.SafeDiagnostic);
                 return Error(503, ex.StatusCode is { } statusCode
-                    ? $"DeepTutor trả lỗi HTTP {(int)statusCode}{(string.IsNullOrWhiteSpace(ex.Operation) ? "" : $" tại {ex.Operation}")}. Thử lại để tiếp tục."
+                    ? $"DeepTutor trả lỗi HTTP {(int)statusCode}{(string.IsNullOrWhiteSpace(ex.Operation) ? "" : $" tại {ex.Operation}")}."
+                      + (statusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity
+                         && !string.IsNullOrWhiteSpace(ex.SafeDiagnostic)
+                          ? $" Chi tiết: {ex.SafeDiagnostic}"
+                          : "")
+                      + " Thử lại để tiếp tục."
                     : "Dịch vụ DeepTutor chưa sẵn sàng. Thử lại để tiếp tục.");
             }
             catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or DeepTutorConfigurationException)
