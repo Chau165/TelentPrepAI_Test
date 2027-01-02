@@ -145,6 +145,9 @@ def norm_match(value: Any) -> str:
     # Only a signed atom can lose numerator braces without changing precedence.
     text = re.sub(r"\\{1,2}[dt]?frac\s*\{\s*([+−-]?\s*[a-zA-Z0-9]+)\s*\}\s*\{([a-zA-Z0-9 ]+)\}",
                   r"\1/(\2)", text)
+    # Single-letter unbraced TeX fraction arguments (e.g. \frac ba, \frac ca).
+    text = re.sub(r"\\{1,2}[dt]?frac\s+([a-zA-Z])\s*([a-zA-Z])(?![a-zA-Z0-9_])",
+                  r"\1/(\2)", text)
     # Only normalize TeX subscripts (x_1, x_{12}, R_1, x_i); leave snake_case identifiers intact.
     text = re.sub(r"(?<=[a-zA-Z])_(?:\{([a-zA-Z0-9]+)\}|([0-9]+|[a-zA-Z](?![a-zA-Z0-9_])))", r"\1\2", text)
     text = re.sub(r"\\{1,2}Omega(?![a-zA-Z])", "Ω", text)

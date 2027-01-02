@@ -1327,7 +1327,11 @@ public static class BlueprintBook
                 DeepTutorUpstreamException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
                     => "DeepTutor giới hạn yêu cầu. Thử lại sau.",
                 DeepTutorUpstreamException upstream when upstream.StatusCode is { } sc
-                    => $"DeepTutor lỗi phản hồi (HTTP {(int)sc}{(string.IsNullOrWhiteSpace(upstream.Operation) ? "" : $" · {upstream.Operation}")}).",
+                    => $"DeepTutor lỗi phản hồi (HTTP {(int)sc}{(string.IsNullOrWhiteSpace(upstream.Operation) ? "" : $" · {upstream.Operation}")})."
+                       + (sc is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity
+                          && !string.IsNullOrWhiteSpace(upstream.SafeDiagnostic)
+                           ? $" Chi tiết: {upstream.SafeDiagnostic}"
+                           : ""),
                 DeepTutorUpstreamException
                     => "DeepTutor lỗi phản hồi. Thử lại sau.",
                 _ => "DeepTutor chưa cung cấp đủ nội dung hợp lệ."

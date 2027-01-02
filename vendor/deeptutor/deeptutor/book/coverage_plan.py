@@ -6,6 +6,8 @@ actual generated blocks against every obligation without trusting LLM claims.
 """
 from __future__ import annotations
 
+import ast
+from fractions import Fraction
 import hashlib
 import json
 import re
@@ -576,13 +578,145 @@ def _is_viete_outputs_subpart(subpart: str) -> bool:
     return norm_match(subpart).rstrip(".!?") == "tínhtổng,tíchvàbìnhphươnghiệuhainghiệm"
 
 
+_VIETE_SUM_SYMBOLIC = frozenset({"-b/a", "-b/(a)", "-(b)/a", "-(b)/(a)", "s"})
+_VIETE_PROD_SYMBOLIC = frozenset({"c/a", "c/(a)", "(c)/(a)", "p"})
+_VIETE_DIFF_SQ_SYMBOLIC = frozenset({
+    "(x2-x1)^2",
+    "x1^2-2x1x2+x2^2",
+    "x1^2+x2^2-2x1x2",
+    "(x1+x2)^2-4x1x2",
+    "(x2+x1)^2-4x1x2",
+    "(x1+x2)^2-4x2x1",
+    "s^2-4p",
+    "(x1+x2)^2-4p",
+    "s^2-4x1x2",
+})
+_VIETE_S_ALIAS_SYMBOLIC = frozenset({"x1+x2", "x2+x1", "-b/a", "-b/(a)", "-(b)/a", "-(b)/(a)"})
+_VIETE_P_ALIAS_SYMBOLIC = frozenset({"x1x2", "x2x1", "c/a", "c/(a)", "(c)/(a)"})
+_VIETE_ARITH_RE = re.compile(r"^[0-9+\-*/^(),.]+$")
+
+
+def _parse_viete_ast(expr: str) -> ast.Expression | None:
+    if not expr or len(expr) > 64:
+        return None
+    normalized = re.sub(r"(?<=\d),(?=\d)", ".", expr)
+    if not _VIETE_ARITH_RE.fullmatch(normalized):
+        return None
+    try:
+        return ast.parse(normalized.replace("^", "**"), mode="eval")
+    except SyntaxError:
+        return None
+
+
+def _eval_viete_ast_node(node: ast.AST) -> Fraction | None:
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return Fraction(str(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        val = _eval_viete_ast_node(node.operand)
+        if val is None:
+            return None
+        return val if isinstance(node.op, ast.UAdd) else -val
+    if isinstance(node, ast.BinOp):
+        left = _eval_viete_ast_node(node.left)
+        right = _eval_viete_ast_node(node.right)
+        if left is None or right is None:
+            return None
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        if isinstance(node.op, ast.Mult):
+            return left * right
+        if isinstance(node.op, ast.Div):
+            return None if right == 0 else left / right
+        if isinstance(node.op, ast.Pow):
+            if right.denominator != 1 or abs(right.numerator) > 6:
+                return None
+            exp = right.numerator
+            if left == 0 and exp < 0:
+                return None
+            return left ** exp
+    return None
+
+
+def _as_literal_int(node: ast.AST) -> int | None:
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        val = _as_literal_int(node.operand)
+        if val is None:
+            return None
+        return val if isinstance(node.op, ast.UAdd) else -val
+    return None
+
+
+def _extract_viete_chains(text: str, lhs: str) -> list[list[str]]:
+    start = r"(?<![\w+*/^\\-])"
+    pattern = re.compile(start + re.escape(lhs) + r"=([^|;\n]*?)(?=(?<!\d),|,(?!\d)|[|;\n]|$)")
+    chains: list[list[str]] = []
+    for match in pattern.finditer(text):
+        rhs = re.sub(r"[.!?]+$", "", match.group(1).strip())
+        if not rhs:
+            chains.append([])
+            continue
+        chains.append([seg.strip() for seg in rhs.split("=")])
+    return chains
+
+
+def _check_viete_chains(
+    text: str,
+    lhs: str,
+    expected: int,
+    allowed_symbolic: frozenset[str],
+    *,
+    root_pair: tuple[int, int] | None = None,
+    pair_op: type[ast.operator] | None = None,
+) -> tuple[bool, bool, bool]:
+    """Return (valid, used_s_alias, used_p_alias) for all occurrences of ``lhs=...``."""
+    chains = _extract_viete_chains(text, lhs)
+    if not chains:
+        return False, False, False
+    expected_frac = Fraction(expected)
+    expected_text = str(expected)
+    has_numeric_result = False
+    used_s = False
+    used_p = False
+    for segments in chains:
+        if not segments or any(not seg for seg in segments):
+            return False, used_s, used_p
+        for seg in segments:
+            if seg in allowed_symbolic:
+                if "s" in seg:
+                    used_s = True
+                if "p" in seg:
+                    used_p = True
+                continue
+            tree = _parse_viete_ast(seg)
+            if tree is None:
+                return False, used_s, used_p
+            if root_pair is not None and pair_op is not None and isinstance(tree.body, ast.BinOp) and isinstance(tree.body.op, pair_op):
+                lv = _as_literal_int(tree.body.left)
+                rv = _as_literal_int(tree.body.right)
+                if lv is not None and rv is not None and sorted((lv, rv)) != sorted(root_pair):
+                    return False, used_s, used_p
+            val = _eval_viete_ast_node(tree.body)
+            if val is None or val != expected_frac:
+                return False, used_s, used_p
+            if seg == expected_text:
+                has_numeric_result = True
+    return has_numeric_result, used_s, used_p
+
+
 def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]]) -> str:
     """Verify this exercise from its paired answer and one complete teaching block.
 
     A section block may split one worked solution across several subsections.
     Keep that block boundary intact while joining its teaching bodies so a
     complete solution is not rejected merely because the explanation is
-    chunked.  Missing required assignments still fail closed.
+    chunked.  Equivalent symbolic Viète derivations (e.g. ``-b/a``, ``c/a``,
+    ``(x1+x2)^2-4x1x2``, ``S^2-4P``) are accepted when mathematically valid and
+    backed by the exact verified numeric results; missing, contradictory, or
+    wrong assignments still fail closed.
     """
     equations = [
         m for token in ob.get("required_tokens") or []
@@ -609,13 +743,6 @@ def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]])
     )
     if verified["status"] != "VERIFIED":
         return ""
-
-    def every_assignment_matches(text: str, lhs: str, allowed: list[str]) -> bool:
-        start = r"(?<![\w+*/^\\-])"
-        prefix = start + re.escape(lhs) + "="
-        count = len(re.findall(prefix, text))
-        valid = sum(len(re.findall(start + re.escape(chain) + _CHAIN_END, text)) for chain in allowed)
-        return count > 0 and count == valid
 
     grouped_bodies: dict[str, list[str]] = {}
     for pointer, body in bodies:
@@ -649,21 +776,71 @@ def _verify_viete_outputs(ob: dict[str, Any], bodies: Iterable[tuple[str, str]])
             if not _chain_present(eq.group(0), text):
                 continue
             for x1, x2 in ((first, second), (second, first)):
-                square = f"(x1-x2)^2=({x1}-{x2})^2"
-                checks = (
-                    ("x1+x2", [f"x1+x2={x1}+{x2}={total}"]),
-                    ("x1x2", [f"x1x2={x1}*{x2}={product}"]),
-                    ("(x1-x2)^2", [f"{square}={diff_sq}", f"{square}=({x1-x2})^2={diff_sq}"]),
-                )
-                roots_ok = every_root_assignment_matches(text, "x1", x1) and every_root_assignment_matches(
-                    text, "x2", x2
-                )
-                if roots_ok and all(
-                    every_assignment_matches(text, lhs, chains)
-                    for lhs, chains in checks
+                if not (
+                    every_root_assignment_matches(text, "x1", x1)
+                    and every_root_assignment_matches(text, "x2", x2)
                 ):
-                    return pointer
+                    continue
+                sum_ok, sum_s, sum_p = _check_viete_chains(
+                    text, "x1+x2", total, _VIETE_SUM_SYMBOLIC,
+                    root_pair=(x1, x2), pair_op=ast.Add,
+                )
+                prod_ok, prod_s, prod_p = _check_viete_chains(
+                    text, "x1x2", product, _VIETE_PROD_SYMBOLIC,
+                    root_pair=(x1, x2), pair_op=ast.Mult,
+                )
+                diff_ok, diff_s, diff_p = _check_viete_chains(
+                    text, "(x1-x2)^2", diff_sq, _VIETE_DIFF_SQ_SYMBOLIC,
+                )
+                if not (sum_ok and prod_ok and diff_ok):
+                    continue
+                if (sum_s or prod_s or diff_s) and not _check_viete_chains(
+                    text, "s", total, _VIETE_S_ALIAS_SYMBOLIC,
+                    root_pair=(x1, x2), pair_op=ast.Add,
+                )[0]:
+                    continue
+                if (sum_p or prod_p or diff_p) and not _check_viete_chains(
+                    text, "p", product, _VIETE_P_ALIAS_SYMBOLIC,
+                    root_pair=(x1, x2), pair_op=ast.Mult,
+                )[0]:
+                    continue
+                return pointer
     return ""
+
+
+def _numeric_chain_with_steps_present(chain: str, haystack_canon: str) -> bool:
+    """Match ``lhs = ... = rhs`` when every intermediate step evaluates identically."""
+    c = _canonicalize_chain(chain)
+    parts = c.split("=")
+    if len(parts) != 2:
+        return False
+    lhs, rhs = parts[0].strip(), parts[1].strip()
+    lhs_tree, rhs_tree = _parse_viete_ast(lhs), _parse_viete_ast(rhs)
+    if lhs_tree is None or rhs_tree is None:
+        return False
+    lhs_val = _eval_viete_ast_node(lhs_tree.body)
+    rhs_val = _eval_viete_ast_node(rhs_tree.body)
+    if lhs_val is None or rhs_val is None or lhs_val != rhs_val:
+        return False
+    start = r"(?<![\w+*/^\\-])"
+    pat = re.compile(
+        start
+        + re.escape(lhs)
+        + r"=((?:[^=|,;\n]+?=)+)"
+        + re.escape(rhs)
+        + (_CHAIN_END if rhs[-1].isdigit() else "")
+    )
+    for match in pat.finditer(haystack_canon):
+        steps = [s.strip() for s in match.group(1).strip("=").split("=")]
+        if not steps:
+            continue
+        if all(
+            (tree := _parse_viete_ast(step)) is not None
+            and _eval_viete_ast_node(tree.body) == lhs_val
+            for step in steps
+        ):
+            return True
+    return False
 
 
 def _diagnose_subpart(subpart: str, haystack_norm: str, raw_haystack: str = "") -> tuple[bool, list[str], str]:
@@ -691,6 +868,7 @@ def _diagnose_subpart(subpart: str, haystack_norm: str, raw_haystack: str = "") 
                     t for t in chains
                     if not _chain_present(t, hay_canon)
                     and not _tex_integer_fraction_chain_present(t, raw_haystack)
+                    and not _numeric_chain_with_steps_present(t, hay_canon)
                 ]
                 if not missing:
                     return True, [], ""

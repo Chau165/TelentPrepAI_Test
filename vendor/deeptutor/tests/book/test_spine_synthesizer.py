@@ -1084,3 +1084,124 @@ async def test_exact_chapter_title_beats_covered_concept_label_collision(monkeyp
         assert set(ch.prerequisite_ids) <= ids
         assert ch.id not in ch.prerequisite_ids
     assert [c.title for c in spine.chapters][-1] == "Kiểm tra tổng hợp các chủ đề"
+
+
+@pytest.mark.asyncio
+async def test_shared_umbrella_concept_in_covers_does_not_create_false_chapter_cycle(monkeypatch) -> None:
+    """Regression for Physics bk_1f9a8e1bd6: a shared skill covered by all chapters
+    must not be lifted to the first chapter covering it and manufacture a cycle."""
+    payload = {
+        "concept_graph": {
+            "nodes": [
+                {"id": "dai_luong_dien", "label": "Đại lượng điện"},
+                {"id": "dinh_luat_ohm", "label": "Định luật Ohm"},
+                {"id": "mach_noi_tiep", "label": "Mạch nối tiếp"},
+                {"id": "mach_song_song", "label": "Mạch song song"},
+                {"id": "dien_tro_tuong_duong", "label": "Điện trở tương đương"},
+                {"id": "cong_suat_dien", "label": "Công suất điện"},
+                {"id": "dien_nang", "label": "Điện năng"},
+                {"id": "don_vi_dien_nang", "label": "Đơn vị điện năng"},
+                {"id": "giai_bai_toan_dien", "label": "Giải bài toán điện"},
+            ],
+            "edges": [
+                {"src": "dai_luong_dien", "dst": "dinh_luat_ohm", "relation": "depends_on"},
+                {"src": "dai_luong_dien", "dst": "mach_noi_tiep", "relation": "depends_on"},
+                {"src": "mach_noi_tiep", "dst": "dien_tro_tuong_duong", "relation": "depends_on"},
+                {"src": "mach_song_song", "dst": "dien_tro_tuong_duong", "relation": "depends_on"},
+                {"src": "dai_luong_dien", "dst": "cong_suat_dien", "relation": "depends_on"},
+                {"src": "cong_suat_dien", "dst": "dien_nang", "relation": "depends_on"},
+                {"src": "dien_nang", "dst": "don_vi_dien_nang", "relation": "depends_on"},
+                {"src": "dinh_luat_ohm", "dst": "giai_bai_toan_dien", "relation": "depends_on"},
+                {"src": "dien_tro_tuong_duong", "dst": "giai_bai_toan_dien", "relation": "depends_on"},
+                {"src": "cong_suat_dien", "dst": "giai_bai_toan_dien", "relation": "depends_on"},
+                {"src": "don_vi_dien_nang", "dst": "giai_bai_toan_dien", "relation": "depends_on"},
+            ],
+        },
+        "chapters": [
+            {
+                "title": "Đại lượng điện và định luật Ohm",
+                "content_type": "derivation",
+                "covers": ["dai_luong_dien", "dinh_luat_ohm", "giai_bai_toan_dien"],
+            },
+            {
+                "title": "Điện trở tương đương trong mạch nối tiếp",
+                "content_type": "practice",
+                "covers": ["mach_noi_tiep", "dien_tro_tuong_duong", "giai_bai_toan_dien"],
+            },
+            {
+                "title": "Điện trở tương đương trong mạch song song",
+                "content_type": "practice",
+                "prerequisites": ["Điện trở tương đương trong mạch nối tiếp"],
+                "covers": ["mach_song_song", "dien_tro_tuong_duong", "giai_bai_toan_dien"],
+            },
+            {
+                "title": "Công suất điện",
+                "content_type": "theory",
+                "prerequisites": ["Đại lượng điện và định luật Ohm"],
+                "covers": ["cong_suat_dien", "giai_bai_toan_dien"],
+            },
+            {
+                "title": "Điện năng và đổi đơn vị",
+                "content_type": "practice",
+                "prerequisites": ["Công suất điện"],
+                "covers": ["dien_nang", "don_vi_dien_nang", "giai_bai_toan_dien"],
+            },
+        ],
+    }
+    _replay(monkeypatch, [json.dumps(payload)])
+    spine = await SpineSynthesizer(max_rounds=1).synthesize(
+        book_id="bk_phys_shared",
+        proposal=BookProposal(title="Vật lí 9"),
+        exploration=None,
+    )
+    assert [c.title for c in spine.chapters] == [ch["title"] for ch in payload["chapters"]]
+    by_title = {c.title: c for c in spine.chapters}
+    assert by_title["Điện trở tương đương trong mạch nối tiếp"].prerequisite_ids == [
+        by_title["Đại lượng điện và định luật Ohm"].id
+    ]
+    assert by_title["Điện trở tương đương trong mạch song song"].prerequisite_ids == [
+        by_title["Điện trở tương đương trong mạch nối tiếp"].id
+    ]
+    assert by_title["Công suất điện"].prerequisite_ids == [
+        by_title["Đại lượng điện và định luật Ohm"].id
+    ]
+    assert by_title["Điện năng và đổi đơn vị"].prerequisite_ids == [
+        by_title["Công suất điện"].id
+    ]
+    assert spine.prerequisite_audit["valid"] is True
+
+    # Negative control: uniquely owned concept edge contradicting an explicit prerequisite
+    # MUST still raise CHAPTER_CYCLE.
+    real_cycle = {
+        "concept_graph": {
+            "nodes": [{"id": "alpha", "label": "Alpha"}, {"id": "beta", "label": "Beta"}],
+            "edges": [{"src": "beta", "dst": "alpha", "relation": "depends_on"}],
+        },
+        "chapters": [
+            {"title": "Alpha", "covers": ["alpha"]},
+            {"title": "Beta", "prerequisites": ["Alpha"], "covers": ["beta"]},
+        ],
+    }
+    agent = SpineSynthesizer(max_rounds=1)
+    monkeypatch.setattr(agent, "_draft", lambda **k: _async_val(real_cycle))
+    monkeypatch.setattr(agent, "_revise", lambda **k: _async_val({}))
+    with pytest.raises(ValueError, match="Chapter cycle"):
+        await agent.synthesize(book_id="bk_real_cycle", proposal=BookProposal(title="Test"), exploration=None)
+
+    # Negative control: genuine reversed physics concept edge MUST still fail closed.
+    reversed_phys = {
+        "concept_graph": {
+            "nodes": [
+                {"id": "dinh_luat_ohm", "label": "Định luật Ohm"},
+                {"id": "cong_suat_dien", "label": "Công suất điện"},
+            ],
+            "edges": [{"src": "cong_suat_dien", "dst": "dinh_luat_ohm", "relation": "depends_on"}],
+        },
+        "chapters": [
+            {"title": "Công suất điện", "covers": ["cong_suat_dien"]},
+            {"title": "Định luật Ohm", "covers": ["dinh_luat_ohm"]},
+        ],
+    }
+    monkeypatch.setattr(agent, "_draft", lambda **k: _async_val(reversed_phys))
+    with pytest.raises(ValueError, match="Semantic prerequisite violation"):
+        await agent.synthesize(book_id="bk_rev_phys", proposal=BookProposal(title="Vật lí 9"), exploration=None)

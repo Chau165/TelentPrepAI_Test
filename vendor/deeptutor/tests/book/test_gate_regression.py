@@ -110,6 +110,32 @@ def test_quadratic_brief_uses_one_affine_coordinate_contract():
         assert not check_parabola_svg(svg.replace('cy="364"','cy="365"')) if a!='-2' else True
     assert not check_parabola_svg('<svg><path d="M145 58 Q320 560 495 58" transform="scale(1,-1)"/></svg>')
     assert _parabola_table('y = 2x² + 3') is None
+    # Regression for Math bk_7ec70d1630: prose between formula and explicit x-table must still plot deterministically.
+    prose_svg = _parabola_table('Parabol y = 0,5x², đỉnh O và các điểm ứng với x = -2, -1, 0, 1, 2')
+    assert prose_svg and check_parabola_svg(prose_svg)
+    assert _parabola_table('Parabol y = 0,5x² với x = -1, 0, 2') is None
+    assert _parabola_table('Parabol y = 0,5x² và y = 2x² với x = -2, -1, 0, 1, 2') is None
+
+
+def test_numeric_substitution_chain_accepts_valid_intermediate_steps_and_blocks_errors():
+    """Regression for Math bk_7ec70d1630 WORKED_EXAMPLE-3: showing 4-10+6 before =0 is equivalent."""
+    from deeptutor.book.coverage_plan import _diagnose_subpart
+    from deeptutor.book.source_manifest import norm_match
+
+    subpart = "Kiểm tra: 2²-5×2+6 = 0; 3²-5×3+6 = 0."
+    good = r"\(2^2-5\times2+6=4-10+6=0,\) \(3^2-5\times3+6=9-15+6=0.\)"
+    assert _diagnose_subpart(subpart, norm_match(good), good) == (True, [], "")
+
+    for bad in (
+        r"\(2^2-5\times2+6=4-10+5=0,\) \(3^2-5\times3+6=9-15+6=0.\)",
+        r"\(2^2-5\times2+6=4-10+6=1,\) \(3^2-5\times3+6=9-15+6=0.\)",
+        r"\(2^2-5\times2+6=4-10+6,\) \(3^2-5\times3+6=9-15+6=0.\)",
+        r"\(2^2-5\times2+6=4-10+6=0,0,\) \(3^2-5\times3+6=9-15+6=0.\)",
+        r"\(2^2-5\times2+6=4-10+6=0m,\) \(3^2-5\times3+6=9-15+6=0.\)",
+        r"\(2^2-5\times2+6=4-10+6=0\)",
+    ):
+        ok, _miss, _kind = _diagnose_subpart(subpart, norm_match(bad), bad)
+        assert not ok, bad
 
 
 def _chapter(cid: str, title: str, objective: str, skill_name: str, item_ids: list[str]) -> dict:

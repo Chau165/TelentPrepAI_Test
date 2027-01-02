@@ -98,6 +98,16 @@ public sealed class BlueprintPublicationPolicyTests
         var error = Assert.Throws<AcademicValidationException>(() =>
             BlueprintBook.RequireBookGateNotBlocked(blocked.RootElement));
         Assert.Contains("source_coverage:partial:WORKED_EXAMPLE-2", error.Message);
+        using var svgBlocked = System.Text.Json.JsonDocument.Parse(
+            """{"id":"bk_a","status":"ready","metadata":{"academic_status":"BLOCKED","academic_gate":"ACADEMIC_BLOCKED","academic_blockers":["invalid_quadratic_svg:pg_48d4f97258#blocks/2 (blk_b2604ac723)"]}}""");
+        var svgError = Assert.Throws<AcademicValidationException>(() =>
+            BlueprintBook.RequireBookGateNotBlocked(svgBlocked.RootElement));
+        Assert.Contains("invalid_quadratic_svg:pg_48d4f97258#blocks/2 (blk_b2604ac723)", svgError.Message);
+        using var unsafeBlocked = System.Text.Json.JsonDocument.Parse(
+            """{"id":"bk_a","status":"ready","metadata":{"academic_status":"BLOCKED","academic_gate":"ACADEMIC_BLOCKED","academic_blockers":["bad<script>alert(1)</script>"]}}""");
+        var unsafeError = Assert.Throws<AcademicValidationException>(() =>
+            BlueprintBook.RequireBookGateNotBlocked(unsafeBlocked.RootElement));
+        Assert.DoesNotContain("<script>", unsafeError.Message);
         using var open = System.Text.Json.JsonDocument.Parse(
             """{"id":"bk_a","status":"ready","metadata":{"academic_status":"NEEDS_REVIEW"}}""");
         BlueprintBook.RequireBookGateNotBlocked(open.RootElement);

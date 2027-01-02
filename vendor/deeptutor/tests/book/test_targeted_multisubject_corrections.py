@@ -260,3 +260,65 @@ def test_english_sequence_gap_without_two_matching_neighbors_stays_unassigned():
 
     assert "exercise-e3" not in result["owners"]
     assert any(c["item_id"] == "exercise-e3" for c in result["conflicts"])
+
+
+def test_math_viete_equivalent_symbolic_derivations_pass_and_bad_variants_fail():
+    """Regression for Math bk_bd75dad867 EXERCISE-B: valid Viète symbolic steps
+    (e.g. -b/a, c/a, S^2-4P) alongside verified numeric results must pass,
+    while incomplete, wrong, contradictory, or ungrounded variants stay blocked."""
+    obligation = {
+        "required_tokens": ["10", "x^2-7x+10=0"],
+        "answer_quote": (
+            "Bài B: Δ = (-7)² - 4 × 1 × 10 = 9. "
+            "Hai nghiệm là x = 2 và x = 5. Tổng bằng 7, tích bằng 10, "
+            "(x₁ - x₂)² = 9."
+        ),
+    }
+    valid_bodies = [
+        # Pattern from bk_bd75dad867 blk_2059e474e1 subsection 3 (unbraced \frac ba / \frac ca)
+        (
+            r"Xét \(x^2-7x+10=0\). \(x_1+x_2=-\frac ba=7,\ x_1x_2=\frac ca=10.\) "
+            r"\((x_1-x_2)^2=(x_1+x_2)^2-4x_1x_2.\) \((x_1-x_2)^2=7^2-4\cdot 10=9.\) "
+            r"\(x_1=2\), \(x_2=5\). \(x_1+x_2=2+5=7\), \(x_1x_2=2\cdot 5=10\), \((x_1-x_2)^2=(2-5)^2=9\)."
+        ),
+        # Pattern from bk_bd75dad867 blk_6871ddd89d subsection 3 (swapped roots + S, P aliases)
+        (
+            r"Xét \(x^2-7x+10=0\). "
+            r"\(x_1=\frac{-b+\sqrt{\Delta}}{2a}=\frac{7+3}{2}=5,\ x_2=\frac{-b-\sqrt{\Delta}}{2a}=\frac{7-3}{2}=2.\) "
+            r"\(S=x_1+x_2=-\frac ba=7,\ P=x_1x_2=\frac ca=10.\) "
+            r"\((x_1-x_2)^2=x_1^2-2x_1x_2+x_2^2=(x_1+x_2)^2-4x_1x_2=S^2-4P.\) "
+            r"Thay \(S=7\), \(P=10\): \((x_1-x_2)^2=7^2-4\cdot 10=49-40=9.\) "
+            r"\((x_1-x_2)^2=(5-2)^2=3^2=9.\)"
+        ),
+        # Pattern from bk_bd75dad867 blk_c5bbcfb685 subsection 2 (plain -b/a, c/a + braced fraction)
+        (
+            r"Xét \(x^2-7x+10=0\). \(x_1=2\), \(x_2=5\). "
+            r"\(x_1+x_2=-b/a=-\frac{-7}{1}=7\), \(x_1x_2=c/a=\frac{10}{1}=10\). "
+            r"\((x_1-x_2)^2=(2-5)^2=9\). \((x_1-x_2)^2=(x_1+x_2)^2-4x_1x_2=7^2-4\times 10=9\)."
+        ),
+    ]
+    for body in valid_bodies:
+        assert _verify_viete_outputs(obligation, [("pg/blk", body)]) == "pg/blk", body
+
+    invalid_bodies = [
+        # Symbolic-only without numeric result
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=-b/a,\ x_1x_2=c/a,\ (x_1-x_2)^2=(x_1+x_2)^2-4x_1x_2\).",
+        # Wrong sign in symbolic formula
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=b/a=7,\ x_1x_2=c/a=10,\ (x_1-x_2)^2=(2-5)^2=9\).",
+        # Wrong algebraic identity (-2 instead of -4)
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=7,\ x_1x_2=10,\ (x_1-x_2)^2=(x_1+x_2)^2-2x_1x_2=9\).",
+        # Contradictory S alias when referenced by S^2 - 4P
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(S=8,\ P=10\). \(x_1+x_2=7,\ x_1x_2=10,\ (x_1-x_2)^2=S^2-4P=9\).",
+        # Missing S / P definition when referenced by S^2 - 4P
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=7,\ x_1x_2=10,\ (x_1-x_2)^2=S^2-4P=9\).",
+        # Wrong addends / factors that happen to evaluate to the right total/product
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=1+6=7,\ x_1x_2=2*5=10,\ (x_1-x_2)^2=(2-5)^2=9\).",
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=2+5=7,\ x_1x_2=1*10=10,\ (x_1-x_2)^2=(2-5)^2=9\).",
+        # Decimal value and trailing unit
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=2+5=7,5,\ x_1x_2=2*5=10,\ (x_1-x_2)^2=(2-5)^2=9\).",
+        r"\(x^2-7x+10=0\). \(x_1=2,\ x_2=5\). \(x_1+x_2=2+5=7m,\ x_1x_2=2*5=10,\ (x_1-x_2)^2=(2-5)^2=9\).",
+        # Missing roots
+        r"\(x^2-7x+10=0\). \(x_1+x_2=-b/a=7,\ x_1x_2=c/a=10,\ (x_1-x_2)^2=7^2-4*10=9\).",
+    ]
+    for body in invalid_bodies:
+        assert _verify_viete_outputs(obligation, [("pg/blk", body)]) == "", body

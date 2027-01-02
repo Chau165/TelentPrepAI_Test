@@ -94,8 +94,16 @@ def _parabola_table(focus: str) -> str | None:
     # A plot brief can describe the vertex instead of spelling out a table.
     # Use a bounded symmetric table for an unambiguous pure y=ax² formula.
     formulas = re.findall(r"\by\s*=\s*(-?\d{1,3}(?:[.,]\d{1,3})?)\s*x(?:²|\^2)(?!\s*[+\-\d])", text, re.I)
-    if len(set(formulas)) == 1 and not re.search(r"\bavec\b|\bvới\s+x\s*=", text, re.I):
-        text = f"y = {formulas[0]}x² với x = -2, -1, 0, 1, 2"
+    if len(set(formulas)) == 1 and len(re.findall(r"\by\s*=", text, re.I)) == 1:
+        x_match = re.search(
+            r"\bx\s*=\s*(-?\d(?:,\s*-?\d){2,8})(?=\s*(?:[;,.)]|$))",
+            text, re.I,
+        )
+        if x_match:
+            normalized_xs = re.sub(r",\s*", ", ", x_match[1])
+            text = f"y = {formulas[0]}x² với x = {normalized_xs}"
+        elif not re.search(r"\bavec\b|\bvới\s+x\s*=", text, re.I):
+            text = f"y = {formulas[0]}x² với x = -2, -1, 0, 1, 2"
     if len(re.findall(r"\by\s*=", text, re.I)) != 1:
         return None
     match = re.search(

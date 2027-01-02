@@ -375,6 +375,33 @@ def validate_prerequisites(
             nid = str(_get(node, "id", "") or "")
             if nid:
                 node_by_id[nid] = node
+        concept_owners: dict[str, set[str]] = {}
+        for row in rows:
+            covers = _get(row["_raw"], "covers", None) or (_get(row["_raw"], "__pydantic_extra__", {}) or {}).get("covers") or []
+            if isinstance(covers, (list, tuple)):
+                for nid in covers:
+                    nid_str = str(nid or "")
+                    if nid_str and row["id"]:
+                        concept_owners.setdefault(nid_str, set()).add(row["id"])
+
+        def _concept_stage(nid: str, node: Any) -> str | None:
+            own_text = f"{_get(node, 'label', '')} {nid.replace('_', ' ')}"
+            own_stage = classify_physics_stage(own_text)
+            if own_stage:
+                return own_stage
+            # Shared concepts (covered by multiple chapters) must not borrow the
+            # first chapter's title as their stage; only unambiguous owners may.
+            owners = concept_owners.get(nid, set())
+            if len(owners) == 1:
+                owner_id = next(iter(owners))
+                owner_title = _get(by_id.get(owner_id, {}), "title", "")
+                return classify_physics_stage(f"{own_text} {owner_title}")
+            if not owners:
+                fallback_id = str(_get(node, "chapter_id", "") or "")
+                if fallback_id in by_id:
+                    return classify_physics_stage(f"{own_text} {_get(by_id[fallback_id], 'title', '')}")
+            return None
+
         adj: dict[str, list[str]] = {nid: [] for nid in node_by_id}
         for edge in edges:
             if str(_get(edge, "relation", "") or "").casefold() != "depends_on":
@@ -388,12 +415,8 @@ def validate_prerequisites(
                 continue
             adj.setdefault(src, []).append(dst)
             if detected_subject == "physics":
-                src_stage = classify_physics_stage(
-                    f"{_get(src_node, 'label', '')} {src.replace('_', ' ')} "
-                    f"{(_get(by_id.get(str(_get(src_node, 'chapter_id', '')), {}), 'title', '') if _get(src_node, 'chapter_id', '') in by_id else '')}")
-                dst_stage = classify_physics_stage(
-                    f"{_get(dst_node, 'label', '')} {dst.replace('_', ' ')} "
-                    f"{(_get(by_id.get(str(_get(dst_node, 'chapter_id', '')), {}), 'title', '') if _get(dst_node, 'chapter_id', '') in by_id else '')}")
+                src_stage = _concept_stage(src, src_node)
+                dst_stage = _concept_stage(dst, dst_node)
                 if src_stage and dst_stage and stage_index[src_stage] > stage_index[dst_stage]:
                     _add_violation({
                         "code": "REVERSED_CONCEPT_EDGE",

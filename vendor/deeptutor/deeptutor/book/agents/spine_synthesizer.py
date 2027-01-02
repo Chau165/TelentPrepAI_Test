@@ -1194,12 +1194,15 @@ def _topological_sort(
     if not chapters:
         return chapters
 
-    # Map each concept id → first chapter index that covers it.
-    chapter_of: dict[str, int] = {}
+    # Map each concept id → set of chapter indices that cover it.
+    # Mirror _build_chapter_map: a shared concept (for example a cross-cutting
+    # skill or "equivalent resistance" covered by multiple chapters) cannot
+    # establish a directional chapter prerequisite; lifting it creates fake cycles.
+    concept_owners: dict[str, set[int]] = defaultdict(set)
     for idx, chapter in enumerate(chapters):
         covers = (chapter.__pydantic_extra__ or {}).get("covers") or []
         for nid in covers:
-            chapter_of.setdefault(nid, idx)
+            concept_owners[str(nid)].add(idx)
 
     # Build chapter-level dependency graph.
     n = len(chapters)
@@ -1208,9 +1211,13 @@ def _topological_sort(
     for edge in graph.edges:
         if edge.relation != "depends_on":
             continue
-        src_idx = chapter_of.get(edge.src)
-        dst_idx = chapter_of.get(edge.dst)
-        if src_idx is None or dst_idx is None or src_idx == dst_idx:
+        src_owners = concept_owners.get(edge.src, set())
+        dst_owners = concept_owners.get(edge.dst, set())
+        if len(src_owners) != 1 or len(dst_owners) != 1:
+            continue
+        src_idx = next(iter(src_owners))
+        dst_idx = next(iter(dst_owners))
+        if src_idx == dst_idx:
             continue
         if dst_idx in chapter_adj[src_idx]:
             continue

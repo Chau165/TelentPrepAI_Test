@@ -209,6 +209,40 @@ public sealed class PageRecoveryTests : IDisposable
         Assert.Equal("DAG_CYCLE", job.LastErrorCode);
         Assert.Contains("HTTP 422", job.LastError);
         Assert.Contains("POST /api/books/confirm-spine", job.LastError);
+        Assert.Contains("Chi tiết: cycle detected in spine", job.LastError);
+    }
+
+    [Fact]
+    public async Task Confirm_proposal_422_surfaces_safe_string_and_array_diagnostics()
+    {
+        engine.ConfirmProposalError = (HttpStatusCode.UnprocessableEntity,
+            JsonSerializer.Serialize(new { detail = "Chapter cycle: ch_a -> ch_b -> ch_a" }));
+        var ex1 = await Assert.ThrowsAsync<DeepTutorUpstreamException>(() => Run());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, ex1.StatusCode);
+        Assert.Equal("POST /api/books/confirm-proposal", ex1.Operation);
+        Assert.Equal("Chapter cycle: ch_a -> ch_b -> ch_a", ex1.SafeDiagnostic);
+        var job1 = Job();
+        Assert.Equal(422, job1.LastHttpStatus);
+        Assert.Contains("POST /api/books/confirm-proposal", job1.LastError);
+        Assert.Contains("Chi tiết: Chapter cycle: ch_a -> ch_b -> ch_a", job1.LastError);
+
+        engine.ConfirmProposalError = (HttpStatusCode.UnprocessableEntity,
+            JsonSerializer.Serialize(new
+            {
+                detail = new[]
+                {
+                    new { loc = new object[] { "body", "proposal", "title" }, msg = "Field required", type = "missing" }
+                }
+            }));
+        var ex2 = await Assert.ThrowsAsync<DeepTutorUpstreamException>(() => Run());
+        Assert.Equal("body.proposal.title: Field required", ex2.SafeDiagnostic);
+        Assert.Contains("Chi tiết: body.proposal.title: Field required", Job().LastError);
+
+        // 500 internal details must remain withheld from user-facing LastError.
+        engine.ConfirmProposalError = (HttpStatusCode.InternalServerError,
+            JsonSerializer.Serialize(new { detail = "internal traceback secret" }));
+        await Assert.ThrowsAsync<DeepTutorUpstreamException>(() => Run());
+        Assert.DoesNotContain("internal traceback secret", Job().LastError);
     }
 
     [Fact]
@@ -253,6 +287,7 @@ public sealed class PageRecoveryTests : IDisposable
         public bool OverviewOnlySpine;
         public bool InvalidPrereqSpine;
         public bool CoversAliasSpine;
+        public (HttpStatusCode Status, string Body)? ConfirmProposalError;
         public (HttpStatusCode Status, string Body)? ConfirmSpineError;
         public string? FailingPage;
         public Dictionary<string, int> PageReads = new(StringComparer.Ordinal);
@@ -263,6 +298,8 @@ public sealed class PageRecoveryTests : IDisposable
             var route = request.RequestUri!.Segments.Last();
             if (route == "page" && PageError is { } code)
                 return new HttpResponseMessage(code) { Content = new StringContent("private") };
+            if (route == "confirm-proposal" && ConfirmProposalError is { } proposalErr)
+                return new HttpResponseMessage(proposalErr.Status) { Content = new StringContent(proposalErr.Body, System.Text.Encoding.UTF8, "application/json") };
             if (route == "confirm-spine")
             {
                 ConfirmSpineCalls++;
@@ -286,7 +323,7 @@ public sealed class PageRecoveryTests : IDisposable
             {
                 "health" or "confirm-proposal" or "confirm-spine" => new { },
                 "books" => new { id = "book", proposal = new { count = ++Creates } },
-                "book" => new { book = new { status = BookStatus }, generation = new { working = BookStatus == "compiling" } },
+                "book" => new { book = new { status = BookStatus, proposal = new { count = Creates } }, generation = new { working = BookStatus == "compiling" } },
                 "spine" when OverviewOnlySpine => new { spine = new { book_id = "book", chapters = new[] { new { id = "ch_0", title = "Hướng dẫn", content_type = "overview", page_ids = Array.Empty<string>() } } } },
                 "spine" when InvalidPrereqSpine => new
                 {
