@@ -1052,6 +1052,7 @@ def _academic_recovery_response(operation: dict[str, Any]) -> dict[str, Any]:
         "original_block_hash": operation["original_block_hash"],
         "candidate_hash": operation["candidate_hash"],
         "book_revision": operation.get("committed_revision", operation["expected_revision"]),
+        "llm_requests_used": int(operation.get("llm_requests_used", 0)),
     }
 
 
@@ -1098,16 +1099,34 @@ async def propose_academic_block_recovery(
         original = page.block_by_id(req.block_id)
         if original is None:
             raise HTTPException(status_code=404, detail="Block not found")
+        from deeptutor.book.blocks._llm_writer import RepairLLMBudgetExceeded, repair_llm_budget_scope
+
+        llm_requests_used = 0
         try:
-            candidate = await engine.propose_block_regeneration(
-                book_id=req.book_id,
-                page_id=req.page_id,
-                block_id=req.block_id,
-                params_override=req.params_override,
-            )
+            with repair_llm_budget_scope(
+                max_per_candidate=2, block_key=f"{req.book_id}/{req.page_id}/{req.block_id}"
+            ) as repair_usage:
+                candidate = await engine.propose_block_regeneration(
+                    book_id=req.book_id,
+                    page_id=req.page_id,
+                    block_id=req.block_id,
+                    params_override=req.params_override,
+                )
+                llm_requests_used = repair_usage.used
         except BookPausedError as exc:
             raise _book_paused_http(exc)
+        except RepairLLMBudgetExceeded as exc:
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "academic_recovery_llm_budget_exceeded", "message": str(exc)},
+            ) from exc
         except Exception as exc:  # noqa: BLE001
+            cause = exc.__cause__
+            if isinstance(cause, RepairLLMBudgetExceeded):
+                raise HTTPException(
+                    status_code=429,
+                    detail={"code": "academic_recovery_llm_budget_exceeded", "message": str(cause)},
+                ) from exc
             logger.error("propose academic block recovery failed", exc_info=True)
             raise HTTPException(status_code=500, detail="Academic recovery proposal failed") from exc
         if candidate is None:
@@ -1140,6 +1159,7 @@ async def propose_academic_block_recovery(
             "original_block_hash": _academic_recovery_hash(original),
             "candidate_hash": _academic_recovery_hash(candidate),
             "status": "PROPOSED",
+            "llm_requests_used": llm_requests_used,
             "created_at": time.time(),
         }
         storage.save_academic_recovery_operation(req.book_id, operation)

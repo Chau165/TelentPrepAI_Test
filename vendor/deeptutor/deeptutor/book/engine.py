@@ -1944,6 +1944,7 @@ class BookEngine:
             return None
         original_payload = copy.deepcopy(block.payload) if isinstance(block.payload, dict) else None
         original_bridge = str(original_payload.get("bridge_text") or "").strip() if original_payload else ""
+        allow_bridge_edit = bool((params_override or {}).get("_allow_bridge_edit"))
         recovery_hint = str((params_override or {}).get("_recovery_hint") or "").strip()
         if params_override:
             block.params = {**block.params, **params_override}
@@ -1976,23 +1977,46 @@ class BookEngine:
             recovery_hint=recovery_hint,
         )
         previous: Block | None = None
-        for candidate in page.blocks:
+        next_block: Block | None = None
+        for idx, candidate in enumerate(page.blocks):
             if candidate.id == block.id:
+                if idx + 1 < len(page.blocks):
+                    next_block = page.blocks[idx + 1]
                 break
             previous = candidate
 
-        await generator.generate(context)
-        if block.status == BlockStatus.READY:
-            new_bridge = str(block.payload.get("bridge_text") or "").strip() if isinstance(block.payload, dict) else ""
-            if original_bridge and isinstance(block.payload, dict) and not new_bridge:
-                block.payload = {**block.payload, "bridge_text": original_bridge}
-            elif not new_bridge:
-                await self.compiler.attach_bridge_text(
-                    block,
-                    chapter=chapter,
-                    previous_block=previous,
-                    language=book.language,
-                )
+        if allow_bridge_edit:
+            def _brief(blk: Block | None) -> str:
+                if blk is None:
+                    return "(none)"
+                pay = blk.payload if isinstance(blk.payload, dict) else {}
+                topic = str(blk.title or pay.get("description") or pay.get("intro") or "").strip()[:100]
+                return f"{blk.type.value}: {topic}" if topic else blk.type.value
+            block.params = {
+                **block.params,
+                "_adjacent_outline": {
+                    "previous": _brief(previous),
+                    "next": _brief(next_block),
+                },
+            }
+
+        from .blocks._llm_writer import repair_llm_budget_scope
+
+        with repair_llm_budget_scope(
+            max_per_candidate=2, block_key=f"{book_id}/{page_id}/{block_id}"
+        ) as repair_usage:
+            await generator.generate(context)
+            if block.status == BlockStatus.READY:
+                new_bridge = str(block.payload.get("bridge_text") or "").strip() if isinstance(block.payload, dict) else ""
+                if original_bridge and isinstance(block.payload, dict) and (not allow_bridge_edit or not new_bridge):
+                    block.payload = {**block.payload, "bridge_text": original_bridge}
+                elif not new_bridge and repair_usage.remaining > 0:
+                    await self.compiler.attach_bridge_text(
+                        block,
+                        chapter=chapter,
+                        previous_block=previous,
+                        language=book.language,
+                    )
         return block
 
     @_with_book_sources

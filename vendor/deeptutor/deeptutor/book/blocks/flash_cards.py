@@ -91,16 +91,31 @@ class FlashCardsGenerator(BlockGenerator):
     ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
         """Perform a single localized, content-preserving repair on existing flashcards."""
         orig_cards = [c for c in (original_payload.get("cards") or []) if isinstance(c, dict)]
-        orig_json = json.dumps({"cards": orig_cards}, ensure_ascii=False)
+        allow_bridge_edit = bool(ctx.block.params.get("_allow_bridge_edit"))
+        adjacent_outline = ctx.block.params.get("_adjacent_outline") if allow_bridge_edit else None
+        orig_json_obj: dict[str, Any] = {"cards": orig_cards}
+        bridge_schema = ""
+        bridge_rule = ""
+        if allow_bridge_edit:
+            orig_json_obj["bridge_text"] = str(original_payload.get("bridge_text") or "")
+            bridge_schema = ', "bridge_text": string'
+            bridge_rule = (
+                "\n5. Because bridge_text is explicitly targeted, you may revise ONLY bridge_text "
+                "so it accurately describes the transition grounded in the actual block content and adjacent blocks "
+                f"(adjacent outline: {json.dumps(adjacent_outline or {}, ensure_ascii=False)}). "
+                "Keep cards VERBATIM and do NOT introduce unsupported factual claims."
+            )
+        orig_json = json.dumps(orig_json_obj, ensure_ascii=False)
         system_prompt = (
             "You are performing a surgical academic repair on existing flashcards. "
-            "Output STRICT JSON: {\"cards\": [{\"front\": string, \"back\": string, \"hint\": string}]}. "
+            f"Output STRICT JSON: {{\"cards\": [{{\"front\": string, \"back\": string, \"hint\": string}}]{bridge_schema}}}. "
             "RULES:\n"
             "1. Make the SMALLEST localized addition or correction needed to satisfy the recovery constraint.\n"
             "2. Preserve EVERY existing valid card, formula, number, example, hint, and order VERBATIM. "
             "Do NOT paraphrase, rewrite, shorten, or delete existing valid cards.\n"
             "3. Only replace text if the recovery constraint explicitly identifies a mathematical error or typo.\n"
             "4. If the existing cards already satisfy the recovery constraint, return them unchanged."
+            f"{bridge_rule}"
         )
         user_prompt = (
             f"[Recovery constraint]\n{recovery_hint}\n\n"
@@ -137,6 +152,10 @@ class FlashCardsGenerator(BlockGenerator):
             raise GenerationFailure("LLM returned no flashcards during localized repair.")
         merged = copy.deepcopy(original_payload)
         merged["cards"] = merged_cards
+        if allow_bridge_edit:
+            new_bridge = str(data.get("bridge_text") or "").strip() if isinstance(data, dict) else ""
+            if new_bridge:
+                merged["bridge_text"] = new_bridge
         return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
 

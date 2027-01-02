@@ -1234,7 +1234,10 @@ public class AutomaticAcademicValidationTests
         var coverageSupported = new AcademicAutoValidator.Verdict("supported", "SOURCE_PARAPHRASED",
             "The repaired block teaches and verifies the complete obligation.", [new(item.ItemId, 1, source)])
         { BlockIds = ["page/b1"] };
-        var provider = new SequenceProvider(ProviderReply(coveragePartial), ProviderReply(claimSupported), ProviderReply(coverageSupported));
+        var initialClaimSupported = new AcademicAutoValidator.Verdict("supported", "SOURCE_EXACT",
+            "The original block was independently checked.", [new(item.ItemId, 1, source)]);
+        var provider = new SequenceProvider(ProviderReply(initialClaimSupported), ProviderReply(coveragePartial),
+            ProviderReply(claimSupported), ProviderReply(coverageSupported));
         var generator = new CoverageRepairProvider(repaired);
         const string keyName = "TPAI_UNIT_FIXTURE_COVERAGE_REPAIR_KEY";
         Environment.SetEnvironmentVariable(keyName, "fixture");
@@ -1245,7 +1248,7 @@ public class AutomaticAcademicValidationTests
             var result = (await validator.ValidateAsync([lesson], CancellationToken.None, generator, verifyCoverage: true))[0];
             Assert.Equal(1, generator.Repairs);
             Assert.Equal(1, generator.Commits);
-            Assert.Equal(3, provider.Requests.Count);
+            Assert.Equal(4, provider.Requests.Count);
             Assert.Equal("VERIFIED", Assert.Single(result.ClaimEvidence).MachineResult);
             Assert.Equal(SourceCoverageManifest.Covered, Assert.Single(result.SourceManifest!.Evaluate([result]).Items).State);
             Assert.Equal(payload.GetRawText(), result.Blocks[0].OriginalPayload!.Value.GetRawText());
@@ -2465,6 +2468,65 @@ public class AutomaticAcademicValidationTests
             Assert.Equal("VERIFIED", Assert.Single(BlueprintBook.ClaimsForReview(result)).MachineResult);
             Assert.Null(Assert.Single(result.SourceManifest!.Items).MachineVerification);
             Assert.NotEqual(SourceCoverageManifest.Covered, result.SourceManifest.Items[0].State);
+        }
+        finally { Environment.SetEnvironmentVariable(keyName, null); }
+    }
+
+    [Fact]
+    public async Task Claim_only_validation_does_not_apply_unambiguous_delimiter_repair()
+    {
+        var lesson = Lesson();
+        const string text = "Use $x` before $y$.";
+        var block = lesson.Blocks[0] with
+        {
+            Text = text,
+            Payload = JsonSerializer.SerializeToElement(new { body = text })
+        };
+        lesson = lesson with { Blocks = [block], Body = text, SourceManifest = null, SourceCoverageManifestHash = "" };
+        var provider = new Provider("{}");
+        var validator = new AcademicAutoValidator(provider, new());
+
+        var result = (await validator.ValidateAsync([lesson], CancellationToken.None, claimOnly: true))[0];
+
+        Assert.Equal(text, result.Blocks[0].Text);
+        Assert.Equal(block.Payload.GetRawText(), result.Blocks[0].Payload.GetRawText());
+        Assert.Null(result.Blocks[0].EditedText);
+        Assert.Null(result.Blocks[0].OriginalPayload);
+        Assert.Empty(result.AutomaticValidationActions);
+        Assert.Contains(LessonQuality.Review(result).Issues, i => i.BlockId == block.Id && i.Code == "LATEX");
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Claim_only_validation_does_not_repair_an_incorrect_claim()
+    {
+        var lesson = Lesson();
+        var original = lesson.Blocks[0] with
+        {
+            Text = "The treaty was signed in 1920.",
+            Payload = JsonSerializer.SerializeToElement(new { body = "The treaty was signed in 1920." })
+        };
+        lesson = lesson with { Blocks = [original] };
+        var provider = new SequenceProvider(ProviderReply(Verdict(lesson, "contradicted", "SOURCE_PARAPHRASED")));
+        var generator = new LocalRepairProvider();
+        const string keyName = "TPAI_UNIT_FIXTURE_CLAIM_ONLY_NO_REPAIR_KEY";
+        Environment.SetEnvironmentVariable(keyName, "fixture");
+        try
+        {
+            var validator = new AcademicAutoValidator(provider,
+                new() { BaseUrl = "http://fixture.invalid/v1", ComboModel = "fixture", ApiKeyEnv = keyName });
+            var result = (await validator.ValidateAsync(
+                [lesson], CancellationToken.None, generator, verifyCoverage: false, claimOnly: true))[0];
+
+            Assert.Single(provider.Requests);
+            Assert.Equal("INCORRECT", Assert.Single(result.ClaimEvidence).MachineResult);
+            Assert.Equal(0, generator.Repairs);
+            Assert.Equal(0, generator.Commits);
+            Assert.Equal(original.Text, result.Blocks[0].Text);
+            Assert.Equal(original.Payload.GetRawText(), result.Blocks[0].Payload.GetRawText());
+            Assert.Null(result.Blocks[0].EditedText);
+            Assert.Null(result.Blocks[0].OriginalPayload);
+            Assert.Empty(result.AutomaticValidationActions);
         }
         finally { Environment.SetEnvironmentVariable(keyName, null); }
     }

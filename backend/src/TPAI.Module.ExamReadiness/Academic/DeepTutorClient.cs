@@ -299,6 +299,11 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     public async Task<AcademicBlockRecoveryResult> ProposeBlockRegenerationCandidateAsync(
         string bookId, string pageId, string blockId, string reason, int revision, Guid operationId, CancellationToken ct)
     {
+        var allowBridgeEdit = reason.Contains("bridge_text", StringComparison.OrdinalIgnoreCase) ||
+                              reason.Contains("bridge text", StringComparison.OrdinalIgnoreCase);
+        object paramsOverride = allowBridgeEdit
+            ? new { _recovery_hint = "Automatic academic verification found: " + reason, _allow_bridge_edit = true }
+            : new { _recovery_hint = "Automatic academic verification found: " + reason };
         var payload = new
         {
             book_id = bookId,
@@ -306,14 +311,16 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
             block_id = blockId,
             expected_revision = revision,
             operation_id = operationId,
-            params_override = new { _recovery_hint = "Automatic academic verification found: " + reason }
+            params_override = paramsOverride
         };
         using var response = await SendAsync(
             () => JsonContent.Create(payload),
             HttpMethod.Post,
             "/api/books/regenerate-block/propose",
             ct,
-            generation: true);
+            generation: true,
+            deepTutorBudgetAction: "propose",
+            isCandidate: true);
         return ParseAcademicBlockRecovery(
             await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block/propose", ct));
     }
@@ -335,7 +342,9 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
             HttpMethod.Post,
             "/api/books/regenerate-block/commit",
             ct,
-            generation: false);
+            generation: false,
+            deepTutorBudgetAction: "commit",
+            isCandidate: false);
         return ParseAcademicBlockRecovery(
             await ReadJsonOrThrowAsync(response, "POST /api/books/regenerate-block/commit", ct));
     }
@@ -365,17 +374,24 @@ public sealed class DeepTutorClient : IAcademicSourceIngestionPort, IAcademicCon
     }
 
     /// <summary>Send with the shared service session; on 401 the session is refreshed once and the request resent (request was rejected before processing).</summary>
-    private async Task<HttpResponseMessage> SendAsync(Func<HttpContent?> makeContent, HttpMethod method, string path, CancellationToken ct, bool generation = false)
+    private async Task<HttpResponseMessage> SendAsync(Func<HttpContent?> makeContent, HttpMethod method, string path,
+        CancellationToken ct, bool generation = false, string? deepTutorBudgetAction = null, bool isCandidate = false)
     {
         _ = Base; // Validate configuration before auth or multipart content is created.
         await EnsureSessionAsync(ct);
-        if (generation && dispatchBudget is not null) await dispatchBudget.ReserveAsync(ct);
+        if (deepTutorBudgetAction is not null && dispatchBudget is not null)
+            await dispatchBudget.ReserveDeepTutorAsync(deepTutorBudgetAction, isCandidate, ct);
+        else if (generation && dispatchBudget is not null)
+            await dispatchBudget.ReserveAsync(ct);
         var response = await SendOnceAsync(makeContent, method, path, ct, generation);
         if ((int)response.StatusCode == 401 && HasCredentials())
         {
             response.Dispose();
             await EnsureSessionAsync(ct, force: true);
-            if (generation && dispatchBudget is not null) await dispatchBudget.ReserveAsync(ct);
+            if (deepTutorBudgetAction is not null && dispatchBudget is not null)
+                await dispatchBudget.ReserveDeepTutorAsync(deepTutorBudgetAction, isCandidate, ct);
+            else if (generation && dispatchBudget is not null)
+                await dispatchBudget.ReserveAsync(ct);
             response = await SendOnceAsync(makeContent, method, path, ct, generation);
         }
         return response;

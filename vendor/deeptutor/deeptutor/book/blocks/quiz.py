@@ -264,12 +264,27 @@ class QuizGenerator(BlockGenerator):
             }
             for idx, q in enumerate(orig_questions)
         ]
-        orig_json = json.dumps({"questions": editable}, ensure_ascii=False)
+        allow_bridge_edit = bool(ctx.block.params.get("_allow_bridge_edit"))
+        adjacent_outline = ctx.block.params.get("_adjacent_outline") if allow_bridge_edit else None
+        orig_json_obj: dict[str, Any] = {"questions": editable}
+        bridge_rule = ""
+        bridge_schema = ""
+        if allow_bridge_edit:
+            orig_json_obj["bridge_text"] = str(original_payload.get("bridge_text") or "")
+            bridge_schema = ', "bridge_text": string'
+            bridge_rule = (
+                "5. Because bridge_text is explicitly targeted, you may revise ONLY bridge_text "
+                "so it accurately describes the transition between the actual previous and next blocks "
+                f"(adjacent outline: {json.dumps(adjacent_outline or {}, ensure_ascii=False)}). "
+                "Keep bridge_text non-assertive and do NOT introduce unsupported factual claims.\n"
+            )
+        orig_json = json.dumps(orig_json_obj, ensure_ascii=False)
         system_prompt = (
             "You are performing a surgical academic repair on an existing quiz block. "
             "Output STRICT JSON: {\"questions\": [{\"index\": int, \"question_id\": string, "
             "\"question\": string, \"question_type\": string, \"options\": object, "
-            "\"correct_answer\": string|boolean|number|array|object, \"explanation\": string}]}. "
+            "\"correct_answer\": string|boolean|number|array|object, \"explanation\": string}]"
+            f"{bridge_schema}}}. "
             "RULES:\n"
             "1. Make the SMALLEST localized correction needed to satisfy the recovery constraint "
             "(for example removing a stray typo token or foreign-script word inside an explanation).\n"
@@ -277,8 +292,10 @@ class QuizGenerator(BlockGenerator):
             "mathematical formula, number, and unrelated explanation VERBATIM. Do NOT rewrite, "
             "paraphrase, reorder, delete, or add questions.\n"
             "3. Never change correct_answer or options unless the recovery constraint explicitly "
-            "identifies a mathematical error in that answer or option.\n"
-            "4. If the existing quiz already satisfies the recovery constraint, return it unchanged."
+            "identifies a mathematical/factual error, missing required criterion, duplicate answer/explanation, "
+            "or an unresolved pipeline placeholder (such as [source-id]) in that answer or option.\n"
+            "4. If the existing quiz already satisfies the recovery constraint, return it unchanged.\n"
+            f"{bridge_rule}"
         )
         user_prompt = (
             f"[Recovery constraint]\n{recovery_hint}\n\n"
@@ -343,6 +360,10 @@ class QuizGenerator(BlockGenerator):
             )
         merged = copy.deepcopy(original_payload)
         merged["questions"] = merged_questions
+        if allow_bridge_edit:
+            new_bridge = str(data.get("bridge_text") or "").strip() if isinstance(data, dict) else ""
+            if new_bridge:
+                merged["bridge_text"] = new_bridge
         return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving"}
 
     @staticmethod

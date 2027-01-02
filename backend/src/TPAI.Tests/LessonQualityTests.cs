@@ -455,6 +455,7 @@ public class LessonQualityTests
     [Theory]
     [InlineData("Xét phương trình x² - 7x + 10 = 0. Ta có Δ = 9 > 0 nên phương trình có hai nghiệm phân biệt x₁ = 2, x₂ = 5. Kiểm tra tổng và tích theo Vi-ét.", false)]
     [InlineData("Giải phương trình \\(x^2-7x+10=0\\). Phân tích: \\((x-2)(x-5)=0\\). Vậy \\(x=2\\) hoặc \\(x=5\\). Theo Vi-ét: tổng bằng 7, tích bằng 10.", false)]
+    [InlineData("Phân tích: \\(x^2-7x+10=(x-2)(x-5)=0\\). Vậy hai nghiệm là $2$ và $5$. Tổng hai nghiệm bằng $7$, tích bằng $10$, phù hợp với hệ thức Vi-ét.", false)]
     [InlineData("Với phương trình bậc hai, tìm nghiệm trước, sau đó kiểm tra tổng và tích theo Vi-ét.", false)]
     [InlineData("Với ax² + bx + c = 0, nhớ x₁ + x₂ = -b/a, x₁x₂ = c/a khi a ≠ 0.", true)]
     [InlineData("Với phương trình x² + bx + c = 0, theo Vi-ét: tổng hai nghiệm bằng -b.", true)]
@@ -487,6 +488,7 @@ public class LessonQualityTests
     public void Units_and_foreign_script_regressions_are_preserved()
     {
         Assert.DoesNotContain(LessonQuality.Check("Giá vở 15 nghìn đồng, giá vé 60.000 đồng.", [], true).Issues, i => i.Code == "UNITS");
+        Assert.DoesNotContain(LessonQuality.Check("Chú ý đơn vị: nghiệm 15 theo đơn vị nghìn đồng nghĩa là 15.000 đồng, không phải 15 đồng.", [], true).Issues, i => i.Code == "UNITS");
         Assert.Contains(LessonQuality.Check("Ta được 15 nghìn đồng = 15 đồng", [], true).Issues, i => i.Code == "UNITS");
         Assert.Contains(LessonQuality.Check("Kết quả = 2. તેથી đáp án là 2.", [], true).Issues, i => i.Code == "FOREIGN_SCRIPT" && i.Severity == "REVIEW");
     }

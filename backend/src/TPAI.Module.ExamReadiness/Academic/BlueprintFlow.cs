@@ -39,6 +39,8 @@ public static class BlueprintFlow
     {
         public bool CoverageOnly { get; init; }
         public bool ClaimOnly { get; init; }
+        public bool RepairOnly { get; init; }
+        public string[]? BlockIds { get; init; }
     }
 
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AcademicValidationGates = new();
@@ -376,8 +378,13 @@ public static class BlueprintFlow
         var suppliedKey = body.IdempotencyKey?.Trim();
         if (suppliedKey is { Length: > 80 } || suppliedKey?.Any(char.IsControl) == true)
             return Validation("Mã idempotent không hợp lệ.");
-        if (body.CoverageOnly && body.ClaimOnly)
-            return Validation("Không thể kết hợp coverageOnly và claimOnly.");
+        if ((body.CoverageOnly ? 1 : 0) + (body.ClaimOnly ? 1 : 0) + (body.RepairOnly ? 1 : 0) > 1)
+            return Validation("Không thể kết hợp coverageOnly, claimOnly và repairOnly.");
+        if (body.BlockIds is { Length: > 0 } && !body.RepairOnly)
+            return Validation("blockIds chỉ được phép dùng cùng repairOnly.");
+        if (body.BlockIds is { Length: > 20 } ||
+            body.BlockIds?.Any(bid => string.IsNullOrWhiteSpace(bid) || bid.Length > 64 || bid.Any(char.IsControl)) == true)
+            return Validation("Danh sách blockIds không hợp lệ.");
 
         var gate = AcademicValidationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(0, ct))
@@ -390,7 +397,7 @@ public static class BlueprintFlow
                 return Conflict("Hồ sơ đã duyệt hoặc xuất bản, không thể kiểm định lại.");
 
             var key = AcademicValidationResumeKey(id, actor, body.Revision, suppliedKey, active.History) +
-                (body.CoverageOnly ? ":coverage-only" : body.ClaimOnly ? ":claim-only" : "");
+                (body.CoverageOnly ? ":coverage-only" : body.ClaimOnly ? ":claim-only" : body.RepairOnly ? ":repair-only" : "");
             var existingJobs = await staging.ListJobsAsync(ct, requireComplete: true);
             var priorJob = existingJobs.FirstOrDefault(j =>
                 j.CreatedBy == actor &&
@@ -414,7 +421,11 @@ public static class BlueprintFlow
                 var reviewLessons = IncludePendingValidationDiagnostics(preLessons, existingJobs, id, actor, active.Revision, active.History);
                 var review = BlueprintReviewPolicy.Build(reviewLessons, ruleEvidence, school.Name, school.ProvinceCode,
                     active.AcademicYear, staging.ProvenanceV2);
-                if (!review.CanResumeValidation)
+                var hasStaleClaimContext = body.ClaimOnly &&
+                    h.RequestServices.GetRequiredService<AcademicAutoValidator>().HasStaleClaimContext(preLessons);
+                var hasEligibleRepair = body.RepairOnly &&
+                    h.RequestServices.GetRequiredService<AcademicAutoValidator>().HasEligibleRepair(preLessons, body.BlockIds);
+                if (!review.CanResumeValidation && !hasStaleClaimContext && !hasEligibleRepair)
                 {
                     if (review.TechnicalFailures.Length == 0)
                     {
@@ -503,7 +514,7 @@ public static class BlueprintFlow
             try
             {
                 validated = await validator.ValidateAsync(starting, ct,
-                    body.CoverageOnly || body.ClaimOnly ? null : ai, verifyCoverage: !body.ClaimOnly,
+                    body.CoverageOnly || body.ClaimOnly ? null : ai, verifyCoverage: !body.ClaimOnly && !body.RepairOnly,
                     checkpoint: async (snapshot, _) =>
                     {
                         job.AcademicValidationCheckpointLessons = snapshot;
@@ -522,7 +533,8 @@ public static class BlueprintFlow
                             throw;
                         }
                     },
-                    coverageOnly: body.CoverageOnly, claimOnly: body.ClaimOnly);
+                    coverageOnly: body.CoverageOnly, claimOnly: body.ClaimOnly,
+                    repairOnly: body.RepairOnly, repairBlockIds: body.BlockIds);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -584,8 +596,26 @@ public static class BlueprintFlow
             job.AcademicValidationResultHistoryHash = AcademicAutoValidator.Hash(json);
             await staging.SaveJobAsync(job, CancellationToken.None);
 
-            var count = await db.Database.ExecuteSqlAsync(
-                $"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND ApprovedAt IS NULL AND PublishedAt IS NULL AND DATALENGTH(History)=DATALENGTH({active.History}) AND CONVERT(varbinary(max),History)=CONVERT(varbinary(max),{active.History})", ct);
+            var previousTimeout = db.Database.GetCommandTimeout();
+            int count;
+            try
+            {
+                db.Database.SetCommandTimeout(120);
+                count = await db.Database.ExecuteSqlAsync(
+                    $"UPDATE dbo.academic_flows SET History={json},Revision=Revision+1 WHERE Id={id} AND OwnerId={actor} AND Revision={body.Revision} AND ApprovedAt IS NULL AND PublishedAt IS NULL AND DATALENGTH(History)=DATALENGTH({active.History}) AND CONVERT(varbinary(max),History)=CONVERT(varbinary(max),{active.History})", ct);
+            }
+            catch (Exception)
+            {
+                job.Status = "FAILED";
+                job.AcademicValidationStatus = "INTERRUPTED";
+                job.LastError = "Lỗi lưu lịch sử kiểm định vào cơ sở dữ liệu; có thể tiếp tục với cùng khóa idempotency.";
+                await staging.SaveJobAsync(job, CancellationToken.None);
+                throw;
+            }
+            finally
+            {
+                db.Database.SetCommandTimeout(previousTimeout);
+            }
             if (count != 1)
             {
                 job.Status = "FAILED";

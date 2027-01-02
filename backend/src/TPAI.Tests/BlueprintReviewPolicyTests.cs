@@ -42,6 +42,19 @@ public sealed class BlueprintReviewPolicyTests
         new(blockId, text, machine, decision, sourceId, null, null, null, null, null, null)
         { Origin = origin };
 
+    private static BlueprintLesson WithVerifiedClaim(BlueprintLesson lesson)
+    {
+        var block = Assert.Single(lesson.Blocks, b => !string.IsNullOrWhiteSpace(b.Text));
+        var manifest = SourceCoverageManifest.BuildFromPages([block.Text], lesson.Hash,
+            sourceId: lesson.SourceId.ToString("D"), bookId: lesson.Book);
+        lesson = lesson with { SourceManifest = manifest, SourceCoverageManifestHash = manifest.ManifestHash };
+        var item = Assert.Single(manifest.Items);
+        var claim = AcademicAutoValidator.Apply(lesson, Assert.Single(BlueprintBook.ClaimsForReview(lesson)), block,
+            new("supported", "SOURCE_EXACT", "Fixture verifier checked the complete claim.",
+                [new(item.ItemId, item.PdfPage, block.Text.Trim())]), "fixture");
+        return lesson with { ClaimEvidence = [claim] };
+    }
+
     [Fact]
     public void FormulaAndGeneratedPageIdAreNotSourceReferences()
     {
@@ -61,31 +74,31 @@ public sealed class BlueprintReviewPolicyTests
     public void Quality_note_does_not_require_reapproving_exact_claims_or_clear_unknown_claims()
     {
         var text = string.Concat(Enumerable.Repeat("Hàm số bậc hai có dạng y = ax² với a ≠ 0. ", 5));
-        var lesson = Lesson([TextBlock("b1", text)], matches: [new SourceMatch("b1", 3, text)])
-            with { SchemaVersion = 1, TaxonomyStatus = "PROPOSED" };
+        var lesson = WithVerifiedClaim(Lesson([TextBlock("b1", text)], matches: [new SourceMatch("b1", 3, text)])
+            with { SchemaVersion = 1, TaxonomyStatus = "PROPOSED" });
         var edit = lesson with { ReviewNote = "Đã đối chiếu mục hàm số trang 3." };
         var result = BlueprintBook.Merge([lesson], [edit], ManagerId).Single();
         Assert.Equal(ManagerId, result.Resolution?.Reviewer);
         Assert.Equal("PROPOSED", result.TaxonomyStatus);
         Assert.Null(BlueprintBook.ClaimsForReview(result).Single().ReviewedBy);
-        var unknown = lesson with { Matches = [] };
+        var unknown = lesson with { Matches = [], ClaimEvidence = [] };
         Assert.Throws<AcademicValidationException>(() =>
             BlueprintBook.Merge([unknown], [unknown with { ReviewNote = edit.ReviewNote }], ManagerId));
     }
 
     [Fact]
-    public void ExactSourceTextIsAutomaticallyCheckedWithoutHumanRecord()
+    public void ExactSourceTextStillRequiresIndependentAcademicVerification()
     {
         var text = "Hàm số bậc hai có dạng y = ax² với a ≠ 0 được dùng làm ví dụ.";
         var lesson = Lesson([TextBlock("b1", text)],
             matches: [new SourceMatch("b1", 42, text)]);
-        // Claim text is rebuilt from the block; the verbatim snippet pointer applies.
+        // A verbatim source match establishes provenance, not academic correctness.
         var claim = BlueprintBook.ClaimsForReview(lesson).Single();
         Assert.Equal("SOURCE_EXACT", claim.Origin);
-        Assert.True(BlueprintReviewPolicy.IsAutoCheckedClaim(claim));
+        Assert.False(BlueprintReviewPolicy.IsAutoCheckedClaim(claim));
         var summary = BlueprintReviewPolicy.Build([lesson], NoRegulation(), "Trường A", "01", 2027);
-        Assert.Equal(1, summary.ClaimAutoChecked);
-        Assert.Equal(0, summary.ClaimNeedsReview);
+        Assert.Equal(0, summary.ClaimAutoChecked);
+        Assert.Equal(1, summary.ClaimNeedsReview);
     }
 
     [Fact]
@@ -156,8 +169,8 @@ public sealed class BlueprintReviewPolicyTests
     public void SharedSourceAcrossLessonsCountsReferencesOnceButChecksRemainDistinct()
     {
         var snippet = "Đoạn nguồn chung dùng cho hai bài học khác nhau trong kiểm thử.";
-        var lesson1 = Lesson([TextBlock("b1", snippet)], matches: [new SourceMatch("b1", 5, snippet)], citation: snippet);
-        var lesson2 = Lesson([TextBlock("b1", snippet)], matches: [new SourceMatch("b1", 5, snippet)], citation: snippet);
+        var lesson1 = WithVerifiedClaim(Lesson([TextBlock("b1", snippet)], matches: [new SourceMatch("b1", 5, snippet)], citation: snippet));
+        var lesson2 = WithVerifiedClaim(Lesson([TextBlock("b1", snippet)], matches: [new SourceMatch("b1", 5, snippet)], citation: snippet));
         var summary = BlueprintReviewPolicy.Build([lesson1, lesson2], NoRegulation(), "Trường A", "01", 2027);
         Assert.Equal(1, summary.UniqueReferenceCount);
         Assert.Equal(2, summary.CitationTotal);
@@ -172,7 +185,7 @@ public sealed class BlueprintReviewPolicyTests
     public void Pending_checkpoint_diagnostics_block_the_same_server_readiness_policy(bool publish)
     {
         var text = "Đoạn nguồn chung dùng để kiểm thử trạng thái kiểm định chưa hoàn tất.";
-        var lesson = Lesson([TextBlock("b1", text)], matches: [new SourceMatch("b1", 5, text)], citation: text);
+        var lesson = WithVerifiedClaim(Lesson([TextBlock("b1", text)], matches: [new SourceMatch("b1", 5, text)], citation: text));
         var flow = Guid.NewGuid();
         var owner = Guid.NewGuid();
         var history = BlueprintHistory.Write([new BlueprintRevision("base", [lesson])]);
@@ -365,14 +378,14 @@ public sealed class BlueprintReviewPolicyTests
     public void AcceptedCitationBlocksPublishButNotApproval()
     {
         var text = "Nội dung học tập thông thường về parabol và đồ thị hàm số.";
-        var lesson = Lesson([TextBlock("b1", text)],
+        var lesson = WithVerifiedClaim(Lesson([TextBlock("b1", text)],
             reviews:
             [
                 new BlueprintCitationEvidence("Tài liệu nội bộ", "ACCEPTED_UNRESOLVED", null,
                     ManagerId, ReviewedAt, "Không có bản gốc để đối chiếu.")
             ],
             citation: "Tài liệu nội bộ",
-            matches: [new SourceMatch("b1", 4, text)]);
+            matches: [new SourceMatch("b1", 4, text)]));
         BlueprintReviewPolicy.RequireReady([lesson], NoRegulation(), "Trường A", "01", 2027, publish: false);
         Assert.Throws<AcademicValidationException>(() =>
             BlueprintReviewPolicy.RequireReady([lesson], NoRegulation(), "Trường A", "01", 2027, publish: true));
@@ -473,6 +486,7 @@ public sealed class BlueprintReviewPolicyTests
             Skill = "Hàm số y = ax²",
             SkillProposals = [new BlueprintSkillProposal("Hàm số y = ax²", ["Tính giá trị hàm số y = ax² tại các giá trị x cho trước."])]
         };
+        baseLesson = WithVerifiedClaim(baseLesson);
         var optionalSummary = BlueprintReviewPolicy.Build([baseLesson], NoRegulation(), "Trường A", "01", 2027);
         Assert.True(optionalSummary.CanApprove);
         Assert.Single(optionalSummary.FunctionalRestrictions, r => !r.Blocking);

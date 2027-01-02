@@ -148,6 +148,7 @@ async def generate_bridge_text(
     previous_block_summary: str,
     next_block_hint: str,
     language: str,
+    target_block_summary: str = "",
 ) -> str:
     """Produce 1-2 short Markdown sentences that bridge two adjacent blocks.
 
@@ -157,11 +158,15 @@ async def generate_bridge_text(
     """
     prompts = load_book_prompts("text", language)
     none_label = _none_label(language)
-    user_prompt = get_book_prompt(prompts, "bridge_user_template").format(
+    template = get_book_prompt(prompts, "bridge_user_template")
+    fmt_kwargs = dict(
         chapter_title=chapter_title,
         previous_block_summary=previous_block_summary or none_label,
         next_block_hint=next_block_hint or none_label,
     )
+    if "{target_block_summary}" in template:
+        fmt_kwargs["target_block_summary"] = target_block_summary or none_label
+    user_prompt = template.format(**fmt_kwargs)
     body = await llm_text(
         user_prompt=user_prompt,
         system_prompt=get_book_prompt(prompts, "bridge_system"),
