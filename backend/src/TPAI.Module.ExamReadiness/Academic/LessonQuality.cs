@@ -48,7 +48,7 @@ public static class LessonQuality
             }
             // Structurally valid quizzes still need independent answer
             // verification, resolved through the block's claim evidence
-            // (automatic exact-source check or a recorded human exception).
+            // (a bound independent machine verdict or a recorded human exception).
             var quizClaim = quizClaims.FirstOrDefault(c => c.BlockId == block.Id);
             var quizResolved = quizClaim is not null
                 && (BlueprintReviewPolicy.IsAutoCheckedClaim(quizClaim)
@@ -179,7 +179,7 @@ public static class LessonQuality
                 Add("OFFICIAL_SOURCE","Cần văn bản chính thức","REVIEW");
             if (Regex.IsMatch(text, @"(?i)(sai rồi|đính chính|sửa lại|thực ra|đáp án sai)"))
                 Add("CONTRADICTION","Đọc lại phần lời giải và đính chính", "REVIEW");
-            if (Regex.IsMatch(text, @"(?i)(?:nghìn|ngàn)\s*đồng.{0,120}(?<![.,\d])\d{1,3}\s*đồng\b"))
+            if (HasUnframedThousandDongUnitMismatch(text))
                 Add("UNITS","Kiểm tra hệ số nghìn đồng","REVIEW");
             var foreignMatch = Regex.Match(text, @"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0A80-\u0AFF\u0E00-\u0E7F\u4E00-\u9FFF\uAC00-\uD7AF]+");
             if (foreignMatch.Success)
@@ -318,12 +318,28 @@ public static class LessonQuality
         var hasExplicitNonZeroA = Regex.IsMatch(clean,
             @"(?i)(?<![\p{L}])a\s*(?:≠|!=|\\ne[q]?|khác)\s*0|(?<![\p{L}])a\s*=\s*-?(?:[1-9]\d*(?:[.,]\d+)?|0[.,]\d*[1-9]\d*)(?![\d.,])");
         var hasConcreteQuadratic = Regex.IsMatch(clean,
-            @"(?<![\p{L}\d])(?:[1-9]\d*(?:[.,]\d+)?\s*)?x(?:\^\{?2\}?|²)\s*[+-]\s*\d+\s*x\s*[+-]\s*\d+\s*=\s*0");
+            @"(?<![\p{L}\d])(?:[1-9]\d*(?:[.,]\d+)?\s*)?x(?:\^\{?2\}?|²)\s*[+-]\s*\d+\s*x\s*[+-]\s*\d+\s*=\s*(?:[^.;\n]{0,30}=\s*)?0");
         var hasGeneralQuadratic = Regex.IsMatch(clean, @"(?i)(?<![\p{L}])a\s*x(?:\^\{?2\}?|²)");
         var hasNonZeroA = hasExplicitNonZeroA || (hasConcreteQuadratic && !hasGeneralQuadratic);
         var hasRealRoots = Regex.IsMatch(clean,
-            @"(?i)(?:Δ|\\delta)\s*(?:≥|>=|\\ge[q]?)\s*0|(?:Δ|\\delta)\s*=\s*(?:0|[1-9]\d*(?:[.,]\d+)?)\s*(?:>|≥|>=)|(?<!(?:vô|không)\s)(?<!chưa\s+biết\s+có\s)\bcó\s+(?:hai\s+|2\s+|đúng\s+hai\s+)?nghiệm(?:\s+thực)?\b|\bhai\s+nghiệm\s+(?:là|phân\s+biệt|thực)\b|\bvậy\s+x\s*=\s*-?\d+(?:[.,]\d+)?\s*(?:hoặc|và|,|;)\s*x\s*=\s*-?\d+|\bx[₁1]\s*=\s*-?\d+(?:[.,]\d+)?\s*(?:,|;|và)\s*x[₂2]\s*=\s*-?\d+");
+            @"(?i)(?:Δ|\\delta)\s*(?:≥|>=|\\ge[q]?)\s*0|(?:Δ|\\delta)\s*=\s*(?:0|[1-9]\d*(?:[.,]\d+)?)\s*(?:>|≥|>=)|(?<!(?:vô|không)\s)(?<!chưa\s+biết\s+có\s)\bcó\s+(?:hai\s+|2\s+|đúng\s+hai\s+)?nghiệm(?:\s+thực)?\b|\bhai\s+nghiệm\s+(?:là|phân\s+biệt|thực)\b|\bvậy\s+(?:(?:x\s*=\s*-?\d+(?:[.,]\d+)?\s*(?:hoặc|và|,|;)\s*x\s*=\s*-?\d+)|(?:(?:có\s+)?(?:hai|2)\s+nghiệm(?:\s+thực)?(?:\s+phân\s+biệt)?\s+(?:là|gồm)\s+-?\d+(?:[.,]\d+)?\s*(?:và|,|;)\s*-?\d+))|\bx[₁1]\s*=\s*-?\d+(?:[.,]\d+)?\s*(?:,|;|và)\s*x[₂2]\s*=\s*-?\d+");
         return !hasNonZeroA || !hasRealRoots;
+    }
+
+    private static bool HasUnframedThousandDongUnitMismatch(string text)
+    {
+        foreach (Match match in Regex.Matches(text,
+                     @"(?i)(?:nghìn|ngàn)\s*đồng.{0,120}?(?<![.,\d])(\d{1,3}\s*đồng)\b"))
+        {
+            var amountIndex = match.Groups[1].Index;
+            var windowStart = Math.Max(0, amountIndex - 48);
+            var prefix = text[windowStart..amountIndex];
+            if (Regex.IsMatch(prefix,
+                    @"(?i)(?:không\s+phải|khác\s+với|không\s+được\s+viết|không\s+ghi\s+thành|nhầm\s+thành|thay\s+vì|tránh\s+viết|đừng\s+viết|dễ\s+sai|sai\s+khi\s+viết)\s*$"))
+                continue;
+            return true;
+        }
+        return false;
     }
 
     private static bool IsSkillNamingConventionOnly(string skill, BlueprintSkillProposal[]? skillProposals)

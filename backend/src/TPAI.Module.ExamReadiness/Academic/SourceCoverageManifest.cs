@@ -29,6 +29,7 @@ public sealed record SourceManifestItem(
     public DateTime? ReviewedAt { get; init; }
     public string? ReviewNote { get; init; }
     public MachineCoverageVerification? MachineVerification { get; init; }
+    public CoverageVerificationDiagnostic? LastDiagnostic { get; init; }
 }
 
 public sealed record SourceExtractedLine(int PdfPage, string Text, SourceSpan[]? Spans = null);
@@ -64,6 +65,10 @@ public sealed class SourceCoverageManifest
         [Covered, Partial, Missing, Transformed, NotVerifiable, IntentionallyExcluded];
     public static readonly string[] ContentTypes =
         ["OBJECTIVE", "CONCEPT", "DEFINITION", "THEOREM", "EXAMPLE", "EXERCISE", "ANSWER", "TABLE", "FIGURE", "EQUATION"];
+    private static readonly HashSet<string> ObjectivePhraseStopWords = new(StringComparer.Ordinal)
+    {
+        "và", "có", "là", "được", "các", "một", "này", "đến", "trong", "về", "cho", "khi", "từ", "với", "theo"
+    };
 
     public string ManifestVersion { get; set; } = CurrentVersion;
     public string SourceHash { get; set; } = "";
@@ -414,8 +419,18 @@ public sealed class SourceCoverageManifest
             }
         }
         // Numbers with units (including units inside equations such as U = 8 V, R = 40 Ω).
+        // Preserve case for single-letter electrical/SI units (A, V, W, J, N) so algebraic
+        // terms like "2a" in "-b/(2a)" and clock literals like "8:00 a.m." are never tagged
+        // as physical units.
+        var casePreserved = (text ?? "").Normalize(NormalizationForm.FormC)
+            .Replace("Ω", "ohm", StringComparison.Ordinal)
+            .Replace("ω", "ohm", StringComparison.Ordinal);
+        casePreserved = Regex.Replace(casePreserved, @"(?<=\d),(?=\d)", ".");
+        foreach (Match match in Regex.Matches(casePreserved,
+                     @"(?<![A-Za-z0-9:])(\d+(?:\.\d+)?)\s*(A|V|W|J|N)\b(?![.]m\b)"))
+            tokens.Add("UNIT:" + match.Groups[1].Value + ":" + match.Groups[2].Value.ToLowerInvariant());
         foreach (Match match in Regex.Matches(normalized,
-                     @"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*(kWh|kW|kVND|A|V|ohm|W|J|N|m|cm|mm|km|kg|g|s|h|mol|Pa|Hz|°C|đồng|nghìn đồng|đ)\b",
+                     @"(?<![A-Za-z0-9:])(\d+(?:\.\d+)?)\s*(kWh|kW|kVND|ohm|m|cm|mm|km|kg|g|s|h|mol|Pa|Hz|°C|đồng|nghìn đồng|đ)\b",
                      RegexOptions.IgnoreCase))
             tokens.Add("UNIT:" + match.Groups[1].Value + ":" + match.Groups[2].Value.ToLowerInvariant());
         foreach (Match match in Regex.Matches(normalized, @"\\(?:frac|sqrt|Delta|sum)\b"))
@@ -477,14 +492,34 @@ public sealed class SourceCoverageManifest
                 .Where(shingle => shingle.Length >= 10).Distinct().ToArray();
             var partial = exact.Length > 0 ? [] : blocks.Where(block =>
                 shingles.Any(shingle => block.CompactText.Contains(shingle, StringComparison.Ordinal))).ToArray();
+            var objectivePhrases = item.ContentType == "OBJECTIVE" ? ObjectivePhrases(item.RawText) : [];
+            var objectiveCandidates = objectivePhrases.Length == 0 ? [] : blocks.Where(block =>
+                objectivePhrases.Any(phrase => block.CompactText.Contains(phrase, StringComparison.Ordinal))).ToArray();
+            var answerPairs = item.ContentType == "ANSWER" ? AnswerEntryPairs(item.RawText) : [];
+            var answerCandidates = answerPairs.Length == 0 ? [] : blocks.Where(block =>
+                answerPairs.Any(pair =>
+                    Regex.IsMatch(block.Text, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(pair.Label)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase) &&
+                    block.CompactText.Contains(Compact(pair.Answer), StringComparison.Ordinal))).ToArray();
             // A page-bound source anchor can locate a transformed example, but is never proof
             // that the generated block actually teaches it.
             var anchored = blocks.Where(block => block.Anchors.Any(anchor => anchor.Page == item.PdfPage &&
                 (anchor.Snippet.Contains(excerpt, StringComparison.Ordinal) ||
                  excerpt.Length >= 20 && excerpt.Contains(anchor.Snippet, StringComparison.Ordinal))));
-            var candidates = (exact.Length > 0 ? exact : partial).Concat(anchored).DistinctBy(block => block.Key).ToArray();
-            var combined = CompactMath(string.Join("\n", candidates.Select(block => block.Text)));
-            var missing = item.ProtectedTokens.Where(token => !TokenPresent(token, combined, candidates)).ToArray();
+            var primaryCandidates = (exact.Length > 0 ? exact : partial).Concat(anchored)
+                .DistinctBy(block => block.Key).ToArray();
+            var candidates = primaryCandidates.Concat(objectiveCandidates).Concat(answerCandidates)
+                .DistinctBy(block => block.Key).ToArray();
+            if (primaryCandidates.Length == 0 && (objectiveCandidates.Length > 0 || answerCandidates.Length > 0))
+                return item with
+                {
+                    // A phrase or labelled sub-answer match helps locate composite coverage
+                    // candidates, but cannot establish complete instructional coverage.
+                    State = Partial,
+                    CoveredByBlockIds = candidates.Select(block => block.Key).ToArray(),
+                    MissingProtectedTokens = []
+                };
+            var combined = CompactMath(string.Join("\n", primaryCandidates.Select(block => block.Text)));
+            var missing = item.ProtectedTokens.Where(token => !TokenPresent(token, combined, primaryCandidates)).ToArray();
             if (candidates.Length == 0)
             {
                 if (missing.Length > 0 && item.ProtectedTokens.Length > 0)
@@ -544,6 +579,32 @@ public sealed class SourceCoverageManifest
             RegexOptions.IgnoreCase);
         normalized = Regex.Replace(normalized, @"\\omega\b", "ohm", RegexOptions.IgnoreCase);
         return Regex.Replace(normalized, @"(?<=\d)\{,\}(?=\d)", ".");
+    }
+
+    internal static (string Label, string Answer)[] AnswerEntryPairs(string rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return [];
+        var pairs = new List<(string Label, string Answer)>();
+        foreach (Match m in Regex.Matches(rawText, @"(?<![\p{L}\p{N}])([A-Z]\d+|\d+[.)]):\s*([^\r\n.;]{2,40})"))
+        {
+            var label = m.Groups[1].Value.Trim().TrimEnd('.', ')');
+            var answer = m.Groups[2].Value.Trim();
+            if (label.Length >= 1 && Compact(answer).Length >= 3)
+                pairs.Add((label, answer));
+        }
+        return pairs.Distinct().ToArray();
+    }
+
+    private static string[] ObjectivePhrases(string text)
+    {
+        var objective = Regex.Replace(NormalizeText(text), @"^(?:mục tiêu|objective)\s*[:\-]?\s*", "");
+        var words = Regex.Matches(objective, @"[\p{L}\p{N}]{2,}").Select(match => match.Value).ToArray();
+        return Enumerable.Range(0, Math.Max(0, words.Length - 1))
+            .Where(index => !ObjectivePhraseStopWords.Contains(words[index]) &&
+                !ObjectivePhraseStopWords.Contains(words[index + 1]))
+            .Select(index => Compact(words[index] + " " + words[index + 1]))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
     }
 
     private static bool TokenPresent(string token, string combinedMath, EvalBlock[] candidates)

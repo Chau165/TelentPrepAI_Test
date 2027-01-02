@@ -454,6 +454,58 @@ class BookCompiler:
 
     # ── Bridge text attachment ─────────────────────────────────────────
 
+    @staticmethod
+    def _summarize_block_for_bridge(block: Block | None, chapter_title: str) -> str:
+        """Build a compact, truthful summary of an actual generated block for bridge grounding."""
+        if block is None:
+            return "(none)"
+        btype = block.type.value
+        payload = block.payload if isinstance(block.payload, dict) else {}
+        parts: list[str] = []
+        if btype == "figure":
+            parts.append("[INTERNAL FIGURE — NOT an original PDF figure]")
+            desc = str(payload.get("description") or payload.get("caption") or "").strip()
+            if desc:
+                parts.append(desc[:140])
+        elif btype == "interactive":
+            parts.append("[INTERNAL INTERACTIVE]")
+            title = str(payload.get("title") or payload.get("description") or "").strip()
+            if title:
+                parts.append(title[:140])
+        elif btype == "quiz":
+            qs = [q.get("question") for q in (payload.get("questions") or []) if isinstance(q, dict) and q.get("question")]
+            parts.append(f"quiz ({len(qs)} question(s))")
+            if qs:
+                parts.append(str(qs[0]).strip()[:120])
+        elif btype == "flash_cards":
+            cards = [c.get("front") for c in (payload.get("cards") or []) if isinstance(c, dict) and c.get("front")]
+            parts.append(f"flash_cards ({len(cards)} card(s))")
+            if cards:
+                parts.append(str(cards[0]).strip()[:120])
+        elif btype == "callout":
+            body = str(payload.get("body") or "").strip().replace("\n", " ")
+            parts.append(str(payload.get("label") or "callout"))
+            if body:
+                parts.append(body[:140])
+        elif btype == "section":
+            headings = [
+                str(s.get("heading") or "").strip()
+                for s in (payload.get("subsections") or [])
+                if isinstance(s, dict) and s.get("heading")
+            ]
+            if headings:
+                parts.append("; ".join(headings[:3])[:140])
+            else:
+                intro = str(payload.get("intro") or "").strip().replace("\n", " ")
+                if intro:
+                    parts.append(intro[:140])
+        else:
+            body = str(payload.get("body") or payload.get("text") or "").strip().replace("\n", " ")
+            if body:
+                parts.append(body[:140])
+        detail = " — ".join(p for p in parts if p)
+        return f"{btype} block ({detail})" if detail else f"{btype} block on {chapter_title}"
+
     async def attach_bridge_text(
         self,
         block: Block,
@@ -472,13 +524,15 @@ class BookCompiler:
             block.payload.pop("bridge_text", None)
             return
 
-        previous_summary = f"{previous_block.type.value} block on {chapter.title}"
+        previous_summary = self._summarize_block_for_bridge(previous_block, chapter.title)
+        target_summary = self._summarize_block_for_bridge(block, chapter.title)
         try:
             text = await generate_bridge_text(
                 chapter_title=chapter.title,
                 previous_block_summary=previous_summary,
                 next_block_hint=hint,
                 language=language,
+                target_block_summary=target_summary,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"bridge_text generation failed: {exc}")

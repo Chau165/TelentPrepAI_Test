@@ -13,6 +13,7 @@ the book engine can retry, instead of baking a broken figure into the book.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from decimal import Decimal
@@ -248,7 +249,7 @@ class FigureGenerator(BlockGenerator):
         if (
             recovery_hint
             and isinstance(original_payload, dict)
-            and str(original_payload.get("render_type") or "") == "svg"
+            and str(original_payload.get("render_type") or "") in {"svg", "mermaid"}
             and isinstance(original_payload.get("code"), dict)
             and str(original_payload["code"].get("content") or "").strip()
         ):
@@ -432,18 +433,112 @@ class FigureGenerator(BlockGenerator):
         )
         return _strip_outer_fence(str((data or {}).get("svg") or "")) if isinstance(data, dict) else ""
 
+    @staticmethod
+    def _mermaid_syntax_error(code: str) -> str | None:
+        text = (code or "").strip()
+        if not text or len(text) > 64000:
+            return "empty_or_oversized_mermaid"
+        if re.search(r"(?i)<script|javascript:|onerror\s*=|onload\s*=|onclick\s*=|data:text/html", text):
+            return "unsafe_mermaid_content"
+        if not re.match(r"(?i)^(?:flowchart|graph)\s+(?:TD|TB|BT|RL|LR)\b", text):
+            return "missing_mermaid_header"
+        if re.search(r"(?m)--[->]\s*$|^\s*--[->]", text):
+            return "dangling_mermaid_edge"
+        stack: list[str] = []
+        pairs = {"]": "[", "}": "{", ")": "("}
+        in_quote = False
+        for i, ch in enumerate(text):
+            if ch == '"' and (i == 0 or text[i - 1] != "\\"):
+                in_quote = not in_quote
+                continue
+            if in_quote:
+                continue
+            if ch in "[{(":
+                stack.append(ch)
+            elif ch in "]})":
+                if not stack or stack.pop() != pairs[ch]:
+                    return "unbalanced_mermaid_bracket"
+        if in_quote:
+            return "unclosed_mermaid_quote"
+        if stack:
+            return "unbalanced_mermaid_bracket"
+        if not re.search(r"-->|--[^->\r\n]+-->", text):
+            return "no_directed_mermaid_edges"
+        return None
+
+    async def _repair_mermaid(
+        self,
+        ctx: BlockContext,
+        orig_mermaid: str,
+        description: str,
+        recovery_hint: str,
+    ) -> str:
+        """Ask the LLM for a surgical Mermaid repair preserving legitimate diagram content."""
+        from ._llm_writer import llm_json
+
+        orig_json = json.dumps({"description": description, "mermaid": orig_mermaid}, ensure_ascii=False)
+        system_prompt = (
+            "You are performing a surgical academic repair on an existing Mermaid flowchart diagram. "
+            "Output STRICT JSON: {\"mermaid\": \"flowchart TD\\n...\"}. "
+            "RULES:\n"
+            "1. Keep valid Mermaid flowchart/graph TD|TB|BT|RL|LR syntax. NEVER output SVG or HTML scripts.\n"
+            "2. Make the SMALLEST localized change needed to fix the academic logic/condition defect in the recovery constraint.\n"
+            "3. Preserve all valid educational labels, formulas, examples, style/classDef lines, and node meanings.\n"
+            "4. Quote any node label containing special characters or math symbols (=, <, >, ≠, ≥, ≤, /, (, ), ;, :). "
+            "Do NOT leave dangling edges or unbalanced brackets.\n"
+            "5. If the constraint mentions no real roots (Δ < 0 / Không có nghiệm thực), route it directly to finish/Kết thúc — never to substitute/check roots.\n"
+            "6. If the constraint mentions Viète/two roots or derived power formulas, explicitly add the required applicability condition (Δ ≥ 0 or điện trở ohmic / thuần trở)."
+        )
+        user_prompt = (
+            f"[Recovery constraint]\n{recovery_hint}\n\n"
+            f"[Authoritative original Mermaid diagram JSON]\n{orig_json}\n\n"
+            "Return JSON with the minimally corrected Mermaid code only."
+        )
+        data = await llm_json(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=min(3200, max(1400, int(len(orig_json) * 1.8))),
+            temperature=0.0,
+            language=ctx.language,
+            expected_key="mermaid",
+            reasoning_effort="none",
+        )
+        return _strip_outer_fence(str((data or {}).get("mermaid") or "")) if isinstance(data, dict) else ""
+
     async def _repair_preserving(
         self,
         ctx: BlockContext,
         original_payload: dict[str, Any],
         recovery_hint: str,
     ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
-        """Perform a surgical repair on an existing SVG figure to meet strict safe static rendering."""
+        """Perform a surgical repair on an existing SVG or Mermaid figure."""
         import copy
 
         from deeptutor.agents.visualize.utils import validate_visualization
 
         from ..integrity import interactive_safety
+
+        render_type = str(original_payload.get("render_type") or "svg")
+        if render_type == "mermaid":
+            orig_mermaid = str((original_payload.get("code") or {}).get("content") or "")
+            new_mermaid = await self._repair_mermaid(
+                ctx,
+                orig_mermaid,
+                str(original_payload.get("description") or ""),
+                recovery_hint,
+            )
+            if not new_mermaid:
+                raise GenerationFailure("LLM returned empty Mermaid during localized figure repair.")
+            err = self._mermaid_syntax_error(new_mermaid)
+            if err:
+                raise GenerationFailure(f"Localized Mermaid repair failed syntax validation: {err}")
+            safe, reasons = interactive_safety(new_mermaid, "mermaid")
+            if not safe:
+                raise GenerationFailure(f"Localized Mermaid repair failed safety validation: {'; '.join(reasons[:3])}")
+            merged = copy.deepcopy(original_payload)
+            merged["render_type"] = "mermaid"
+            merged["code"] = {"language": "mermaid", "content": new_mermaid}
+            return merged, list(ctx.block.source_anchors or []), {"recovery_mode": "localized_preserving_mermaid"}
 
         orig_svg = str((original_payload.get("code") or {}).get("content") or "")
         deterministic_svg = _symbolic_parabola_table(orig_svg)

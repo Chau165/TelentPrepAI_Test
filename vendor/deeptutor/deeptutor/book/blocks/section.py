@@ -472,12 +472,15 @@ class SectionGenerator(BlockGenerator):
     ) -> tuple[dict[str, Any], list[SourceAnchor], dict[str, Any]]:
         """Perform a single localized, content-preserving repair on an existing section."""
         original_subs = original_payload.get("subsections") or []
-        editable = {
+        allow_bridge_edit = bool(ctx.block.params.get("_allow_bridge_edit"))
+        adjacent_outline = ctx.block.params.get("_adjacent_outline") if allow_bridge_edit else None
+        editable: dict[str, Any] = {
             "intro": str(original_payload.get("intro") or ""),
             "subsections": [
                 {
                     "index": idx,
                     "heading": str(sub.get("heading") or ""),
+                    "focus": str(sub.get("focus") or ""),
                     "body": str(sub.get("body") or ""),
                 }
                 for idx, sub in enumerate(original_subs)
@@ -485,20 +488,37 @@ class SectionGenerator(BlockGenerator):
             ],
             "key_takeaway": str(original_payload.get("key_takeaway") or ""),
         }
+        bridge_schema = ""
+        bridge_rule = ""
+        if allow_bridge_edit:
+            editable["bridge_text"] = str(original_payload.get("bridge_text") or "")
+            bridge_schema = ', "bridge_text": string'
+            bridge_rule = (
+                "\n6. Because bridge_text is explicitly targeted, you may revise ONLY bridge_text "
+                "so it accurately describes the transition grounded in the actual section content and adjacent blocks "
+                f"(adjacent outline: {json.dumps(adjacent_outline or {}, ensure_ascii=False)}). "
+                "Keep intro, subsections, and key_takeaway VERBATIM and do NOT introduce unsupported factual claims."
+            )
         orig_json = json.dumps(editable, ensure_ascii=False)
         system_prompt = (
             "You are performing a surgical academic repair on an existing textbook section. "
             "Output STRICT JSON with keys: {\"intro\": string, \"subsections\": [{\"index\": int, "
-            "\"heading\": string, \"body\": string}], \"key_takeaway\": string}. "
+            f"\"heading\": string, \"body\": string}}], \"key_takeaway\": string{bridge_schema}}}. "
             "RULES:\n"
             "1. Make the SMALLEST localized addition or correction needed to satisfy the recovery constraint.\n"
             "2. Preserve EVERY existing valid sentence, formula, number, condition, worked example, "
             "table, ASCII figure, exercise, answer, heading, intro, and key_takeaway VERBATIM. "
             "Do NOT paraphrase, summarize, reorder, shorten, or delete existing valid teaching content.\n"
-            "3. Only replace text if the recovery constraint explicitly identifies a mathematical error or typo.\n"
+            "3. Only replace text if the recovery constraint explicitly identifies a mathematical error, typo, "
+            "or malformed equation/system containing prose (replace that malformed equation directly in place — "
+            "do NOT leave the broken system behind and do NOT append a duplicate example). "
+            "Preserve each subsection's target problem entities, variables, quantities, units, and focus exclusions; "
+            "NEVER substitute equations or numbers from a different or neighboring worked example in [Source evidence]. "
+            "Keep all LaTeX delimiters (\\[...\\], \\(...\\), \\begin{cases}...\\end{cases}) strictly balanced.\n"
             "4. Keep all original subsection indices in order. You may append a new subsection object only if "
             "the missing content cannot fit inline in an existing subsection.\n"
             "5. If the existing section already fully satisfies the recovery constraint, return it unchanged."
+            f"{bridge_rule}"
         )
         evidence_section = f"\n[Source evidence]\n{_clip(rag_context, 5000)}\n" if rag_context else ""
         user_prompt = (
@@ -572,6 +592,10 @@ class SectionGenerator(BlockGenerator):
             merged_subs.append(entry)
         merged_subs.extend(appended)
         merged["subsections"] = merged_subs
+        if allow_bridge_edit:
+            new_bridge = str(updated.get("bridge_text") or "").strip()
+            if new_bridge:
+                merged["bridge_text"] = new_bridge
 
         anchors = list(ctx.block.source_anchors or [])
         seen = {(a.kind, a.ref, a.chunk_id, a.item_id) for a in anchors}

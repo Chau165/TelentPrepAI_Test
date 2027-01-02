@@ -183,7 +183,11 @@ public static class BlueprintBook
                     ? [new ClaimReviewHistory(legacyReviewedAt, legacyReviewer, legacyDecision, prior.Note,
                         priorOrigin, priorVerification)]
                     : [];
-            return new BlueprintClaimEvidence(blockId, text.Trim(), prior?.MachineResult ?? "NOT_RUN", prior?.ReviewerDecision ?? "UNREVIEWED",
+            var machineResult = prior?.MachineResult ?? "NOT_RUN";
+            if (prior is not null && machineResult == "VERIFIED" &&
+                !AcademicAutoValidator.ClaimPolicyCompatible(lesson, block, prior))
+                machineResult = "INCONCLUSIVE";
+            return new BlueprintClaimEvidence(blockId, text.Trim(), machineResult, prior?.ReviewerDecision ?? "UNREVIEWED",
                 lesson.SourceId, prior?.SourceReference, prior?.SourcePage, prior?.SourceExcerpt,
                 prior?.ReviewedBy, prior?.ReviewedAt, prior?.Note)
             {

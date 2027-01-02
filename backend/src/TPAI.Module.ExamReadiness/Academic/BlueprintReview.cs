@@ -239,14 +239,8 @@ public static partial class BlueprintReviewPolicy
 
     public static bool IsAutoCheckedClaim(BlueprintClaimEvidence claim)
     {
-        if (claim.AcademicGateStatus == "VERIFIED") return true;
-        if (claim.MachineResult is "INCORRECT" or "INCONCLUSIVE") return false;
-        // Only whole-claim exact source text (SOURCE_EXACT is assigned solely
-        // when the entire claim text equals a manifest-verified source
-        // snippet) may pass automatically. A matching excerpt inside a
-        // paraphrase does not prove the whole claim correct.
-        return claim.Origin == "SOURCE_EXACT" && claim.EvidencePointers.Any(p =>
-                p.Kind is "PDF_PAGE" or "SOURCE_ANCHOR" or "LESSON_ANCHOR");
+        // A source match establishes neither correctness nor consistency in context.
+        return claim.AcademicGateStatus == "VERIFIED";
     }
 
     public static bool IsHumanResolvedClaim(BlueprintClaimEvidence claim) =>
@@ -271,9 +265,7 @@ public static partial class BlueprintReviewPolicy
                 "Còn lỗi chặn ở khối này: " + string.Join(", ", blockIssues.Where(i => i.Severity == "BLOCKER").Select(i => i.Code).Distinct().Take(4)) + ".");
         if (IsAutoCheckedClaim(claim))
             return (BlueprintReviewCategories.AutoChecked,
-                AcademicAutoValidator.ValidRecord(claim)
-                    ? "Đã xác minh độc lập nội dung với bằng chứng nguồn trong phạm vi kiểm tra; không phát hiện mâu thuẫn."
-                    : "Đã đối chiếu tự động với văn bản nguồn đúng nguyên văn trong phạm vi kiểm tra văn bản; không phát hiện mâu thuẫn.");
+                "Đã xác minh độc lập nội dung với bằng chứng nguồn trong phạm vi kiểm tra; không phát hiện mâu thuẫn.");
         if (IsHumanResolvedClaim(claim))
             return (BlueprintReviewCategories.Resolved, "Quản lý học thuật đã chấp nhận ngoại lệ có căn cứ và ghi chú riêng.");
         if (claim.ReviewerDecision is "INSUFFICIENT" or "NOT_VERIFIABLE")
@@ -419,6 +411,11 @@ public static partial class BlueprintReviewPolicy
                 .Where(d => d.IsTechnical && d.BlockId is { Length: > 0 })
                 .Select(d => d.BlockId!)
                 .ToHashSet(StringComparer.Ordinal);
+            var originalTechnicalBlockIds = classifiedDiagnostics
+                .Where(d => d.IsTechnical && d.BlockId is { Length: > 0 } &&
+                    !AcademicAutoValidator.IsCandidateRejectionDiagnostic(d.Raw))
+                .Select(d => d.BlockId!)
+                .ToHashSet(StringComparer.Ordinal);
             var rejectionByBlock = classifiedDiagnostics
                 .Where(d => !d.IsTechnical && d.BlockId is { Length: > 0 })
                 .GroupBy(d => d.BlockId!, StringComparer.Ordinal)
@@ -487,8 +484,8 @@ public static partial class BlueprintReviewPolicy
                 var block = lesson.Blocks.FirstOrDefault(b => b.Id == claim.BlockId);
                 if (claim.MachineResult != "INCORRECT" && claim.ReviewerDecision != "CONTRADICTED" &&
                     !AcademicAutoValidator.ValidRecord(claim) &&
-                    technicalBlockIds.Contains(claim.BlockId))
-                    continue; // A provider/transport/persistence failure is a system diagnostic, not a human academic decision.
+                    originalTechnicalBlockIds.Contains(claim.BlockId))
+                    continue; // A failure verifying the accepted original block is a system diagnostic; a rejected candidate must never mask it.
                 if (resumeReason is null && !technicalBlockIds.Contains(claim.BlockId) &&
                     !rejectionByBlock.ContainsKey(claim.BlockId))
                 {
@@ -624,10 +621,14 @@ public static partial class BlueprintReviewPolicy
                         AcademicAutoValidator.BoundTo(lesson, lesson.Blocks.FirstOrDefault(b => b.Id == claim.BlockId), claim) &&
                         claim.EvidencePointers.Any(p => p.Reference == item.ItemId && p.PdfPage == item.PdfPage))).ToArray();
                     var owner = related.Length == 1 ? related[0] : null;
+                    var diagNote = item.LastDiagnostic is { } diag
+                        ? $"Chẩn đoán bao phủ gần nhất ({diag.Category}/{diag.Outcome})" +
+                          (string.IsNullOrWhiteSpace(diag.Rationale) ? " — verifier không cung cấp giải thích." : $": {diag.Rationale}")
+                        : null;
                     exceptions.Add(new("SOURCE_COVERAGE", owner?.Id ?? Guid.Empty, owner?.Title ?? "", item.ItemId,
                         BlueprintReviewCategories.NeedsReview, $"Nghĩa vụ {item.ContentType}: {item.State}. Chưa xác lập đầy đủ độ phủ giảng dạy và tính đúng.",
                         SourceFile: first.File, PdfPage: item.PdfPage, Excerpt: item.RawText)
-                        { SourceId = source.Key, CandidateBlockIds = item.CoveredByBlockIds, Disposition = "ACADEMIC_DECISION" });
+                        { SourceId = source.Key, CandidateBlockIds = item.CoveredByBlockIds, Disposition = "ACADEMIC_DECISION", EvidenceNote = diagNote });
                     resumeReason ??= "Còn nghĩa vụ độ phủ nguồn chưa hoàn tất kiểm định bao phủ tự động.";
                 }
                 else if (!isRequiredObligation && item.MachineVerification is { } staleMv &&

@@ -15,6 +15,7 @@ public record CoverageItem(int? PdfPage, string Label, string Excerpt, string St
     public DateTime? ReviewedAt { get; init; }
     public string? ReviewNote { get; init; }
     public MachineCoverageVerification? MachineVerification { get; init; }
+    public CoverageVerificationDiagnostic? LastDiagnostic { get; init; }
 }
 public record SourceMatch(string BlockId, int PdfPage, string Snippet);
 

@@ -16,17 +16,29 @@ user_template: |
   Write 150-300 words of Markdown explanation.
 
 bridge_system: |
-  You are the Bridge / Transition writer of DeepTutor's BookEngine. Given a
-  short summary of the previous block and a hint about the next block, write
-  1-2 short Markdown sentences that smoothly carry the reader forward. Use a
+  You are the Bridge / Transition writer of DeepTutor's BookEngine. Given
+  summaries of the actual previous block and the actual target block, write
+  1-2 short Markdown sentences that smoothly introduce the target block. Use a
   plain, natural tone — like a connecting paragraph inside a textbook
   chapter. No headings, no bullet lists, no code fences, no JSON, and do not
   repeat the full chapter title. Return only the polished transition; do not
   include planning notes, word budgets, draft comments, or self-talk.
+  GROUNDING RULES:
+  - Describe ONLY what is actually present in the previous and target block
+    summaries; treat the planning hint as non-authoritative.
+  - Never promise topics, rules, spelling exceptions, checklists, or common
+    errors that are not explicitly listed in the target block summary.
+  - Never claim an internal figure or diagram is an original source figure or
+    proves mathematical/scientific correctness (avoid "from the figure above"
+    as factual proof).
+  - Never assert the learner has already practiced, observed, or compared
+    sample answers unless the previous block summary explicitly confirms it.
+  - Do not introduce new factual claims, formulas, units, or conditions.
 
 bridge_user_template: |
   Chapter: {chapter_title}
-  Previous block summary: {previous_block_summary}
-  Next block hint: {next_block_hint}
+  Actual previous block summary: {previous_block_summary}
+  Actual target block summary: {target_block_summary}
+  Non-authoritative planning hint: {next_block_hint}
 
-  Write 1-2 short Markdown sentences that bridge the two.
+  Write 1-2 short, strictly grounded Markdown sentences that bridge the two.
